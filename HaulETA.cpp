@@ -73,11 +73,6 @@ constexpr int kSpeedSignX = 12;
 constexpr int kSpeedSignY = 16;
 constexpr int kSpeedSignSize = 48;
 
-constexpr int kClockX = 544;
-constexpr int kClockY = 36;
-constexpr int kClockWidth = 120;
-constexpr int kClockHeight = 42;
-
 constexpr int kDividerClock = 672;
 constexpr int kGBezelRadius = 31;
 constexpr double kGFaceRadius = 28.0;
@@ -99,7 +94,6 @@ constexpr int kGCardWidth = kPanelWidth - kGCardLeft;
 constexpr int kCardGap = 24;
 
 constexpr int kCarbonTextureId = 101;
-constexpr int kMetalClockTextureId = 103;
 constexpr int kDiffuserTextureId = 104;
 constexpr int kMetalGMeterTextureId = 105;
 
@@ -268,7 +262,6 @@ constexpr double kPi = 3.14159265358979323846;
 constexpr int kHotkeyMoveFailed = 1;
 constexpr int kHotkeyOpacityFailed = 2;
 
-std::atomic<std::optional<scs_u32_t>> g_gameTimeMinutes;
 std::atomic<bool> g_leftBlinkerLit{false};
 std::atomic<bool> g_rightBlinkerLit{false};
 std::atomic<bool> g_parkingLights{false};
@@ -309,7 +302,6 @@ struct Fonts {
     HFONT limit = nullptr;
     HFONT limitWide = nullptr;
     HFONT restTime = nullptr;
-    HFONT clock = nullptr;
     HFONT menuTitle = nullptr;
     HFONT menuLabel = nullptr;
     HFONT menuValue = nullptr;
@@ -468,14 +460,6 @@ const ChannelRegistration kTelemetryChannels[] = {
         StoreAcceleration, "HaulETA: acceleration channel is unavailable; the G-meter will show no values."},
 };
 
-void StoreGameTime(const scs_string_t, const scs_u32_t, const scs_value_t* value, const scs_context_t) {
-    if (!value || value->type != SCS_VALUE_TYPE_u32) {
-        g_gameTimeMinutes = std::nullopt;
-        return;
-    }
-    g_gameTimeMinutes = std::optional<scs_u32_t>{value->value_u32.value};
-}
-
 void StoreLamp(const scs_string_t, const scs_u32_t, const scs_value_t* value, const scs_context_t context) {
     auto* state = static_cast<std::atomic<bool>*>(context);
     if (!state) return;
@@ -531,7 +515,6 @@ void CreateFonts() {
     g_fonts.limit = MakeFont(23, true);
     g_fonts.limitWide = MakeFont(18, true);
     g_fonts.restTime = MakeFont(20, true);
-    g_fonts.clock = MakeFont(34, true);
     g_fonts.menuTitle = MakeFont(20, true);
     g_fonts.menuLabel = MakeFont(16, false);
     g_fonts.menuValue = MakeFont(16, true);
@@ -542,7 +525,7 @@ void CreateFonts() {
 void DestroyFonts() {
     HFONT* all[] = {&g_fonts.label, &g_fonts.footer, &g_fonts.smallLabel,
         &g_fonts.unit, &g_fonts.limit, &g_fonts.limitWide, &g_fonts.restTime,
-        &g_fonts.clock, &g_fonts.menuTitle, &g_fonts.menuLabel, &g_fonts.menuValue,
+        &g_fonts.menuTitle, &g_fonts.menuLabel, &g_fonts.menuValue,
         &g_fonts.menuSmall, &g_fonts.menuHint};
     for (HFONT* font : all) {
         if (*font) DeleteObject(*font);
@@ -618,7 +601,6 @@ Surface g_mainSurface;
 Surface g_gSurface;
 
 Texture g_carbon;
-Texture g_metalClock;
 Texture g_metalGMeter;
 Texture g_paper;
 
@@ -848,7 +830,6 @@ int MainPanelWidth() {
 
 void LoadPanelAssets() {
     g_carbon = LoadTexture(kCarbonTextureId);
-    g_metalClock = LoadTexture(kMetalClockTextureId);
     g_metalGMeter = LoadTexture(kMetalGMeterTextureId);
     g_paper = LoadTexture(kPaperTextureId);
     g_diffuser = LoadTexture(kDiffuserTextureId);
@@ -947,43 +928,9 @@ void DrawHeading(HDC dc, HFONT font, const wchar_t* text, RECT rect, UINT format
     SetTextCharacterExtra(dc, previous);
 }
 
-POINT PointOnCircle(int cx, int cy, double radius, double angle) {
-    return POINT{static_cast<LONG>(std::lround(cx + std::cos(angle) * radius)),
-        static_cast<LONG>(std::lround(cy + std::sin(angle) * radius))};
-}
-
-void DrawSoftShadow(double left, double top, double right, double bottom, double radius) {
-    FillShape(left - 4, top - 2, right + 4, bottom + 6,
-        [=](double px, double py) { return SdRoundRect(px, py, left, top + 1.5, right, bottom + 1.5, radius); },
-        Solid({0, 0, 0}), g_pal.shadowAlpha, 3.0);
-}
-
 constexpr Rgb kLightFaceTop{250, 250, 253};
 constexpr Rgb kLightFaceBottom{234, 233, 243};
 Rgb VioletFrame(double t) { return Mix(Rgb{136, 108, 255}, Rgb{84, 54, 214}, t); }
-
-void DrawBezel(const Texture& metal, int x, int y, int width, int height, double radius, double inset,
-    Rgb faceTop, Rgb faceBottom) {
-    DrawSoftShadow(x, y, x + width, y + height, radius);
-    if (g_pal.light) { faceTop = kLightFaceTop; faceBottom = kLightFaceBottom; }
-    FillShape(x, y, x + width, y + height,
-        [=](double px, double py) { return SdRoundRect(px, py, x, y, x + width, y + height, radius); },
-        [&, x, y, height](double px, double py) {
-            if (g_pal.light) return VioletFrame((py - y) / height);
-            const double shade = 1.12 - 0.38 * (py - y) / height;
-            const Rgb base = metal.Valid() ? metal.At(static_cast<int>(px) - x, static_cast<int>(py) - y) : Rgb{150, 156, 162};
-            return Scale(base, shade);
-        });
-    const double l = x + inset, t = y + inset, r = x + width - inset, b = y + height - inset;
-    FillShape(l, t, r, b,
-        [=](double px, double py) { return SdRoundRect(px, py, l, t, r, b, radius - inset); },
-        [=](double, double py) { return Mix(faceTop, faceBottom, (py - t) / (b - t)); });
-    FillShape(l, t, r, b,
-        [=](double px, double py) {
-            const double d = SdRoundRect(px, py, l, t, r, b, radius - inset);
-            return std::max(d, -(d + 1.0));
-        }, Solid({0, 0, 0}), g_pal.light ? 0.18 : 0.6);
-}
 
 void DrawSpeedLimitSign(HDC dc, int x, int y, int size, const TelemetrySnapshot& snapshot) {
     const double cx = x + size / 2.0;
@@ -1006,32 +953,6 @@ void DrawSpeedLimitSign(HDC dc, int x, int y, int size, const TelemetrySnapshot&
     const int icx = static_cast<int>(cx), icy = static_cast<int>(cy);
     DrawTextIn(dc, limitKmh >= 100 ? g_fonts.limitWide : g_fonts.limit, RGB(22, 26, 30), limitText,
         RECT{icx - 20, icy - 13, icx + 20, icy + 14}, DT_CENTER);
-}
-
-void DrawClock(HDC dc, int x, int y) {
-    if (g_pal.light) {
-        const double pill = kClockHeight / 2.0;
-        DrawSoftShadow(x, y, x + kClockWidth, y + kClockHeight, pill);
-        FillShape(x, y, x + kClockWidth, y + kClockHeight,
-            [=](double px, double py) { return SdRoundRect(px, py, x, y, x + kClockWidth, y + kClockHeight, pill); },
-            [=](double, double py) { return Mix(Rgb{34, 34, 40}, Rgb{12, 12, 16}, (py - y) / kClockHeight); });
-    } else {
-        DrawBezel(g_metalClock, x, y, kClockWidth, kClockHeight, 10.0, 2.5, Rgb{20, 24, 29}, Rgb{8, 10, 12});
-        const double l = x + 2.5, t = y + 2.5, r = x + kClockWidth - 2.5, b = y + kClockHeight - 2.5;
-        FillShape(l, t, r, b,
-            [=](double px, double py) { return std::max(SdRoundRect(px, py, l, t, r, b, 7.5), py - (t + 15.0)); },
-            Solid({255, 255, 255}), 0.05);
-    }
-
-    const std::optional<scs_u32_t> gameTime = g_gameTimeMinutes.load();
-    const scs_u32_t gameMinuteOfDay = gameTime.value_or(0) % 1440;
-    const bool evening = gameTime.has_value() && (gameMinuteOfDay >= 17 * 60 + 30 || gameMinuteOfDay < 6 * 60);
-    const Rgb digits = evening ? Rgb{108, 236, 148} : Rgb{120, 206, 255};
-    SYSTEMTIME now{};
-    GetLocalTime(&now);
-    wchar_t text[8]{};
-    _snwprintf_s(text, _countof(text), _TRUNCATE, L"%02u:%02u", now.wHour, now.wMinute);
-    DrawTextIn(dc, g_fonts.clock, Ref(digits), text, RECT{x, y + 1, x + kClockWidth, y + kClockHeight}, DT_CENTER);
 }
 
 Rgb GComfortColor(double g) {
@@ -1169,12 +1090,10 @@ void RenderPanel(const TelemetrySnapshot& snapshot) {
 
     DrawDividers();
     DrawSpeedLimitSign(dc, kSpeedSignX, kSpeedSignY, kSpeedSignSize, snapshot);
-    DrawClock(dc, kClockX, kClockY);
     DrawGMeterDial(dc);
 
     DrawTextIn(dc, g_fonts.unit, Ref(g_pal.textLabel), SpeedUnitText(), RECT{4, 68, kDividerSpeed - 4, 90}, DT_CENTER);
 
-    DrawHeading(dc, g_fonts.label, g_txt->localTime, RECT{kDividerFatigue + 2, 6, kDividerClock - 6, 24}, DT_CENTER);
     GdiFlush();
 
     g_panelBase.assign(g_canvas.pixels, g_canvas.pixels + static_cast<size_t>(kPanelWidth) * kPanelHeight);
@@ -2184,15 +2103,6 @@ extern "C" __declspec(dllexport) SCSAPI_RESULT scs_telemetry_init(
 
     g_telemetry.Register({p->register_for_channel, p->register_for_event, p->common.log});
 
-    const ChannelRegistration channels[] = {
-        {SCS_TELEMETRY_CHANNEL_game_time, SCS_VALUE_TYPE_u32, SCS_TELEMETRY_CHANNEL_FLAG_no_value,
-            StoreGameTime, "HaulETA: in-game clock color channel is unavailable; the clock will stay blue."},
-    };
-    for (const auto& channel : channels) {
-        if (p->register_for_channel(channel.name, SCS_U32_NIL, channel.type, channel.flags,
-                channel.callback, nullptr) != SCS_RESULT_ok)
-            warn(channel.failureMessage);
-    }
     static int rightSide = 1;
     if (p->register_for_channel(SCS_TELEMETRY_TRUCK_CHANNEL_light_lblinker, SCS_U32_NIL, SCS_VALUE_TYPE_bool,
             SCS_TELEMETRY_CHANNEL_FLAG_none, StoreBlinker, nullptr) != SCS_RESULT_ok ||
@@ -2215,7 +2125,6 @@ extern "C" __declspec(dllexport) SCSAPI_RESULT scs_telemetry_init(
 extern "C" __declspec(dllexport) SCSAPI_VOID scs_telemetry_shutdown(void) {
     StopWindow();
     g_log = nullptr;
-    g_gameTimeMinutes = std::nullopt;
     g_onFoot = false;
     g_hotkeyFailures = 0;
     g_hotkeyWarningPending = false;

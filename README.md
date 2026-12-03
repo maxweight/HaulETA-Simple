@@ -4,7 +4,7 @@
 
 **Version 0.1.10** · see [CHANGELOG.md](CHANGELOG.md) (from 0.1.8 on the plugin uses the same 0.x.y numbers; earlier builds were shown as 1.x, e.g. "HaulETA Simple 1.7" = 0.1.7)
 
-HaulETA Simple shows the information you need on the road in one compact, modern panel: the speed limit, the local time and the G-forces your cargo (or your passengers) feel. It reacts to your headlights and indicators with a back-lit edge glow, comes with a dark and a light theme, lets you pull parts of the panel out as separate elements, and speaks six languages.
+HaulETA Simple shows the information you need on the road in one compact, modern panel: the speed limit and the G-forces your cargo (or your passengers) feel. It reacts to your headlights and indicators with a back-lit edge glow, comes with a dark and a light theme, lets you pull parts of the panel out as separate elements, and speaks six languages.
 
 > Built with **Claude (Anthropic)** — the plugin's code, design, textures pipeline and documentation were created in a collaboration with Claude.
 
@@ -17,11 +17,10 @@ HaulETA Simple shows the information you need on the road in one compact, modern
 | | |
 |---|---|
 | **Speed limit** | Current speed limit from the GPS as a road-sign style badge. |
-| **Local time** | Large digits, blue by day and green in the in-game evening. |
 | **G-meter** | Round dial with the force felt by the driver and passengers (sideways and forward/back), a short trail, the current value and a held peak, coloured by passenger comfort — made with the Coaches DLC in mind. |
 | **Headlight glow** | The panel edge glows faint white with parking lights, brighter white with low beam and blue with high beam. |
 | **Indicator glow** | The left or right side of the panel pulses amber in step with your blinker (both sides for hazard lights). |
-| **Themes** | *Dark (carbon)*: carbon fibre and brushed metal. *Light*: white paper card with soft shadow, violet accents and a black clock pill. |
+| **Themes** | *Dark (carbon)*: carbon fibre and brushed metal. *Light*: white paper card with soft shadow, violet accents and a violet frame around the G-meter face. |
 | **Detachable elements** | Show the G-meter and/or a route card (from → to, company names, time left) as separate panels anywhere on screen; the main panel gets shorter. |
 | **Show / hide** | Switch the G-meter on and off; the panel adapts. |
 | **km/h or mph** | Speed limit in kilometres or miles. |
@@ -105,7 +104,6 @@ HaulETA Simple is a native plugin for the official **SCS Telemetry SDK**. It onl
 | Telemetry | Used for |
 |---|---|
 | `truck.navigation.speed.limit` | speed limit badge |
-| `game.time` | day / evening clock colour |
 | `truck.local.acceleration.linear` | G-meter |
 | `truck.light.parking`, `truck.light.beam.low`, `truck.light.beam.high` | headlight glow |
 | `truck.light.lblinker`, `truck.light.rblinker` | indicator glow |
