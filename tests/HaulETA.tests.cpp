@@ -519,3 +519,33 @@ TEST_CASE("a steady bend produces both truth-table accelerations") {
         CHECK(snapshot.acceleration->z == doctest::Approx(row.expectedBack));
     }
 }
+
+TEST_CASE("a quarter turn rotates the earlier velocity by ninety degrees") {
+    struct Row {
+        float earlierHeading;
+        float currentHeading;
+    };
+    constexpr Row rows[] = {{0.0f, 0.25f}, {0.25f, 0.5f}, {0.75f, 0.0f}};
+    for (const Row& row : rows) {
+        CAPTURE(row.earlierHeading);
+        CAPTURE(row.currentHeading);
+        FakeScsApi fake;
+        REQUIRE(ArrangeMotion(fake));
+        DriveFrame(fake, MotionStep{}.At(1000000).Moving(0.0f, 0.0f, -20.0f).Turned(row.earlierHeading));
+        DriveFrame(fake, MotionStep{}.At(1100000).Moving(0.0f, 0.0f, 0.0f).Turned(row.currentHeading));
+        const TelemetrySnapshot snapshot = g_telemetry.Read();
+        REQUIRE(snapshot.acceleration.has_value());
+        CHECK(std::hypot(snapshot.acceleration->x, snapshot.acceleration->z) == doctest::Approx(200.0f));
+    }
+}
+
+TEST_CASE("a quarter turn produces the expected acceleration components") {
+    FakeScsApi fake;
+    REQUIRE(ArrangeMotion(fake));
+    DriveFrame(fake, MotionStep{}.At(1000000).Moving(0.0f, 0.0f, -20.0f).Turned(0.0f));
+    DriveFrame(fake, MotionStep{}.At(1100000).Moving(0.0f, 0.0f, 0.0f).Turned(0.25f));
+    const TelemetrySnapshot snapshot = g_telemetry.Read();
+    REQUIRE(snapshot.acceleration.has_value());
+    CHECK(snapshot.acceleration->x == doctest::Approx(-200.0f));
+    CHECK(snapshot.acceleration->z == doctest::Approx(0.0f));
+}
