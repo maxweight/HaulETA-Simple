@@ -16,6 +16,7 @@
 #include <cstring>
 #include <ctime>
 #include <cwchar>
+#include <optional>
 #include <string>
 #include <mutex>
 #include <thread>
@@ -31,6 +32,30 @@
 #include <common/scssdk_telemetry_common_configs.h>
 
 #pragma comment(lib, "dwmapi.lib")
+
+struct Vec2 {
+    float x = 0.0f;
+    float z = 0.0f;
+};
+
+struct TelemetrySnapshot {
+    std::optional<float> speedLimitMps;
+    std::optional<Vec2> acceleration;
+};
+
+struct ScsApi {
+    scs_telemetry_register_for_channel_t registerForChannel = nullptr;
+    scs_telemetry_register_for_event_t registerForEvent = nullptr;
+    scs_log_t log = nullptr;
+};
+
+class Telemetry {
+public:
+    bool Register(const ScsApi& api);
+    TelemetrySnapshot Read() const;
+    bool DriverActive() const;
+    void Reset();
+};
 
 namespace {
 constexpr wchar_t kVersionTitle[] = L"HaulETA Simple 0.1.10";
@@ -273,31 +298,20 @@ constexpr double kPi = 3.14159265358979323846;
 constexpr int kHotkeyMoveFailed = 1;
 constexpr int kHotkeyOpacityFailed = 2;
 
-std::atomic<float> g_distanceMeters{0.0f};
+std::atomic<std::optional<float>> g_distanceMeters;
 std::atomic<float> g_speedMps{0.0f};
-std::atomic<float> g_speedLimitMps{0.0f};
-std::atomic<float> g_fuelLiters{0.0f};
+std::atomic<std::optional<float>> g_fuelLiters;
 std::atomic<float> g_fuelCapacityLiters{0.0f};
-std::atomic<float> g_navigationTimeSeconds{0.0f};
-std::atomic<float> g_localScale{0.0f};
-std::atomic<scs_u32_t> g_gameTimeMinutes{0};
-std::atomic<scs_s32_t> g_restStopMinutes{0};
+std::atomic<std::optional<float>> g_navigationTimeSeconds;
+std::atomic<std::optional<float>> g_localScale;
+std::atomic<std::optional<scs_u32_t>> g_gameTimeMinutes;
+std::atomic<std::optional<scs_s32_t>> g_restStopMinutes;
 std::atomic<scs_s32_t> g_restStopMaxMinutes{0};
-std::atomic<bool> g_hasDistance{false};
-std::atomic<bool> g_hasNavigationTime{false};
-std::atomic<bool> g_hasLocalScale{false};
-std::atomic<bool> g_hasSpeedLimit{false};
-std::atomic<bool> g_hasFuel{false};
-std::atomic<bool> g_hasRestStop{false};
-std::atomic<bool> g_hasGameTime{false};
 std::atomic<bool> g_leftBlinkerLit{false};
 std::atomic<bool> g_rightBlinkerLit{false};
 std::atomic<bool> g_parkingLights{false};
 std::atomic<bool> g_lowBeam{false};
 std::atomic<bool> g_highBeam{false};
-std::atomic<float> g_accelX{0.0f};
-std::atomic<float> g_accelZ{0.0f};
-std::atomic<bool> g_hasAccel{false};
 
 struct JobInfo {
     bool active = false;
@@ -311,13 +325,11 @@ JobInfo ReadJob() {
     return g_job;
 }
 std::atomic<bool> g_running{false};
-std::atomic<bool> g_driverActive{false};
 std::atomic<bool> g_onFoot{false};
 std::atomic<double> g_initialDistance{0.0};
-std::atomic<double> g_previousDistance{0.0};
 std::atomic<long long> g_routeStartedMs{0};
 std::atomic<long long> g_routeStartedEpoch{0};
-std::atomic<bool> g_hasRoute{false};
+std::atomic<std::optional<double>> g_routeMeters;
 std::atomic<bool> g_tripStarted{false};
 std::atomic<bool> g_tripCompleted{false};
 std::atomic<long long> g_tripCompletedEpoch{0};
@@ -497,9 +509,9 @@ void FlushPendingWarnings() {
 }
 
 void StartTripIfMoving(float speed) {
-    if (speed <= 1.0f || !g_hasRoute.load() || g_tripStarted.load()) return;
+    if (speed <= 1.0f || !g_routeMeters.load() || g_tripStarted.load()) return;
     const auto epoch = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
-    g_initialDistance = g_distanceMeters.load();
+    g_initialDistance = g_distanceMeters.load().value_or(0.0f);
     g_routeStartedMs = SteadyMillis();
     g_routeStartedEpoch = static_cast<long long>(epoch);
     g_tripStarted = true;
@@ -513,70 +525,88 @@ void StoreSpeed(const scs_string_t, const scs_u32_t, const scs_value_t* value, c
     StartTripIfMoving(std::abs(speed));
 }
 
+struct ChannelRegistration {
+    const char* name;
+    scs_value_type_t type;
+    scs_u32_t flags;
+    scs_telemetry_channel_callback_t callback;
+    const char* failureMessage;
+};
+
+struct TelemetryState {
+    std::mutex mutex;
+    TelemetrySnapshot snapshot;
+    std::atomic<bool> driverActive{false};
+};
+TelemetryState g_telemetryState;
+Telemetry g_telemetry;
+
+void SCSAPIFUNC StoreSpeedLimit(const scs_string_t, const scs_u32_t, const scs_value_t* value, const scs_context_t) {
+    const std::optional<float> reading = value && value->type == SCS_VALUE_TYPE_float ?
+        std::optional<float>{value->value_float.value} : std::nullopt;
+    std::lock_guard<std::mutex> lock(g_telemetryState.mutex);
+    g_telemetryState.snapshot.speedLimitMps = reading;
+}
+
+void SCSAPIFUNC StoreAcceleration(const scs_string_t, const scs_u32_t, const scs_value_t* value, const scs_context_t) {
+    const std::optional<Vec2> reading = value && value->type == SCS_VALUE_TYPE_fvector ?
+        std::optional<Vec2>{Vec2{value->value_fvector.x, value->value_fvector.z}} : std::nullopt;
+    std::lock_guard<std::mutex> lock(g_telemetryState.mutex);
+    g_telemetryState.snapshot.acceleration = reading;
+}
+
+void SCSAPIFUNC StoreDrivingState(const scs_event_t event, const void*, const scs_context_t) {
+    if (event == SCS_TELEMETRY_EVENT_started) g_telemetryState.driverActive = true;
+    else if (event == SCS_TELEMETRY_EVENT_paused) g_telemetryState.driverActive = false;
+}
+
+const ChannelRegistration kTelemetryChannels[] = {
+    {SCS_TELEMETRY_TRUCK_CHANNEL_navigation_speed_limit, SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_no_value,
+        StoreSpeedLimit, "HaulETA: navigation speed limit channel is unavailable."},
+    {SCS_TELEMETRY_TRUCK_CHANNEL_local_linear_acceleration, SCS_VALUE_TYPE_fvector, SCS_TELEMETRY_CHANNEL_FLAG_no_value,
+        StoreAcceleration, "HaulETA: acceleration channel is unavailable; the G-meter will show no values."},
+};
+
 void StoreNavigationTime(const scs_string_t, const scs_u32_t, const scs_value_t* value, const scs_context_t) {
     if (!value || value->type != SCS_VALUE_TYPE_float) {
-        g_hasNavigationTime = false;
+        g_navigationTimeSeconds = std::nullopt;
         return;
     }
-    g_navigationTimeSeconds = value->value_float.value;
-    g_hasNavigationTime = true;
+    g_navigationTimeSeconds = std::optional<float>{value->value_float.value};
 }
 
 void StoreLocalScale(const scs_string_t, const scs_u32_t, const scs_value_t* value, const scs_context_t) {
     if (!value || value->type != SCS_VALUE_TYPE_float) {
-        g_hasLocalScale = false;
+        g_localScale = std::nullopt;
         return;
     }
-    g_localScale = value->value_float.value;
-    g_hasLocalScale = true;
-}
-
-void StoreSpeedLimit(const scs_string_t, const scs_u32_t, const scs_value_t* value, const scs_context_t) {
-    if (!value || value->type != SCS_VALUE_TYPE_float) {
-        g_hasSpeedLimit = false;
-        return;
-    }
-    g_speedLimitMps = value->value_float.value;
-    g_hasSpeedLimit = true;
+    g_localScale = std::optional<float>{value->value_float.value};
 }
 
 void StoreFuel(const scs_string_t, const scs_u32_t, const scs_value_t* value, const scs_context_t) {
     if (!value || value->type != SCS_VALUE_TYPE_float) {
-        g_hasFuel = false;
+        g_fuelLiters = std::nullopt;
         return;
     }
-    g_fuelLiters = std::max(0.0f, value->value_float.value);
-    g_hasFuel = true;
+    g_fuelLiters = std::optional<float>{std::max(0.0f, value->value_float.value)};
 }
 
 void StoreRestStop(const scs_string_t, const scs_u32_t, const scs_value_t* value, const scs_context_t) {
     if (!value || value->type != SCS_VALUE_TYPE_s32) {
-        g_hasRestStop = false;
+        g_restStopMinutes = std::nullopt;
         return;
     }
     const scs_s32_t minutes = value->value_s32.value;
-    g_restStopMinutes = minutes;
+    g_restStopMinutes = std::optional<scs_s32_t>{minutes};
     if (minutes > g_restStopMaxMinutes.load()) g_restStopMaxMinutes = minutes;
-    g_hasRestStop = true;
 }
 
 void StoreGameTime(const scs_string_t, const scs_u32_t, const scs_value_t* value, const scs_context_t) {
     if (!value || value->type != SCS_VALUE_TYPE_u32) {
-        g_hasGameTime = false;
+        g_gameTimeMinutes = std::nullopt;
         return;
     }
-    g_gameTimeMinutes = value->value_u32.value;
-    g_hasGameTime = true;
-}
-
-void StoreAcceleration(const scs_string_t, const scs_u32_t, const scs_value_t* value, const scs_context_t) {
-    if (!value || value->type != SCS_VALUE_TYPE_fvector) {
-        g_hasAccel = false;
-        return;
-    }
-    g_accelX = value->value_fvector.x;
-    g_accelZ = value->value_fvector.z;
-    g_hasAccel = true;
+    g_gameTimeMinutes = std::optional<scs_u32_t>{value->value_u32.value};
 }
 
 void StoreLamp(const scs_string_t, const scs_u32_t, const scs_value_t* value, const scs_context_t context) {
@@ -596,25 +626,25 @@ void StoreBlinker(const scs_string_t, const scs_u32_t, const scs_value_t* value,
 
 void StoreDistance(const scs_string_t, const scs_u32_t, const scs_value_t* value, const scs_context_t) {
     if (!value || value->type != SCS_VALUE_TYPE_float) {
-        g_hasDistance = false;
-        g_hasRoute = false;
+        g_distanceMeters = std::nullopt;
+        g_routeMeters = std::nullopt;
         return;
     }
     const double distance = std::max(0.0, static_cast<double>(value->value_float.value));
-    const double previous = g_previousDistance.load();
-    const bool newRoute = !g_hasRoute.load() || g_tripCompleted.load() ||
+    const std::optional<double> route = g_routeMeters.load();
+    const double previous = route.value_or(0.0);
+    const bool newRoute = !route || g_tripCompleted.load() ||
         distance > previous + std::max(3000.0, previous * 0.10);
     if (distance <= 5.0) {
-        if (g_hasRoute.load() && g_tripStarted.load()) {
+        if (route && g_tripStarted.load()) {
             const long long started = g_routeStartedMs.load();
             g_tripElapsedAtCompletion = std::max<long long>(0, SteadyMillis() - started) / 1000.0;
             g_tripCompletedEpoch = static_cast<long long>(
                 std::chrono::system_clock::to_time_t(std::chrono::system_clock::now()));
             g_tripCompleted = true;
         }
-        g_hasRoute = false;
-        g_distanceMeters = static_cast<float>(distance);
-        g_hasDistance = true;
+        g_routeMeters = std::nullopt;
+        g_distanceMeters = std::optional<float>{static_cast<float>(distance)};
         return;
     }
     if (newRoute) {
@@ -626,18 +656,14 @@ void StoreDistance(const scs_string_t, const scs_u32_t, const scs_value_t* value
         g_tripCompletedEpoch = 0;
         g_tripElapsedAtCompletion = 0.0;
     }
-    g_previousDistance = distance;
-    g_hasRoute = true;
-    g_distanceMeters = static_cast<float>(distance);
-    g_hasDistance = true;
+    g_routeMeters = std::optional<double>{distance};
+    g_distanceMeters = std::optional<float>{static_cast<float>(distance)};
     StartTripIfMoving(std::abs(g_speedMps.load()));
 }
 
 void SCSAPIFUNC OnTelemetryEvent(const scs_event_t event, const void* eventInfo, const scs_context_t) {
     FlushPendingWarnings();
-    if (event == SCS_TELEMETRY_EVENT_started) g_driverActive = true;
-    else if (event == SCS_TELEMETRY_EVENT_paused) g_driverActive = false;
-    else if (event == SCS_TELEMETRY_EVENT_configuration && eventInfo) {
+    if (event == SCS_TELEMETRY_EVENT_configuration && eventInfo) {
         const auto* configuration = static_cast<const scs_telemetry_configuration_t*>(eventInfo);
         if (configuration->id && std::strcmp(configuration->id, SCS_TELEMETRY_CONFIG_job) == 0) {
             auto widen = [](const char* text) {
@@ -678,27 +704,28 @@ void SCSAPIFUNC OnTelemetryEvent(const scs_event_t event, const void* eventInfo,
 }
 
 double EstimateRemainingRealSeconds() {
-    const double distance = g_distanceMeters.load();
-    if (!g_hasDistance.load() || !g_hasRoute.load() || distance <= 5.0) return -1.0;
+    const std::optional<float> distance = g_distanceMeters.load();
+    if (!distance || !g_routeMeters.load() || *distance <= 5.0f) return -1.0;
 
-    const double navigationTime = g_navigationTimeSeconds.load();
-    const double localScale = g_localScale.load();
-    if (g_hasNavigationTime.load() && g_hasLocalScale.load() && navigationTime > 0.0 && localScale > 0.0) {
-        return std::clamp(navigationTime / localScale, 0.0, 7.0 * 24.0 * 60.0 * 60.0);
+    const std::optional<float> navigationTime = g_navigationTimeSeconds.load();
+    const std::optional<float> localScale = g_localScale.load();
+    if (navigationTime && localScale && *navigationTime > 0.0f && *localScale > 0.0f) {
+        return std::clamp(static_cast<double>(*navigationTime) / static_cast<double>(*localScale),
+            0.0, 7.0 * 24.0 * 60.0 * 60.0);
     }
 
     if (g_tripStarted.load()) {
         const long long elapsedMs = std::max<long long>(0, SteadyMillis() - g_routeStartedMs.load());
-        const double travelled = std::max(0.0, g_initialDistance.load() - distance);
+        const double travelled = std::max(0.0, g_initialDistance.load() - *distance);
         if (elapsedMs >= 10000 && travelled >= 120.0) {
             const double observedMetresPerSecond = travelled / (static_cast<double>(elapsedMs) / 1000.0);
-            return distance / std::clamp(observedMetresPerSecond, 0.5, 80.0);
+            return *distance / std::clamp(observedMetresPerSecond, 0.5, 80.0);
         }
     }
 
     const double speed = std::abs(static_cast<double>(g_speedMps.load()));
-    if (g_hasLocalScale.load() && localScale > 0.0 && speed > 1.0)
-        return distance / (speed * localScale);
+    if (localScale && *localScale > 0.0f && speed > 1.0)
+        return *distance / (speed * *localScale);
     return -1.0;
 }
 
@@ -706,7 +733,7 @@ double RestedFraction() {
     const int observedMax = g_restStopMaxMinutes.load();
     const int fullMinutes = g_fatigueFullMinutesOverride > 0 ?
         g_fatigueFullMinutesOverride : std::max(kRestStateFullMinutes, observedMax);
-    return std::clamp(static_cast<double>(g_restStopMinutes.load()) / fullMinutes, 0.0, 1.0);
+    return std::clamp(static_cast<double>(g_restStopMinutes.load().value_or(0)) / fullMinutes, 0.0, 1.0);
 }
 
 bool FontInstalled(const wchar_t* face) {
@@ -1270,7 +1297,7 @@ void DrawBezel(const Texture& metal, int x, int y, int width, int height, double
         }, Solid({0, 0, 0}), g_pal.light ? 0.18 : 0.6);
 }
 
-void DrawSpeedLimitSign(HDC dc, int x, int y, int size) {
+void DrawSpeedLimitSign(HDC dc, int x, int y, int size, const TelemetrySnapshot& snapshot) {
     const double cx = x + size / 2.0;
     const double cy = y + size / 2.0;
     const double r = size / 2.0;
@@ -1284,8 +1311,8 @@ void DrawSpeedLimitSign(HDC dc, int x, int y, int size) {
         [=](double px, double py) { return SdCircle(px, py, cx, cy, inner); },
         [=](double, double py) { return Mix(Rgb{252, 252, 250}, Rgb{226, 230, 232}, (py - (cy - inner)) / (2 * inner)); });
 
-    const long limitKmh = g_hasSpeedLimit.load() ?
-        std::lround(SpeedInUnits(static_cast<double>(g_speedLimitMps.load()))) : 0;
+    const long limitKmh = snapshot.speedLimitMps ?
+        std::lround(SpeedInUnits(static_cast<double>(*snapshot.speedLimitMps))) : 0;
     wchar_t limitText[16] = L"--";
     if (limitKmh > 0) _snwprintf_s(limitText, _countof(limitText), _TRUNCATE, L"%ld", limitKmh);
     const int icx = static_cast<int>(cx), icy = static_cast<int>(cy);
@@ -1381,7 +1408,7 @@ void DrawFatigueFigure(int x, int y, double rested, bool available) {
     FillShape(l, t, r, b, figure, Solid(g_pal.figureHollow));
     if (!available || rested <= 0.0) return;
 
-    const int minutes = g_restStopMinutes.load();
+    const int minutes = g_restStopMinutes.load().value_or(0);
     const Rgb color = minutes > 2 * kRestWarningMinutes ? kGood : (minutes > kRestWarningMinutes ? kCaution : kWarning);
     constexpr double kFillTop = -1.0;
     const double kFillBottom = kFatigueFigureHeight + 1.0;
@@ -1404,11 +1431,12 @@ void DrawFittedText(HDC dc, std::initializer_list<HFONT> fonts, COLORREF color, 
 }
 
 void DrawRestCountdown(HDC dc, const RECT& rect) {
-    if (!g_hasRestStop.load()) {
+    const std::optional<scs_s32_t> restStop = g_restStopMinutes.load();
+    if (!restStop) {
         DrawTextIn(dc, g_fonts.restTime, Ref(g_pal.textLabel), L"--:--", rect, DT_CENTER);
         return;
     }
-    const int minutes = g_restStopMinutes.load();
+    const int minutes = *restStop;
     if (minutes <= 0) {
         DrawFittedText(dc, {g_fonts.restTime, g_fonts.footer, g_fonts.smallLabel}, Ref(kWarning), g_txt->restNow, rect);
         return;
@@ -1434,8 +1462,9 @@ void DrawClock(HDC dc, int x, int y) {
             Solid({255, 255, 255}), 0.05);
     }
 
-    const scs_u32_t gameMinuteOfDay = g_gameTimeMinutes.load() % 1440;
-    const bool evening = g_hasGameTime.load() && (gameMinuteOfDay >= 17 * 60 + 30 || gameMinuteOfDay < 6 * 60);
+    const std::optional<scs_u32_t> gameTime = g_gameTimeMinutes.load();
+    const scs_u32_t gameMinuteOfDay = gameTime.value_or(0) % 1440;
+    const bool evening = gameTime.has_value() && (gameMinuteOfDay >= 17 * 60 + 30 || gameMinuteOfDay < 6 * 60);
     const Rgb digits = evening ? Rgb{108, 236, 148} : Rgb{120, 206, 255};
     SYSTEMTIME now{};
     GetLocalTime(&now);
@@ -1448,17 +1477,17 @@ Rgb GComfortColor(double g) {
     return g < kGComfortGood ? kGood : (g < kGComfortCaution ? kCaution : kWarning);
 }
 
-void UpdateGMeter() {
+void UpdateGMeter(const TelemetrySnapshot& snapshot) {
     const long long now = SteadyMillis();
     const double dt = g_gmeter.lastMs ? std::clamp((now - g_gmeter.lastMs) / 1000.0, 0.0, 0.5) : 0.0;
     g_gmeter.lastMs = now;
-    if (!g_hasAccel.load()) {
+    if (!snapshot.acceleration) {
         g_gmeter = GMeterState{};
         g_gmeter.lastMs = now;
         return;
     }
-    const double right = -g_accelX.load() / kGravity;
-    const double forward = g_accelZ.load() / kGravity;
+    const double right = -snapshot.acceleration->x / kGravity;
+    const double forward = snapshot.acceleration->z / kGravity;
     const double k = dt > 0.0 ? 1.0 - std::exp(-dt / kGSmoothingSeconds) : 1.0;
     g_gmeter.right += (right - g_gmeter.right) * k;
     g_gmeter.forward += (forward - g_gmeter.forward) * k;
@@ -1525,8 +1554,8 @@ void DrawGMeterDial(HDC dc) {
     DrawHeading(dc, g_fonts.smallLabel, g_txt->peak, RECT{kGTextLeft, 62, kPanelWidth - 8, 76}, DT_LEFT);
 }
 
-void DrawGMeterDynamic(HDC dc) {
-    const bool available = g_hasAccel.load();
+void DrawGMeterDynamic(HDC dc, const TelemetrySnapshot& snapshot) {
+    const bool available = snapshot.acceleration.has_value();
     if (available) {
         for (int i = g_gmeter.trailCount - 1; i >= 1; --i) {
             const GSample& s = g_gmeter.trail[(g_gmeter.trailHead - i + kGTrailLength) % kGTrailLength];
@@ -1604,7 +1633,7 @@ struct RouteValues {
 
 RouteValues ComputeRouteValues() {
     RouteValues v;
-    v.active = g_hasDistance.load() && g_hasRoute.load();
+    v.active = g_distanceMeters.load().has_value() && g_routeMeters.load().has_value();
     v.completed = g_tripCompleted.load();
     if (g_tripStarted.load() || v.completed)
         v.departure = ClockTimeText(static_cast<std::time_t>(g_routeStartedEpoch.load()));
@@ -1622,7 +1651,7 @@ RouteValues ComputeRouteValues() {
                 std::chrono::system_clock::now() + std::chrono::seconds(static_cast<long long>(std::ceil(eta)))));
             v.remaining = DurationText(eta);
         }
-        const double distance = g_distanceMeters.load();
+        const double distance = g_distanceMeters.load().value_or(0.0f);
         _snwprintf_s(distanceText, _countof(distanceText), _TRUNCATE, L"%.1f %s", DistanceInUnits(distance), DistanceUnitText());
         const double initial = g_initialDistance.load();
         if (initial > 0.0) v.progress = std::clamp(1.0 - distance / initial, 0.0, 1.0);
@@ -1631,22 +1660,24 @@ RouteValues ComputeRouteValues() {
     return v;
 }
 
-void RenderPanel() {
+void RenderPanel(const TelemetrySnapshot& snapshot) {
     TargetScope scope(g_canvas.pixels, kPanelWidth, kPanelHeight);
     HDC dc = g_canvas.dc;
     std::copy(g_background.begin(), g_background.end(), g_canvas.pixels);
     const RouteValues route = ComputeRouteValues();
 
     const float fuelCapacity = g_fuelCapacityLiters.load();
-    const bool fuelAvailable = g_hasFuel.load() && fuelCapacity > 0.0f;
+    const std::optional<float> fuel = g_fuelLiters.load();
+    const bool fuelAvailable = fuel.has_value() && fuelCapacity > 0.0f;
     const double fuelLevel = fuelAvailable ?
-        std::clamp(static_cast<double>(g_fuelLiters.load() / fuelCapacity), 0.0, 1.0) : 0.0;
+        std::clamp(static_cast<double>(*fuel / fuelCapacity), 0.0, 1.0) : 0.0;
 
     DrawDividers();
     DrawProgressBar(kRouteLeft + 1.5, kRouteRight - 1.5, kProgressY, route.progress);
-    DrawSpeedLimitSign(dc, kSpeedSignX, kSpeedSignY, kSpeedSignSize);
+    DrawSpeedLimitSign(dc, kSpeedSignX, kSpeedSignY, kSpeedSignSize, snapshot);
     DrawFuelGaugeDial(dc, kFuelFrameX, kFuelFrameY, fuelLevel, fuelAvailable);
-    DrawFatigueFigure(kFatigueX, kFatigueY, g_hasRestStop.load() ? RestedFraction() : 0.0, g_hasRestStop.load());
+    const std::optional<scs_s32_t> restStop = g_restStopMinutes.load();
+    DrawFatigueFigure(kFatigueX, kFatigueY, restStop ? RestedFraction() : 0.0, restStop.has_value());
     DrawClock(dc, kClockX, kClockY);
     DrawGMeterDial(dc);
 
@@ -1812,11 +1843,12 @@ void ShowSurface(Surface& s, HWND window) {
 
 void PresentAll(bool rebuild, bool gMeterOnly) {
     if (!EnsureCanvas() || g_mainSurface.mask.empty()) return;
-    if (rebuild || g_panelBase.empty()) RenderPanel();
+    const TelemetrySnapshot snapshot = g_telemetry.Read();
+    if (rebuild || g_panelBase.empty()) RenderPanel(snapshot);
     else std::copy(g_panelBase.begin(), g_panelBase.end(), g_canvas.pixels);
     {
         TargetScope scope(g_canvas.pixels, kPanelWidth, kPanelHeight);
-        DrawGMeterDynamic(g_canvas.dc);
+        DrawGMeterDynamic(g_canvas.dc, snapshot);
     }
     if (!gMeterOnly) {
         AssembleMainPanel();
@@ -2010,7 +2042,7 @@ void RefreshOverlayState(bool force = false) {
     const int clientWidth = static_cast<int>(gameClient.right - gameClient.left);
     const int clientHeight = static_cast<int>(gameClient.bottom - gameClient.top);
 
-    const bool show = g_driverActive.load() && (!g_onFoot.load() || g_dragMode) && !(g_gameWindow && IsIconic(g_gameWindow));
+    const bool show = g_telemetry.DriverActive() && (!g_onFoot.load() || g_dragMode) && !(g_gameWindow && IsIconic(g_gameWindow));
     const bool place = show && !g_dragMode && hasClient;
     int mainX = g_position.saved ? g_position.x : left + static_cast<int>(clientWidth * 0.3125f);
     int mainY = g_position.saved ? g_position.y : top + static_cast<int>(clientHeight * 0.56f);
@@ -2196,7 +2228,7 @@ void MenuLabel(HDC dc, const wchar_t* text, RECT r) {
     SetTextCharacterExtra(dc, previous);
 }
 
-void RenderMenu() {
+void RenderMenu(const TelemetrySnapshot& snapshot) {
     constexpr int W = kOpacityMenuWidth, H = kOpacityMenuHeight;
     if (!CreateCanvas(g_menuCanvas, W, H)) return;
     TargetScope scope(g_menuCanvas.pixels, W, H);
@@ -2292,12 +2324,13 @@ void RenderMenu() {
     }
 
     wchar_t limitText[16] = L"--", speedText[16] = L"--", distanceText[16] = L"--";
-    const long limit = g_hasSpeedLimit.load() ? std::lround(SpeedInUnits(g_speedLimitMps.load())) : 0;
+    const long limit = snapshot.speedLimitMps ? std::lround(SpeedInUnits(static_cast<double>(*snapshot.speedLimitMps))) : 0;
     if (limit > 0) _snwprintf_s(limitText, _countof(limitText), _TRUNCATE, L"%ld", limit);
     if (g_running.load())
         _snwprintf_s(speedText, _countof(speedText), _TRUNCATE, L"%ld", std::lround(SpeedInUnits(std::abs(g_speedMps.load()))));
-    if (g_hasDistance.load() && g_hasRoute.load())
-        _snwprintf_s(distanceText, _countof(distanceText), _TRUNCATE, L"%.0f", DistanceInUnits(g_distanceMeters.load()));
+    const std::optional<float> distance = g_distanceMeters.load();
+    if (distance.has_value() && g_routeMeters.load().has_value())
+        _snwprintf_s(distanceText, _countof(distanceText), _TRUNCATE, L"%.0f", DistanceInUnits(*distance));
     const int ix = static_cast<int>(ringX), iy = static_cast<int>(ringY);
     DrawTextIn(dc, limit >= 100 ? g_fonts.limitWide : g_fonts.limit, Ref(kMenuText), limitText, RECT{ix - 20, iy - 13, ix + 20, iy + 14}, DT_CENTER);
     const wchar_t* values[3] = {nullptr, speedText, distanceText};
@@ -2478,7 +2511,7 @@ LRESULT CALLBACK OpacityMenuProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
     case WM_PAINT: {
         PAINTSTRUCT ps{};
         HDC dc = BeginPaint(hwnd, &ps);
-        RenderMenu();
+        RenderMenu(g_telemetry.Read());
         if (g_menuCanvas.dc) BitBlt(dc, 0, 0, kOpacityMenuWidth, kOpacityMenuHeight, g_menuCanvas.dc, 0, 0, SRCCOPY);
         EndPaint(hwnd, &ps);
         return 0;
@@ -2560,7 +2593,7 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         }
         if (wParam == kGMeterTimerId) {
             if (!g_overlayVisible && !g_dragMode) return 0;
-            UpdateGMeter();
+            UpdateGMeter(g_telemetry.Read());
             if (!g_showGMeter) return 0;
             if (!g_glowTimerRunning) PresentAll(false, g_gmeterSeparate);
             return 0;
@@ -2706,6 +2739,43 @@ void StopWindow() {
 }
 }
 
+bool Telemetry::Register(const ScsApi& api) {
+    if (!api.registerForChannel || !api.registerForEvent) return false;
+    bool registered = true;
+    for (const ChannelRegistration& channel : kTelemetryChannels) {
+        if (api.registerForChannel(channel.name, SCS_U32_NIL, channel.type, channel.flags,
+                channel.callback, nullptr) != SCS_RESULT_ok) {
+            registered = false;
+            if (api.log) api.log(SCS_LOG_TYPE_warning, channel.failureMessage);
+        }
+    }
+    const bool startedRegistered = api.registerForEvent(SCS_TELEMETRY_EVENT_started, StoreDrivingState, nullptr) == SCS_RESULT_ok;
+    const bool pausedRegistered = api.registerForEvent(SCS_TELEMETRY_EVENT_paused, StoreDrivingState, nullptr) == SCS_RESULT_ok;
+    if (!startedRegistered || !pausedRegistered) {
+        registered = false;
+        if (api.log)
+            api.log(SCS_LOG_TYPE_warning, "HaulETA: driving-state events are unavailable; the overlay will remain hidden until gameplay starts.");
+    }
+    return registered;
+}
+
+TelemetrySnapshot Telemetry::Read() const {
+    std::lock_guard<std::mutex> lock(g_telemetryState.mutex);
+    return g_telemetryState.snapshot;
+}
+
+bool Telemetry::DriverActive() const {
+    return g_telemetryState.driverActive.load();
+}
+
+void Telemetry::Reset() {
+    {
+        std::lock_guard<std::mutex> lock(g_telemetryState.mutex);
+        g_telemetryState.snapshot = TelemetrySnapshot{};
+    }
+    g_telemetryState.driverActive = false;
+}
+
 BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID) {
     if (reason == DLL_PROCESS_ATTACH) {
         g_module = instance;
@@ -2723,21 +2793,12 @@ extern "C" __declspec(dllexport) SCSAPI_RESULT scs_telemetry_init(
     g_log = p->common.log;
     auto warn = [](const char* message) { if (g_log) g_log(SCS_LOG_TYPE_warning, message); };
 
-    const auto startedResult = p->register_for_event(SCS_TELEMETRY_EVENT_started, OnTelemetryEvent, nullptr);
-    const auto pausedResult = p->register_for_event(SCS_TELEMETRY_EVENT_paused, OnTelemetryEvent, nullptr);
+    g_telemetry.Register({p->register_for_channel, p->register_for_event, p->common.log});
+
     const auto configurationResult = p->register_for_event(SCS_TELEMETRY_EVENT_configuration, OnTelemetryEvent, nullptr);
-    if (startedResult != SCS_RESULT_ok || pausedResult != SCS_RESULT_ok)
-        warn("HaulETA: driving-state events are unavailable; the overlay will remain hidden until gameplay starts.");
     if (configurationResult != SCS_RESULT_ok)
         warn("HaulETA: truck configuration is unavailable; the fuel gauge may not show a level.");
 
-    struct ChannelRegistration {
-        const char* name;
-        scs_value_type_t type;
-        scs_u32_t flags;
-        scs_telemetry_channel_callback_t callback;
-        const char* failureMessage;
-    };
     const ChannelRegistration channels[] = {
         {SCS_TELEMETRY_TRUCK_CHANNEL_navigation_distance, SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_no_value,
             StoreDistance, "HaulETA: GPS route distance channel is unavailable."},
@@ -2747,8 +2808,6 @@ extern "C" __declspec(dllexport) SCSAPI_RESULT scs_telemetry_init(
             StoreNavigationTime, "HaulETA: navigation time channel is unavailable."},
         {SCS_TELEMETRY_CHANNEL_local_scale, SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_no_value,
             StoreLocalScale, "HaulETA: local time scale channel is unavailable."},
-        {SCS_TELEMETRY_TRUCK_CHANNEL_navigation_speed_limit, SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_no_value,
-            StoreSpeedLimit, "HaulETA: navigation speed limit channel is unavailable."},
         {SCS_TELEMETRY_TRUCK_CHANNEL_fuel, SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_no_value,
             StoreFuel, "HaulETA: fuel amount channel is unavailable."},
         {SCS_TELEMETRY_CHANNEL_next_rest_stop, SCS_VALUE_TYPE_s32, SCS_TELEMETRY_CHANNEL_FLAG_no_value,
@@ -2774,12 +2833,8 @@ extern "C" __declspec(dllexport) SCSAPI_RESULT scs_telemetry_init(
         p->register_for_channel(SCS_TELEMETRY_TRUCK_CHANNEL_light_high_beam, SCS_U32_NIL, SCS_VALUE_TYPE_bool,
             SCS_TELEMETRY_CHANNEL_FLAG_none, StoreLamp, &g_highBeam) != SCS_RESULT_ok)
         warn("HaulETA: head lamp channels are unavailable; the frame will not light up with the headlights.");
-    if (p->register_for_channel(SCS_TELEMETRY_TRUCK_CHANNEL_local_linear_acceleration, SCS_U32_NIL, SCS_VALUE_TYPE_fvector,
-            SCS_TELEMETRY_CHANNEL_FLAG_no_value, StoreAcceleration, nullptr) != SCS_RESULT_ok)
-        warn("HaulETA: acceleration channel is unavailable; the G-meter will show no values.");
 
     g_running = true;
-    g_driverActive = false;
     if (!g_windowThread.joinable()) g_windowThread = std::thread(WindowMain);
     return SCS_RESULT_ok;
 }
@@ -2787,17 +2842,15 @@ extern "C" __declspec(dllexport) SCSAPI_RESULT scs_telemetry_init(
 extern "C" __declspec(dllexport) SCSAPI_VOID scs_telemetry_shutdown(void) {
     StopWindow();
     g_log = nullptr;
-    g_hasRoute = false;
-    g_hasDistance = false;
-    g_hasNavigationTime = false;
-    g_hasLocalScale = false;
-    g_hasSpeedLimit = false;
-    g_hasFuel = false;
-    g_hasRestStop = false;
+    g_distanceMeters = std::nullopt;
+    g_routeMeters = std::nullopt;
+    g_navigationTimeSeconds = std::nullopt;
+    g_localScale = std::nullopt;
+    g_fuelLiters = std::nullopt;
+    g_restStopMinutes = std::nullopt;
     g_restStopMaxMinutes = 0;
     g_fuelCapacityLiters = 0.0f;
-    g_hasGameTime = false;
-    g_driverActive = false;
+    g_gameTimeMinutes = std::nullopt;
     g_onFoot = false;
     g_tripStarted = false;
     g_tripCompleted = false;
@@ -2808,7 +2861,7 @@ extern "C" __declspec(dllexport) SCSAPI_VOID scs_telemetry_shutdown(void) {
     g_parkingLights = false;
     g_lowBeam = false;
     g_highBeam = false;
-    g_hasAccel = false;
+    g_telemetry.Reset();
     std::lock_guard<std::mutex> lock(g_jobMutex);
     g_job = JobInfo{};
 }
