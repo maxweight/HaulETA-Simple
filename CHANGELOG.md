@@ -1,15 +1,5 @@
 # HaulETA Simple changelog
 
-## Unreleased
-
-- The panel now shows only the speed-limit badge with its unit caption and the G-meter column. The route and ETA readout, the route card, the progress bar and the departure and arrival times are gone, together with the distance left and the job and company names behind them.
-- The fuel gauge, its dial, needle and metal texture are gone, and with them the truck configuration subscription that only fed its tank capacity.
-- The fatigue figure and the rest countdown are gone, together with the [fatigue] full_minutes setting.
-- The local clock and its metal face are gone.
-- settings.ini keeps only the keys the remaining panel reads: [layout] gmeter_separate and [layout] show_gmeter, next to the existing position, transparency, theme, language and units entries. The route card, from-to and ETA keys are no longer written or read, and [fatigue] full_minutes is gone.
-- The plugin now subscribes to two channels through one intake module and reads one snapshot per drawing pass; the blinker and head lamp channels are unchanged. The telemetry intake is covered by a test target that runs without the game.
-- All six languages keep the speed-limit unit captions and the two G-meter headings that are still on screen; the translated texts of the removed readouts are deleted.
-
 ## 0.1.10
 
 - New settings window (Ctrl+F12) in a minimalist yellow-and-black look, drawn entirely by the plugin: black window with a yellow accent bar, capital grey labels, yellow slider, custom drop-downs (the open list marks the chosen entry in yellow with a tick), yellow checkboxes and a yellow "Done" button. Two columns; drag it by its header, close it with ×, Done or Esc. It stays above the panels while open.

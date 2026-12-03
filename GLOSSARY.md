@@ -1,7 +1,5 @@
 # HaulETA Simple
 
-The overlay that draws a speed limit badge and a G-force meter over the game window.
-
 ## Language
 
 **Telemetry**:

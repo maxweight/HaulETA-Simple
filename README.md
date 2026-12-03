@@ -19,9 +19,9 @@ HaulETA Simple shows the information you need on the road in one compact, modern
 | **Headlight glow** | The panel edge glows faint white with parking lights, brighter white with low beam and blue with high beam. |
 | **Indicator glow** | The left or right side of the panel pulses amber in step with your blinker (both sides for hazard lights). |
 | **Themes** | *Dark (carbon)*: carbon fibre and brushed metal. *Light*: white paper card with soft shadow, violet accents and a violet frame around the G-meter face. |
-| **Detachable elements** | Show the G-meter as a separate card anywhere on screen; the main panel gets shorter. |
+| **Detachable G-meter** | Show the G-meter as a separate card anywhere on screen; the main panel gets shorter. |
 | **Show / hide** | Switch the G-meter on and off; the panel adapts. |
-| **km/h or mph** | Speed limit in kilometres or miles. |
+| **km/h or mph** | Speed limit in kilometres per hour or miles per hour. |
 | **Languages** | English (default), Magyar, Русский, Türkçe, Deutsch, Polski. |
 | **TM Real Walk aware** | With the TM Real Walk plugin the panels hide while you walk outside the truck and come back when you sit in it again. |
 | **Smooth & light** | Anti-aliased drawing with per-pixel transparency, animations only while something changes. |
@@ -59,8 +59,8 @@ A minimalist yellow-and-black window, drawn entirely by the plugin. Drag it by i
 - **Transparency** of all panels
 - **Background** – Dark (carbon) or Light
 - **Language** – English, Magyar, Русский, Türkçe, Deutsch, Polski (a new install starts in English)
-- **Units** – Kilometres per hour · km/h, or Miles per hour · mph (speed limit)
-- **Show** – G-meter – can be switched off
+- **Units** – Kilometres per hour · km/h, or Miles per hour · mph
+- **Show** – G-meter (can be switched off)
 - **Separate elements** – G-meter as a separate element
 - **Preview** – the speed limit in the chosen units, live
 
