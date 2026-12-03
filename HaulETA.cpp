@@ -79,14 +79,6 @@ constexpr int kRouteLeft = 82;
 constexpr int kRouteRight = 364;
 constexpr int kArrivalLeft = 206;
 
-constexpr int kFatigueFigureWidth = 22;
-constexpr int kFatigueFigureHeight = 42;
-constexpr int kFatigueX = (kDividerFuel + kDividerFatigue) / 2 - kFatigueFigureWidth / 2;
-constexpr int kFatigueY = 31;
-constexpr int kRestTextTop = 75;
-constexpr int kRestTextBottom = 97;
-constexpr int kRestWarningMinutes = 60;
-
 constexpr int kClockX = 544;
 constexpr int kClockY = 36;
 constexpr int kClockWidth = 120;
@@ -158,8 +150,6 @@ struct UiText {
     const wchar_t* estimatedArrival;
     const wchar_t* timeLeftPrefix;
     const wchar_t* fuel;
-    const wchar_t* fatigue;
-    const wchar_t* restNow;
     const wchar_t* localTime;
     const wchar_t* gForce;
     const wchar_t* peak;
@@ -199,7 +189,7 @@ struct UiText {
 
 constexpr UiText kTexts[] = {
     {L"English",
-        L"DEPARTURE", L"EST. ARRIVAL", L"Time left: ", L"FUEL", L"FATIGUE", L"REST!", L"LOCAL TIME",
+        L"DEPARTURE", L"EST. ARRIVAL", L"Time left: ", L"FUEL", L"LOCAL TIME",
         L"G-FORCE", L"MAX", L"km/h", L"Waiting for a GPS route",
         L"Ctrl+F11 and Ctrl+F12 in use (other program)", L"Ctrl+F11 in use (other program)", L"Ctrl+F12 in use (other program)",
         L"FROM", L"TO", L"No active job", L"arrival ", L"TIME LEFT", L"HRS:MIN",
@@ -209,7 +199,7 @@ constexpr UiText kTexts[] = {
         L"Units", L"Kilometres per hour · km/h", L"Miles per hour · mph", L"mph",
         L"Show", L"G-meter", L"From → to (route card)", L"Time left and ETA", L"Preview", L"Done"},
     {L"Magyar",
-        L"INDULÁS", L"BECSÜLT ÉRKEZÉS", L"Hátralévő idő: ", L"ÜZEMANYAG", L"FÁRADTSÁG", L"PIHENJ!", L"HELYI IDŐ",
+        L"INDULÁS", L"BECSÜLT ÉRKEZÉS", L"Hátralévő idő: ", L"ÜZEMANYAG", L"HELYI IDŐ",
         L"G-ERŐ", L"MAX", L"km/h", L"Várakozás GPS-útvonalra",
         L"Ctrl+F11 és Ctrl+F12 foglalt (másik program)", L"Ctrl+F11 foglalt (másik program)", L"Ctrl+F12 foglalt (másik program)",
         L"HONNAN", L"HOVÁ", L"Nincs aktív fuvar", L"érkezés ", L"HÁTRALÉVŐ", L"ÓRA:PERC",
@@ -219,7 +209,7 @@ constexpr UiText kTexts[] = {
         L"Mértékegység", L"Kilométer per óra · km/h", L"Mérföld per óra · mph", L"mph",
         L"Megjelenítés", L"G-méter", L"Honnan → hová (útvonal-kártya)", L"Hátralévő idő és ETA", L"Előnézet", L"Kész"},
     {L"Русский",
-        L"ВЫЕЗД", L"ОЖИД. ПРИБЫТИЕ", L"Осталось: ", L"ТОПЛИВО", L"УСТАЛОСТЬ", L"ОТДЫХ!", L"МЕСТНОЕ ВРЕМЯ",
+        L"ВЫЕЗД", L"ОЖИД. ПРИБЫТИЕ", L"Осталось: ", L"ТОПЛИВО", L"МЕСТНОЕ ВРЕМЯ",
         L"ПЕРЕГРУЗКА", L"МАКС", L"км/ч", L"Ожидание GPS-маршрута",
         L"Ctrl+F11 и Ctrl+F12 заняты (другая программа)", L"Ctrl+F11 занят (другая программа)", L"Ctrl+F12 занят (другая программа)",
         L"ОТКУДА", L"КУДА", L"Нет активного заказа", L"прибытие ", L"ОСТАЛОСЬ", L"Ч:МИН",
@@ -229,7 +219,7 @@ constexpr UiText kTexts[] = {
         L"Единицы", L"Километры в час · км/ч", L"Мили в час · миль/ч", L"миль/ч",
         L"Показывать", L"G-метр", L"Откуда → куда (карточка маршрута)", L"Остаток времени и ETA", L"Предпросмотр", L"Готово"},
     {L"Türkçe",
-        L"KALKIŞ", L"TAHMİNİ VARIŞ", L"Kalan süre: ", L"YAKIT", L"YORGUNLUK", L"MOLA VER!", L"YEREL SAAT",
+        L"KALKIŞ", L"TAHMİNİ VARIŞ", L"Kalan süre: ", L"YAKIT", L"YEREL SAAT",
         L"G-KUVVETİ", L"MAKS", L"km/s", L"GPS rotası bekleniyor",
         L"Ctrl+F11 ve Ctrl+F12 kullanımda (başka program)", L"Ctrl+F11 kullanımda (başka program)", L"Ctrl+F12 kullanımda (başka program)",
         L"NEREDEN", L"NEREYE", L"Aktif iş yok", L"varış ", L"KALAN", L"SA:DK",
@@ -239,7 +229,7 @@ constexpr UiText kTexts[] = {
         L"Birimler", L"Kilometre/saat · km/s", L"Mil/saat · mph", L"mph",
         L"Göster", L"G-metre", L"Nereden → nereye (rota kartı)", L"Kalan süre ve ETA", L"Önizleme", L"Tamam"},
     {L"Deutsch",
-        L"ABFAHRT", L"ANKUNFT (CA.)", L"Restzeit: ", L"KRAFTSTOFF", L"MÜDIGKEIT", L"PAUSE!", L"ORTSZEIT",
+        L"ABFAHRT", L"ANKUNFT (CA.)", L"Restzeit: ", L"KRAFTSTOFF", L"ORTSZEIT",
         L"G-KRAFT", L"MAX", L"km/h", L"Warte auf GPS-Route",
         L"Strg+F11 und Strg+F12 belegt (anderes Programm)", L"Strg+F11 belegt (anderes Programm)", L"Strg+F12 belegt (anderes Programm)",
         L"VON", L"NACH", L"Kein aktiver Auftrag", L"Ankunft ", L"RESTZEIT", L"STD:MIN",
@@ -249,7 +239,7 @@ constexpr UiText kTexts[] = {
         L"Einheiten", L"Kilometer pro Stunde · km/h", L"Meilen pro Stunde · mph", L"mph",
         L"Anzeigen", L"G-Meter", L"Von → nach (Routenkarte)", L"Restzeit und ETA", L"Vorschau", L"Fertig"},
     {L"Polski",
-        L"WYJAZD", L"SZAC. PRZYJAZD", L"Pozostały czas: ", L"PALIWO", L"ZMĘCZENIE", L"ODPOCZNIJ!", L"CZAS LOKALNY",
+        L"WYJAZD", L"SZAC. PRZYJAZD", L"Pozostały czas: ", L"PALIWO", L"CZAS LOKALNY",
         L"SIŁA G", L"MAKS", L"km/h", L"Oczekiwanie na trasę GPS",
         L"Ctrl+F11 i Ctrl+F12 zajęte (inny program)", L"Ctrl+F11 zajęty (inny program)", L"Ctrl+F12 zajęty (inny program)",
         L"SKĄD", L"DOKĄD", L"Brak aktywnego zlecenia", L"przyjazd ", L"POZOSTAŁO", L"GODZ:MIN",
@@ -281,7 +271,6 @@ constexpr int kMaxTransparency = 80;
 constexpr int kDefaultTransparency = 4;
 constexpr int kOpacityMenuWidth = 760;
 constexpr int kOpacityMenuHeight = 620;
-constexpr int kRestStateFullMinutes = 600;
 constexpr double kPi = 3.14159265358979323846;
 
 constexpr int kHotkeyMoveFailed = 1;
@@ -292,8 +281,6 @@ std::atomic<float> g_speedMps{0.0f};
 std::atomic<std::optional<float>> g_navigationTimeSeconds;
 std::atomic<std::optional<float>> g_localScale;
 std::atomic<std::optional<scs_u32_t>> g_gameTimeMinutes;
-std::atomic<std::optional<scs_s32_t>> g_restStopMinutes;
-std::atomic<scs_s32_t> g_restStopMaxMinutes{0};
 std::atomic<bool> g_leftBlinkerLit{false};
 std::atomic<bool> g_rightBlinkerLit{false};
 std::atomic<bool> g_parkingLights{false};
@@ -335,7 +322,6 @@ bool g_dragMode = false;
 bool g_overlayVisible = false;
 long long g_lastWindowRefreshMs = 0;
 int g_transparency = kDefaultTransparency;
-int g_fatigueFullMinutesOverride = 0;
 struct WindowPosition { int x; int y; bool saved; };
 WindowPosition g_position{0, 0, false};
 WindowPosition g_gPosition{0, 0, false};
@@ -391,8 +377,6 @@ void LoadSettings() {
     g_position.saved = GetPrivateProfileIntW(L"simple", L"saved", legacySaved, file) != 0;
     g_transparency = std::clamp(static_cast<int>(GetPrivateProfileIntW(L"transparency", L"eta",
         kDefaultTransparency, file)), 0, kMaxTransparency);
-    g_fatigueFullMinutesOverride = std::max(0, static_cast<int>(
-        GetPrivateProfileIntW(L"fatigue", L"full_minutes", 0, file)));
     auto readPosition = [file](const wchar_t* section) {
         return WindowPosition{static_cast<int>(GetPrivateProfileIntW(section, L"x", 0, file)),
             static_cast<int>(GetPrivateProfileIntW(section, L"y", 0, file)),
@@ -553,16 +537,6 @@ void StoreLocalScale(const scs_string_t, const scs_u32_t, const scs_value_t* val
     g_localScale = std::optional<float>{value->value_float.value};
 }
 
-void StoreRestStop(const scs_string_t, const scs_u32_t, const scs_value_t* value, const scs_context_t) {
-    if (!value || value->type != SCS_VALUE_TYPE_s32) {
-        g_restStopMinutes = std::nullopt;
-        return;
-    }
-    const scs_s32_t minutes = value->value_s32.value;
-    g_restStopMinutes = std::optional<scs_s32_t>{minutes};
-    if (minutes > g_restStopMaxMinutes.load()) g_restStopMaxMinutes = minutes;
-}
-
 void StoreGameTime(const scs_string_t, const scs_u32_t, const scs_value_t* value, const scs_context_t) {
     if (!value || value->type != SCS_VALUE_TYPE_u32) {
         g_gameTimeMinutes = std::nullopt;
@@ -678,13 +652,6 @@ double EstimateRemainingRealSeconds() {
     if (localScale && *localScale > 0.0f && speed > 1.0)
         return *distance / (speed * *localScale);
     return -1.0;
-}
-
-double RestedFraction() {
-    const int observedMax = g_restStopMaxMinutes.load();
-    const int fullMinutes = g_fatigueFullMinutesOverride > 0 ?
-        g_fatigueFullMinutesOverride : std::max(kRestStateFullMinutes, observedMax);
-    return std::clamp(static_cast<double>(g_restStopMinutes.load().value_or(0)) / fullMinutes, 0.0, 1.0);
 }
 
 bool FontInstalled(const wchar_t* face) {
@@ -922,24 +889,6 @@ double SdSegment(double px, double py, double ax, double ay, double bx, double b
     const double length2 = bax * bax + bay * bay;
     const double h = length2 > 0.0 ? std::clamp((pax * bax + pay * bay) / length2, 0.0, 1.0) : 0.0;
     return std::hypot(pax - bax * h, pay - bay * h) - radius;
-}
-
-template <size_t N>
-double SdConvex(double px, double py, const double (&points)[N][2]) {
-    double centroidX = 0.0, centroidY = 0.0;
-    for (const auto& p : points) { centroidX += p[0] / N; centroidY += p[1] / N; }
-    double distance = -1e9;
-    for (size_t i = 0; i < N; ++i) {
-        const double* a = points[i];
-        const double* b = points[(i + 1) % N];
-        double nx = b[1] - a[1], ny = a[0] - b[0];
-        const double length = std::hypot(nx, ny);
-        if (length <= 0.0) continue;
-        nx /= length; ny /= length;
-        if ((centroidX - a[0]) * nx + (centroidY - a[1]) * ny > 0.0) { nx = -nx; ny = -ny; }
-        distance = std::max(distance, (px - a[0]) * nx + (py - a[1]) * ny);
-    }
-    return distance;
 }
 
 std::vector<uint32_t> BuildBackground(int width) {
@@ -1240,66 +1189,6 @@ void DrawSpeedLimitSign(HDC dc, int x, int y, int size, const TelemetrySnapshot&
         RECT{icx - 20, icy - 13, icx + 20, icy + 14}, DT_CENTER);
 }
 
-void DrawFatigueFigure(int x, int y, double rested, bool available) {
-    rested = std::clamp(rested, 0.0, 1.0);
-    const double ox = x, oy = y;
-    const double body[4][2] = {{ox + 5.5, oy + 10}, {ox + 16.5, oy + 10}, {ox + 15.5, oy + 23}, {ox + 6.5, oy + 23}};
-    const double limbs[4][4] = {
-        {6, 11, 2, 23}, {16, 11, 20, 23},
-        {8.5, 23, 5.5, 39.5}, {13.5, 23, 16.5, 39.5},
-    };
-    auto figure = [=](double px, double py) {
-        double d = SdCircle(px, py, ox + 11.0, oy + 4.5, 4.5);
-        d = std::min(d, SdConvex(px, py, body));
-        for (const auto& limb : limbs)
-            d = std::min(d, SdSegment(px, py, ox + limb[0], oy + limb[1], ox + limb[2], oy + limb[3], 1.7));
-        return d;
-    };
-    const double l = ox - 4, t = oy - 3, r = ox + kFatigueFigureWidth + 4, b = oy + kFatigueFigureHeight + 3;
-
-    FillShape(l, t, r, b, [=](double px, double py) { return figure(px, py) - 1.4; }, Solid(g_pal.figureOutline));
-    FillShape(l, t, r, b, figure, Solid(g_pal.figureHollow));
-    if (!available || rested <= 0.0) return;
-
-    const int minutes = g_restStopMinutes.load().value_or(0);
-    const Rgb color = minutes > 2 * kRestWarningMinutes ? kGood : (minutes > kRestWarningMinutes ? kCaution : kWarning);
-    constexpr double kFillTop = -1.0;
-    const double kFillBottom = kFatigueFigureHeight + 1.0;
-    const double level = oy + kFillBottom - (kFillBottom - kFillTop) * rested;
-    FillShape(l, t, r, b,
-        [=](double px, double py) { return std::max(figure(px, py), level - py); },
-        [=](double, double py) { return Mix(Scale(color, 1.15), Scale(color, 0.8), (py - oy) / kFatigueFigureHeight); });
-}
-
-void DrawFittedText(HDC dc, std::initializer_list<HFONT> fonts, COLORREF color, const wchar_t* text, const RECT& rect) {
-    HFONT chosen = *(fonts.end() - 1);
-    for (HFONT font : fonts) {
-        HGDIOBJ old = SelectObject(dc, font);
-        SIZE size{};
-        GetTextExtentPoint32W(dc, text, static_cast<int>(wcslen(text)), &size);
-        SelectObject(dc, old);
-        if (size.cx <= rect.right - rect.left) { chosen = font; break; }
-    }
-    DrawTextIn(dc, chosen, color, text, rect, DT_CENTER | DT_END_ELLIPSIS);
-}
-
-void DrawRestCountdown(HDC dc, const RECT& rect) {
-    const std::optional<scs_s32_t> restStop = g_restStopMinutes.load();
-    if (!restStop) {
-        DrawTextIn(dc, g_fonts.restTime, Ref(g_pal.textLabel), L"--:--", rect, DT_CENTER);
-        return;
-    }
-    const int minutes = *restStop;
-    if (minutes <= 0) {
-        DrawFittedText(dc, {g_fonts.restTime, g_fonts.footer, g_fonts.smallLabel}, Ref(kWarning), g_txt->restNow, rect);
-        return;
-    }
-    wchar_t text[16]{};
-    _snwprintf_s(text, _countof(text), _TRUNCATE, L"%d:%02d", minutes / 60, minutes % 60);
-    const Rgb color = minutes <= kRestWarningMinutes ? kWarning : g_pal.textValue;
-    DrawTextIn(dc, g_fonts.restTime, Ref(color), text, rect, DT_CENTER);
-}
-
 void DrawClock(HDC dc, int x, int y) {
     if (g_pal.light) {
         const double pill = kClockHeight / 2.0;
@@ -1522,8 +1411,6 @@ void RenderPanel(const TelemetrySnapshot& snapshot) {
     DrawDividers();
     DrawProgressBar(kRouteLeft + 1.5, kRouteRight - 1.5, kProgressY, route.progress);
     DrawSpeedLimitSign(dc, kSpeedSignX, kSpeedSignY, kSpeedSignSize, snapshot);
-    const std::optional<scs_s32_t> restStop = g_restStopMinutes.load();
-    DrawFatigueFigure(kFatigueX, kFatigueY, restStop ? RestedFraction() : 0.0, restStop.has_value());
     DrawClock(dc, kClockX, kClockY);
     DrawGMeterDial(dc);
 
@@ -1537,8 +1424,6 @@ void RenderPanel(const TelemetrySnapshot& snapshot) {
         std::wstring(g_txt->timeLeftPrefix) + route.remaining + L"  ·  " + route.distance : IdleFooterText();
     DrawTextIn(dc, g_fonts.footer, Ref(g_pal.textSoft), footer.c_str(), RECT{kRouteLeft, 72, kRouteRight, 96}, DT_LEFT | DT_END_ELLIPSIS);
 
-    DrawHeading(dc, g_fonts.smallLabel, g_txt->fatigue, RECT{kDividerFuel + 2, 6, kDividerFatigue, 24}, DT_CENTER | DT_END_ELLIPSIS);
-    DrawRestCountdown(dc, RECT{kDividerFuel + 2, kRestTextTop, kDividerFatigue - 2, kRestTextBottom});
     DrawHeading(dc, g_fonts.label, g_txt->localTime, RECT{kDividerFatigue + 2, 6, kDividerClock - 6, 24}, DT_CENTER);
     GdiFlush();
 
@@ -2585,8 +2470,6 @@ extern "C" __declspec(dllexport) SCSAPI_RESULT scs_telemetry_init(
             StoreNavigationTime, "HaulETA: navigation time channel is unavailable."},
         {SCS_TELEMETRY_CHANNEL_local_scale, SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_no_value,
             StoreLocalScale, "HaulETA: local time scale channel is unavailable."},
-        {SCS_TELEMETRY_CHANNEL_next_rest_stop, SCS_VALUE_TYPE_s32, SCS_TELEMETRY_CHANNEL_FLAG_no_value,
-            StoreRestStop, "HaulETA: rest-state channel is unavailable; the fatigue figure will show only its outline."},
         {SCS_TELEMETRY_CHANNEL_game_time, SCS_VALUE_TYPE_u32, SCS_TELEMETRY_CHANNEL_FLAG_no_value,
             StoreGameTime, "HaulETA: in-game clock color channel is unavailable; the clock will stay blue."},
     };
@@ -2621,8 +2504,6 @@ extern "C" __declspec(dllexport) SCSAPI_VOID scs_telemetry_shutdown(void) {
     g_routeMeters = std::nullopt;
     g_navigationTimeSeconds = std::nullopt;
     g_localScale = std::nullopt;
-    g_restStopMinutes = std::nullopt;
-    g_restStopMaxMinutes = 0;
     g_gameTimeMinutes = std::nullopt;
     g_onFoot = false;
     g_tripStarted = false;
