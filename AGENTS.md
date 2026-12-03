@@ -1,3 +1,7 @@
+## rules
+
+- Source code MUST NOT contain comments.
+
 ## Agent skills
 
 ### Issue tracker
