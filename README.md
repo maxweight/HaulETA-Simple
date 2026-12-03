@@ -4,7 +4,7 @@
 
 **Version 0.1.10** · see [CHANGELOG.md](CHANGELOG.md) (from 0.1.8 on the plugin uses the same 0.x.y numbers; earlier builds were shown as 1.x, e.g. "HaulETA Simple 1.7" = 0.1.7)
 
-HaulETA Simple shows the information you need on the road in one compact, modern panel: the speed limit, when you need to rest, the local time and the G-forces your cargo (or your passengers) feel. It reacts to your headlights and indicators with a back-lit edge glow, comes with a dark and a light theme, lets you pull parts of the panel out as separate elements, and speaks six languages.
+HaulETA Simple shows the information you need on the road in one compact, modern panel: the speed limit, the local time and the G-forces your cargo (or your passengers) feel. It reacts to your headlights and indicators with a back-lit edge glow, comes with a dark and a light theme, lets you pull parts of the panel out as separate elements, and speaks six languages.
 
 > Built with **Claude (Anthropic)** — the plugin's code, design, textures pipeline and documentation were created in a collaboration with Claude.
 
@@ -17,7 +17,6 @@ HaulETA Simple shows the information you need on the road in one compact, modern
 | | |
 |---|---|
 | **Speed limit** | Current speed limit from the GPS as a road-sign style badge. |
-| **Fatigue** | A figure that drains as your next rest approaches (green / amber / red) and a live countdown in in-game hours:minutes. |
 | **Local time** | Large digits, blue by day and green in the in-game evening. |
 | **G-meter** | Round dial with the force felt by the driver and passengers (sideways and forward/back), a short trail, the current value and a held peak, coloured by passenger comfort — made with the Coaches DLC in mind. |
 | **Headlight glow** | The panel edge glows faint white with parking lights, brighter white with low beam and blue with high beam. |
@@ -95,9 +94,6 @@ gmeter_separate=0
 route_separate=0
 show_gmeter=1
 show_fromto=1
-; optional: in-game minutes treated as "fully rested" (default 600)
-[fatigue]
-full_minutes=660
 ```
 
 Keep comments on their own lines – a comment after a value would become part of the value.
@@ -109,7 +105,6 @@ HaulETA Simple is a native plugin for the official **SCS Telemetry SDK**. It onl
 | Telemetry | Used for |
 |---|---|
 | `truck.navigation.speed.limit` | speed limit badge |
-| `rest.stop` | fatigue figure and rest countdown |
 | `game.time` | day / evening clock colour |
 | `truck.local.acceleration.linear` | G-meter |
 | `truck.light.parking`, `truck.light.beam.low`, `truck.light.beam.high` | headlight glow |
