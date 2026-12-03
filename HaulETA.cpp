@@ -28,14 +28,134 @@
 
 #pragma comment(lib, "dwmapi.lib")
 
+constexpr double kTurnRadians = 6.28318530717958647692;
+constexpr double kMotionTimeoutSeconds = 0.25;
+
 struct Vec2 {
     float x = 0.0f;
     float z = 0.0f;
 };
 
+struct GForceReading {
+    bool available = false;
+    Vec2 bodyG;
+    double magnitude = 0.0;
+    double peak = 0.0;
+    std::vector<Vec2> trail;
+};
+
+namespace {
+constexpr double kGravity = 9.80665;
+constexpr double kGSmoothingSeconds = 0.12;
+constexpr double kGPeakHoldSeconds = 5.0;
+constexpr int kGTrailLength = 24;
+}
+
+class GMeter {
+public:
+    void Advance(std::optional<Vec2> bodyAcceleration, double wallSeconds);
+    GForceReading Read() const;
+
+private:
+    void Clear();
+
+    bool available = false;
+    double bodyGx = 0.0;
+    double bodyGz = 0.0;
+    double peak = 0.0;
+    double peakWallSeconds = 0.0;
+    double wallClockSeconds = 0.0;
+    std::vector<Vec2> trail;
+};
+
+void GMeter::Advance(std::optional<Vec2> bodyAcceleration, double wallSeconds) {
+    const double wallStep = std::max(wallSeconds, 0.0);
+    wallClockSeconds += wallStep;
+    if (!bodyAcceleration) {
+        Clear();
+        return;
+    }
+    const double step = std::min(wallStep, 0.5);
+    available = true;
+    const double targetX = bodyAcceleration->x / kGravity;
+    const double targetZ = bodyAcceleration->z / kGravity;
+    const double blend = step > 0.0 ? 1.0 - std::exp(-step / kGSmoothingSeconds) : 1.0;
+    bodyGx += (targetX - bodyGx) * blend;
+    bodyGz += (targetZ - bodyGz) * blend;
+
+    const double magnitude = std::hypot(bodyGx, bodyGz);
+    if (trail.size() == static_cast<size_t>(kGTrailLength)) trail.erase(trail.begin());
+    trail.push_back(Vec2{static_cast<float>(bodyGx), static_cast<float>(bodyGz)});
+
+    if (magnitude >= peak) {
+        peak = magnitude;
+        peakWallSeconds = wallClockSeconds;
+    } else if (wallClockSeconds - peakWallSeconds > kGPeakHoldSeconds) {
+        peak = std::max(magnitude, peak - step * 0.1);
+    }
+}
+
+GForceReading GMeter::Read() const {
+    GForceReading reading;
+    reading.available = available;
+    if (!available) return reading;
+    reading.bodyG = Vec2{static_cast<float>(bodyGx), static_cast<float>(bodyGz)};
+    reading.magnitude = std::hypot(bodyGx, bodyGz);
+    reading.peak = peak;
+    reading.trail = trail;
+    return reading;
+}
+
+void GMeter::Clear() {
+    available = false;
+    bodyGx = 0.0;
+    bodyGz = 0.0;
+    peak = 0.0;
+    peakWallSeconds = 0.0;
+    trail.clear();
+}
+
+struct Vec3 {
+    float x = 0.0f;
+    float y = 0.0f;
+    float z = 0.0f;
+};
+
+struct Orientation {
+    float heading = 0.0f;
+    float pitch = 0.0f;
+    float roll = 0.0f;
+};
+
+struct MotionFrame {
+    scs_timestamp_t physicsMicroseconds = 0;
+    bool timerRestart = false;
+    std::optional<Vec3> bodyVelocity;
+    std::optional<Orientation> orientation;
+};
+
 struct TelemetrySnapshot {
     std::optional<float> speedLimitMps;
     std::optional<Vec2> acceleration;
+};
+
+class VehicleBodyAcceleration {
+public:
+    std::optional<Vec2> Step(const MotionFrame& frame);
+    void Reset();
+
+private:
+    struct Mat3 {
+        double m[3][3];
+    };
+
+    static double WrapTurns(double turns);
+    static Mat3 Multiply(const Mat3& left, const Mat3& right);
+    static Mat3 Transpose(const Mat3& value);
+    static Mat3 OrientationMatrix(const Orientation& orientation);
+    static Vec3 Rotate(const Mat3& matrix, const Vec3& vector);
+
+    std::optional<MotionFrame> previous;
 };
 
 struct ScsApi {
@@ -52,12 +172,17 @@ public:
     void Reset();
     void SetDriverActive(bool active);
     void PublishSpeedLimit(std::optional<float> speedLimitMps);
-    void PublishAcceleration(std::optional<Vec2> acceleration);
+    void BeginMotionFrame(scs_timestamp_t physicsMicroseconds, bool timerRestart);
+    void SetBodyVelocity(std::optional<Vec3> bodyVelocity);
+    void SetOrientation(std::optional<Orientation> orientation);
+    void EndMotionFrame();
 
 private:
     mutable std::mutex mutex;
     TelemetrySnapshot snapshot;
     std::atomic<bool> driverActive{false};
+    VehicleBodyAcceleration vehicleBodyAcceleration;
+    MotionFrame pendingFrame;
 };
 
 namespace {
@@ -83,12 +208,8 @@ constexpr int kGTextLeft = kGCenterX + kGBezelRadius + 3;
 constexpr double kGFullScale = 0.5;
 constexpr double kGComfortGood = 0.15;
 constexpr double kGComfortCaution = 0.30;
-constexpr double kGSmoothingSeconds = 0.12;
-constexpr double kGPeakHoldSeconds = 5.0;
-constexpr int kGTrailLength = 24;
 constexpr UINT_PTR kGMeterTimerId = 3;
 constexpr UINT kGMeterIntervalMs = 50;
-constexpr double kGravity = 9.80665;
 
 constexpr int kGCardLeft = kDividerClock + 2;
 constexpr int kGCardWidth = kPanelWidth - kGCardLeft;
@@ -388,21 +509,49 @@ void SCSAPIFUNC StoreSpeedLimit(const scs_string_t, const scs_u32_t, const scs_v
         [](const scs_value_t& reading) { return reading.value_float.value; }));
 }
 
-void SCSAPIFUNC StoreAcceleration(const scs_string_t, const scs_u32_t, const scs_value_t* value, const scs_context_t) {
-    g_telemetry.PublishAcceleration(ReadOptional<Vec2>(value, SCS_VALUE_TYPE_fvector,
-        [](const scs_value_t& reading) { return Vec2{reading.value_fvector.x, reading.value_fvector.z}; }));
-}
-
 void SCSAPIFUNC StoreDrivingState(const scs_event_t event, const void*, const scs_context_t) {
     if (event == SCS_TELEMETRY_EVENT_started) g_telemetry.SetDriverActive(true);
     else if (event == SCS_TELEMETRY_EVENT_paused) g_telemetry.SetDriverActive(false);
 }
 
+void SCSAPIFUNC StoreMotionVelocity(const scs_string_t, const scs_u32_t, const scs_value_t* value, const scs_context_t) {
+    g_telemetry.SetBodyVelocity(ReadOptional<Vec3>(value, SCS_VALUE_TYPE_fvector,
+        [](const scs_value_t& reading) {
+            return Vec3{reading.value_fvector.x, reading.value_fvector.y, reading.value_fvector.z};
+        }));
+}
+
+void SCSAPIFUNC StoreMotionPlacement(const scs_string_t, const scs_u32_t, const scs_value_t* value, const scs_context_t) {
+    g_telemetry.SetOrientation(ReadOptional<Orientation>(value, SCS_VALUE_TYPE_dplacement,
+        [](const scs_value_t& reading) {
+            const scs_value_euler_t& euler = reading.value_dplacement.orientation;
+            return Orientation{euler.heading, euler.pitch, euler.roll};
+        }));
+}
+
+void SCSAPIFUNC StoreFrameStart(const scs_event_t, const void* const eventInfo, const scs_context_t) {
+    const auto* start = static_cast<const scs_telemetry_frame_start_t*>(eventInfo);
+    if (!start) {
+        g_telemetry.BeginMotionFrame(0, true);
+        return;
+    }
+    g_telemetry.BeginMotionFrame(start->paused_simulation_time,
+        (start->flags & SCS_TELEMETRY_FRAME_START_FLAG_timer_restart) != 0);
+}
+
+void SCSAPIFUNC StoreFrameEnd(const scs_event_t, const void*, const scs_context_t) {
+    g_telemetry.EndMotionFrame();
+}
+
 const ChannelRegistration kTelemetryChannels[] = {
     {SCS_TELEMETRY_TRUCK_CHANNEL_navigation_speed_limit, SCS_U32_NIL, SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_no_value,
         StoreSpeedLimit, "HaulETA: navigation speed limit channel is unavailable."},
-    {SCS_TELEMETRY_TRUCK_CHANNEL_local_linear_acceleration, SCS_U32_NIL, SCS_VALUE_TYPE_fvector, SCS_TELEMETRY_CHANNEL_FLAG_no_value,
-        StoreAcceleration, "HaulETA: acceleration channel is unavailable; the G-meter will show no values."},
+    {SCS_TELEMETRY_TRUCK_CHANNEL_local_linear_velocity, SCS_U32_NIL, SCS_VALUE_TYPE_fvector,
+        SCS_TELEMETRY_CHANNEL_FLAG_each_frame | SCS_TELEMETRY_CHANNEL_FLAG_no_value,
+        StoreMotionVelocity, "HaulETA: body velocity channel is unavailable; the G-meter will show no values."},
+    {SCS_TELEMETRY_TRUCK_CHANNEL_world_placement, SCS_U32_NIL, SCS_VALUE_TYPE_dplacement,
+        SCS_TELEMETRY_CHANNEL_FLAG_each_frame | SCS_TELEMETRY_CHANNEL_FLAG_no_value,
+        StoreMotionPlacement, "HaulETA: placement channel is unavailable; the G-meter will show no values."},
 };
 
 void StoreLamp(const scs_string_t, const scs_u32_t, const scs_value_t* value, const scs_context_t context) {
@@ -549,17 +698,8 @@ Texture g_carbon;
 Texture g_metalGMeter;
 Texture g_paper;
 
-struct GSample { double right, forward; };
-struct GMeterState {
-    double right = 0.0;
-    double forward = 0.0;
-    double peak = 0.0;
-    long long peakMs = 0;
-    long long lastMs = 0;
-    GSample trail[kGTrailLength]{};
-    int trailCount = 0;
-    int trailHead = 0;
-} g_gmeter;
+GMeter g_gmeter;
+long long g_gmeterLastMs = 0;
 std::vector<uint32_t> g_background;
 Texture g_diffuser;
 double g_diffuserMean = 0.0;
@@ -905,33 +1045,14 @@ Rgb GComfortColor(double g) {
     return g < kGComfortGood ? kGood : (g < kGComfortCaution ? kCaution : kWarning);
 }
 
-void UpdateGMeter(const TelemetrySnapshot& snapshot) {
+void UpdateGMeter(std::optional<Vec2> acceleration) {
     const long long now = SteadyMillis();
-    const double dt = g_gmeter.lastMs ? std::clamp((now - g_gmeter.lastMs) / 1000.0, 0.0, 0.5) : 0.0;
-    g_gmeter.lastMs = now;
-    if (!snapshot.acceleration) {
-        g_gmeter = GMeterState{};
-        g_gmeter.lastMs = now;
-        return;
-    }
-    const double right = -snapshot.acceleration->x / kGravity;
-    const double forward = snapshot.acceleration->z / kGravity;
-    const double k = dt > 0.0 ? 1.0 - std::exp(-dt / kGSmoothingSeconds) : 1.0;
-    g_gmeter.right += (right - g_gmeter.right) * k;
-    g_gmeter.forward += (forward - g_gmeter.forward) * k;
-
-    g_gmeter.trailHead = (g_gmeter.trailHead + 1) % kGTrailLength;
-    g_gmeter.trail[g_gmeter.trailHead] = {g_gmeter.right, g_gmeter.forward};
-    g_gmeter.trailCount = std::min(g_gmeter.trailCount + 1, kGTrailLength);
-
-    const double magnitude = std::hypot(g_gmeter.right, g_gmeter.forward);
-    if (magnitude >= g_gmeter.peak) {
-        g_gmeter.peak = magnitude;
-        g_gmeter.peakMs = now;
-    } else if (now - g_gmeter.peakMs > static_cast<long long>(kGPeakHoldSeconds * 1000)) {
-        g_gmeter.peak = std::max(magnitude, g_gmeter.peak - dt * 0.1);
-    }
+    const double dt = g_gmeterLastMs ? (now - g_gmeterLastMs) / 1000.0 : 0.0;
+    g_gmeterLastMs = now;
+    g_gmeter.Advance(acceleration, dt);
 }
+
+double DialRightAxis(double bodyRight) { return -bodyRight; }
 
 void GDialPoint(double right, double forward, double& x, double& y) {
     const double scale = (kGFaceRadius - 4.0) / kGFullScale;
@@ -982,20 +1103,21 @@ void DrawGMeterDial(HDC dc) {
     DrawHeading(dc, g_fonts.smallLabel, g_txt->peak, RECT{kGTextLeft, 62, kPanelWidth - 8, 76}, DT_LEFT);
 }
 
-void DrawGMeterDynamic(HDC dc, const TelemetrySnapshot& snapshot) {
-    const bool available = snapshot.acceleration.has_value();
+void DrawGMeterDynamic(HDC dc, const GForceReading& reading) {
+    const bool available = reading.available;
     if (available) {
-        for (int i = g_gmeter.trailCount - 1; i >= 1; --i) {
-            const GSample& s = g_gmeter.trail[(g_gmeter.trailHead - i + kGTrailLength) % kGTrailLength];
+        const int sampleCount = static_cast<int>(reading.trail.size());
+        for (int index = 0; index < sampleCount - 1; ++index) {
+            const Vec2& sample = reading.trail[static_cast<size_t>(index)];
             double x = 0.0, y = 0.0;
-            GDialPoint(s.right, s.forward, x, y);
-            const double age = static_cast<double>(i) / kGTrailLength;
+            GDialPoint(DialRightAxis(sample.x), sample.z, x, y);
+            const double age = static_cast<double>(sampleCount - 1 - index) / kGTrailLength;
             FillShape(x - 3, y - 3, x + 3, y + 3, [=](double px, double py) { return SdCircle(px, py, x, y, 1.6); },
                 Solid(g_pal.accent), 0.45 * (1.0 - age));
         }
         double x = 0.0, y = 0.0;
-        GDialPoint(g_gmeter.right, g_gmeter.forward, x, y);
-        const Rgb color = GComfortColor(std::hypot(g_gmeter.right, g_gmeter.forward));
+        GDialPoint(DialRightAxis(reading.bodyG.x), reading.bodyG.z, x, y);
+        const Rgb color = GComfortColor(reading.magnitude);
         FillShape(x - 9, y - 9, x + 9, y + 9, [=](double px, double py) { return SdCircle(px, py, x, y, 4.5); },
             Solid(color), 0.35, 4.0);
         FillShape(x - 6, y - 6, x + 6, y + 6, [=](double px, double py) { return SdCircle(px, py, x, y, 4.2); },
@@ -1006,13 +1128,12 @@ void DrawGMeterDynamic(HDC dc, const TelemetrySnapshot& snapshot) {
     wchar_t peak[16] = L"--";
     Rgb currentColor = g_pal.textLabel;
     if (available) {
-        const double magnitude = std::hypot(g_gmeter.right, g_gmeter.forward);
-        _snwprintf_s(current, _countof(current), _TRUNCATE, L"%.2f", magnitude);
-        _snwprintf_s(peak, _countof(peak), _TRUNCATE, L"%.2f", g_gmeter.peak);
-        currentColor = GComfortColor(magnitude);
+        _snwprintf_s(current, _countof(current), _TRUNCATE, L"%.2f", reading.magnitude);
+        _snwprintf_s(peak, _countof(peak), _TRUNCATE, L"%.2f", reading.peak);
+        currentColor = GComfortColor(reading.magnitude);
     }
     DrawTextIn(dc, g_fonts.gForceValue, Ref(currentColor), current, RECT{kGTextLeft, 34, kPanelWidth - 6, 58}, DT_LEFT);
-    DrawTextIn(dc, g_fonts.gForcePeak, Ref(available ? GComfortColor(g_gmeter.peak) : g_pal.textLabel), peak,
+    DrawTextIn(dc, g_fonts.gForcePeak, Ref(available ? GComfortColor(reading.peak) : g_pal.textLabel), peak,
         RECT{kGTextLeft, 75, kPanelWidth - 6, 93}, DT_LEFT);
     GdiFlush();
 }
@@ -1142,7 +1263,7 @@ void PresentAll(bool rebuild, bool gMeterOnly) {
     else std::copy(g_panelBase.begin(), g_panelBase.end(), g_canvas.pixels);
     {
         TargetScope scope(g_canvas.pixels, kPanelWidth, kPanelHeight);
-        DrawGMeterDynamic(g_canvas.dc, snapshot);
+        DrawGMeterDynamic(g_canvas.dc, g_gmeter.Read());
     }
     if (!gMeterOnly) {
         AssembleMainPanel();
@@ -1854,7 +1975,7 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         }
         if (wParam == kGMeterTimerId) {
             if (!g_overlayVisible && !g_dragMode) return 0;
-            UpdateGMeter(g_telemetry.Read());
+            UpdateGMeter(g_telemetry.Read().acceleration);
             if (!g_showGMeter) return 0;
             if (!g_glowTimerRunning) PresentAll(false, g_gmeterSeparate);
             return 0;
@@ -1983,7 +2104,8 @@ void WindowMain() {
     g_glowRight = 0.0;
     g_lightWhite = 0.0;
     g_lightBlue = 0.0;
-    g_gmeter = GMeterState{};
+    g_gmeter = GMeter{};
+    g_gmeterLastMs = 0;
 }
 
 void StopWindow() {
@@ -1991,6 +2113,74 @@ void StopWindow() {
     if (HWND window = g_window.load()) PostMessageW(window, WM_CLOSE, 0, 0);
     if (g_windowThread.joinable()) g_windowThread.join();
 }
+}
+
+double VehicleBodyAcceleration::WrapTurns(double turns) { return turns - std::floor(turns); }
+
+VehicleBodyAcceleration::Mat3 VehicleBodyAcceleration::Multiply(const Mat3& left, const Mat3& right) {
+    Mat3 result{};
+    for (int row = 0; row < 3; ++row)
+        for (int column = 0; column < 3; ++column) {
+            double sum = 0.0;
+            for (int k = 0; k < 3; ++k) sum += left.m[row][k] * right.m[k][column];
+            result.m[row][column] = sum;
+        }
+    return result;
+}
+
+VehicleBodyAcceleration::Mat3 VehicleBodyAcceleration::Transpose(const Mat3& value) {
+    Mat3 result{};
+    for (int row = 0; row < 3; ++row)
+        for (int column = 0; column < 3; ++column) result.m[row][column] = value.m[column][row];
+    return result;
+}
+
+VehicleBodyAcceleration::Mat3 VehicleBodyAcceleration::OrientationMatrix(const Orientation& orientation) {
+    const double heading = kTurnRadians * WrapTurns(static_cast<double>(orientation.heading));
+    const double pitch = kTurnRadians * static_cast<double>(orientation.pitch);
+    const double roll = kTurnRadians * static_cast<double>(orientation.roll);
+    const double ch = std::cos(heading), sh = std::sin(heading);
+    const double cp = std::cos(pitch), sp = std::sin(pitch);
+    const double cr = std::cos(roll), sr = std::sin(roll);
+    const Mat3 yaw{ {{ch, 0.0, sh}, {0.0, 1.0, 0.0}, {-sh, 0.0, ch}} };
+    const Mat3 pitchRotation{ {{1.0, 0.0, 0.0}, {0.0, cp, -sp}, {0.0, sp, cp}} };
+    const Mat3 rollRotation{ {{cr, -sr, 0.0}, {sr, cr, 0.0}, {0.0, 0.0, 1.0}} };
+    return Multiply(Multiply(yaw, pitchRotation), rollRotation);
+}
+
+Vec3 VehicleBodyAcceleration::Rotate(const Mat3& matrix, const Vec3& vector) {
+    const double components[3] = {vector.x, vector.y, vector.z};
+    double result[3] = {0.0, 0.0, 0.0};
+    for (int row = 0; row < 3; ++row)
+        for (int column = 0; column < 3; ++column) result[row] += matrix.m[row][column] * components[column];
+    return Vec3{static_cast<float>(result[0]), static_cast<float>(result[1]), static_cast<float>(result[2])};
+}
+
+std::optional<Vec2> VehicleBodyAcceleration::Step(const MotionFrame& frame) {
+    if (frame.timerRestart || (previous && frame.physicsMicroseconds <= previous->physicsMicroseconds)) {
+        previous.reset();
+        return std::nullopt;
+    }
+    if (!frame.bodyVelocity || !frame.orientation) return std::nullopt;
+    std::optional<Vec2> reading;
+    if (previous) {
+        const double interval = (frame.physicsMicroseconds - previous->physicsMicroseconds) / 1000000.0;
+        if (interval > kMotionTimeoutSeconds) {
+            previous.reset();
+            return std::nullopt;
+        }
+        const Mat3 rotation = Multiply(Transpose(OrientationMatrix(*frame.orientation)),
+            OrientationMatrix(*previous->orientation));
+        const Vec3 earlier = Rotate(rotation, *previous->bodyVelocity);
+        reading = Vec2{static_cast<float>((frame.bodyVelocity->x - earlier.x) / interval),
+            static_cast<float>((frame.bodyVelocity->z - earlier.z) / interval)};
+    }
+    previous = frame;
+    return reading;
+}
+
+void VehicleBodyAcceleration::Reset() {
+    previous.reset();
 }
 
 bool Telemetry::Register(const ScsApi& api) {
@@ -2007,6 +2197,11 @@ bool Telemetry::Register(const ScsApi& api) {
         api.registerForEvent(SCS_TELEMETRY_EVENT_paused, StoreDrivingState, nullptr) != SCS_RESULT_ok) {
         if (api.log)
             api.log(SCS_LOG_TYPE_warning, "HaulETA: driving-state events are unavailable; the overlay will remain hidden until gameplay starts.");
+    }
+    if (api.registerForEvent(SCS_TELEMETRY_EVENT_frame_start, StoreFrameStart, nullptr) != SCS_RESULT_ok ||
+        api.registerForEvent(SCS_TELEMETRY_EVENT_frame_end, StoreFrameEnd, nullptr) != SCS_RESULT_ok) {
+        if (api.log)
+            api.log(SCS_LOG_TYPE_warning, "HaulETA: frame events are unavailable; the G-meter will show no values.");
     }
     return registered;
 }
@@ -2029,16 +2224,35 @@ void Telemetry::PublishSpeedLimit(std::optional<float> speedLimitMps) {
     snapshot.speedLimitMps = speedLimitMps;
 }
 
-void Telemetry::PublishAcceleration(std::optional<Vec2> acceleration) {
+void Telemetry::BeginMotionFrame(scs_timestamp_t physicsMicroseconds, bool timerRestart) {
     std::lock_guard<std::mutex> lock(mutex);
-    snapshot.acceleration = acceleration;
+    pendingFrame = MotionFrame{};
+    pendingFrame.physicsMicroseconds = physicsMicroseconds;
+    pendingFrame.timerRestart = timerRestart;
+}
+
+void Telemetry::SetBodyVelocity(std::optional<Vec3> bodyVelocity) {
+    std::lock_guard<std::mutex> lock(mutex);
+    pendingFrame.bodyVelocity = bodyVelocity;
+}
+
+void Telemetry::SetOrientation(std::optional<Orientation> orientation) {
+    std::lock_guard<std::mutex> lock(mutex);
+    pendingFrame.orientation = orientation;
+}
+
+void Telemetry::EndMotionFrame() {
+    std::lock_guard<std::mutex> lock(mutex);
+    const MotionFrame frame = pendingFrame;
+    pendingFrame = MotionFrame{};
+    snapshot.acceleration = vehicleBodyAcceleration.Step(frame);
 }
 
 void Telemetry::Reset() {
-    {
-        std::lock_guard<std::mutex> lock(mutex);
-        snapshot = TelemetrySnapshot{};
-    }
+    std::lock_guard<std::mutex> lock(mutex);
+    snapshot = TelemetrySnapshot{};
+    vehicleBodyAcceleration.Reset();
+    pendingFrame = MotionFrame{};
     driverActive = false;
 }
 
