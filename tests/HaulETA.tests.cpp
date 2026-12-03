@@ -549,3 +549,49 @@ TEST_CASE("a quarter turn produces the expected acceleration components") {
     CHECK(snapshot.acceleration->x == doctest::Approx(-200.0f));
     CHECK(snapshot.acceleration->z == doctest::Approx(0.0f));
 }
+
+TEST_CASE("a pitch change rotates the earlier velocity about the right axis") {
+    FakeScsApi fake;
+    REQUIRE(ArrangeMotion(fake));
+    DriveFrame(fake, MotionStep{}.At(1000000).Moving(0.0f, 10.0f, -20.0f).Rolled(0.0f, 0.0f));
+    DriveFrame(fake, MotionStep{}.At(1100000).Moving(0.0f, 10.0f, 0.0f).Rolled(0.25f, 0.0f));
+    const TelemetrySnapshot snapshot = g_telemetry.Read();
+    REQUIRE(snapshot.acceleration.has_value());
+    CHECK(snapshot.acceleration->x == doctest::Approx(0.0f));
+    CHECK(snapshot.acceleration->z == doctest::Approx(100.0f));
+}
+
+TEST_CASE("a roll change rotates the earlier velocity about the back axis") {
+    FakeScsApi fake;
+    REQUIRE(ArrangeMotion(fake));
+    DriveFrame(fake, MotionStep{}.At(1000000).Moving(0.0f, 10.0f, -20.0f).Rolled(0.0f, 0.0f));
+    DriveFrame(fake, MotionStep{}.At(1100000).Moving(0.0f, 10.0f, -20.0f).Rolled(0.0f, 0.25f));
+    const TelemetrySnapshot snapshot = g_telemetry.Read();
+    REQUIRE(snapshot.acceleration.has_value());
+    CHECK(snapshot.acceleration->x == doctest::Approx(-100.0f));
+    CHECK(snapshot.acceleration->z == doctest::Approx(0.0f));
+}
+
+TEST_CASE("a sustained turn sampled in body axes reports a steady reading") {
+    constexpr float kHeadingStep = 0.125f;
+    constexpr int kQuarterFrames = 4;
+    constexpr float kExpectedRight = -141.4214f;
+    constexpr float kExpectedBack = -58.5786f;
+
+    float earlierHeading = 0.0f;
+    float currentHeading = kHeadingStep;
+    for (int step = 0; step < kQuarterFrames; ++step) {
+        CAPTURE(earlierHeading);
+        CAPTURE(currentHeading);
+        FakeScsApi fake;
+        REQUIRE(ArrangeMotion(fake));
+        DriveFrame(fake, MotionStep{}.At(1000000).Moving(0.0f, 0.0f, -20.0f).Turned(earlierHeading));
+        DriveFrame(fake, MotionStep{}.At(1100000).Moving(0.0f, 0.0f, -20.0f).Turned(currentHeading));
+        const TelemetrySnapshot snapshot = g_telemetry.Read();
+        REQUIRE(snapshot.acceleration.has_value());
+        CHECK(snapshot.acceleration->x == doctest::Approx(kExpectedRight));
+        CHECK(snapshot.acceleration->z == doctest::Approx(kExpectedBack));
+        earlierHeading = currentHeading;
+        currentHeading += kHeadingStep;
+    }
+}
