@@ -123,7 +123,7 @@ TEST_CASE("registration") {
     g_fakeApi = &fake;
     g_telemetry.Reset();
     REQUIRE(g_telemetry.Register(fake.Value()));
-    REQUIRE(fake.channels.size() == 2);
+    REQUIRE(fake.channels.size() == 4);
 
     CHECK(fake.channels[0].name == "truck.navigation.speed.limit");
     CHECK(fake.channels[0].index == SCS_U32_NIL);
@@ -135,8 +135,20 @@ TEST_CASE("registration") {
     CHECK(fake.channels[1].type == SCS_VALUE_TYPE_fvector);
     CHECK(fake.channels[1].flags == SCS_TELEMETRY_CHANNEL_FLAG_no_value);
 
+    CHECK(fake.channels[2].name == "truck.local.velocity.linear");
+    CHECK(fake.channels[2].index == SCS_U32_NIL);
+    CHECK(fake.channels[2].type == SCS_VALUE_TYPE_fvector);
+    CHECK(fake.channels[2].flags == (SCS_TELEMETRY_CHANNEL_FLAG_each_frame | SCS_TELEMETRY_CHANNEL_FLAG_no_value));
+
+    CHECK(fake.channels[3].name == "truck.world.placement");
+    CHECK(fake.channels[3].index == SCS_U32_NIL);
+    CHECK(fake.channels[3].type == SCS_VALUE_TYPE_dplacement);
+    CHECK(fake.channels[3].flags == (SCS_TELEMETRY_CHANNEL_FLAG_each_frame | SCS_TELEMETRY_CHANNEL_FLAG_no_value));
+
     CHECK(fake.FindEvent(SCS_TELEMETRY_EVENT_started) != nullptr);
     CHECK(fake.FindEvent(SCS_TELEMETRY_EVENT_paused) != nullptr);
+    CHECK(fake.FindEvent(SCS_TELEMETRY_EVENT_frame_start) != nullptr);
+    CHECK(fake.FindEvent(SCS_TELEMETRY_EVENT_frame_end) != nullptr);
 }
 
 TEST_CASE("speed limit value") {
@@ -253,6 +265,6 @@ TEST_CASE("registration failure") {
     g_fakeApi = &fake;
     g_telemetry.Reset();
     CHECK_FALSE(g_telemetry.Register(fake.Value()));
-    CHECK(fake.logLines.size() == 2);
+    CHECK(fake.logLines.size() == 4);
     for (const std::string& line : fake.logLines) CHECK(line.find("unavailable") != std::string::npos);
 }
