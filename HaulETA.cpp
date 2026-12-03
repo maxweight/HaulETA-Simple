@@ -66,12 +66,13 @@ private:
 };
 
 void GMeter::Advance(std::optional<Vec2> vehicleBodyAcceleration, double wallSeconds) {
-    const double dt = wallSeconds;
-    clockSeconds += dt;
+    const double elapsed = std::max(wallSeconds, 0.0);
+    clockSeconds += elapsed;
     if (!vehicleBodyAcceleration) {
         Clear();
         return;
     }
+    const double dt = std::min(elapsed, 0.5);
     available = true;
     const double bodyGx = vehicleBodyAcceleration->x / kGravity;
     const double bodyGz = vehicleBodyAcceleration->z / kGravity;
@@ -972,7 +973,7 @@ Rgb GComfortColor(double g) {
 
 void UpdateGMeter(const TelemetrySnapshot& snapshot) {
     const long long now = SteadyMillis();
-    const double dt = g_gmeterLastMs ? std::clamp((now - g_gmeterLastMs) / 1000.0, 0.0, 0.5) : 0.0;
+    const double dt = g_gmeterLastMs ? (now - g_gmeterLastMs) / 1000.0 : 0.0;
     g_gmeterLastMs = now;
     g_gmeter.Advance(snapshot.acceleration, dt);
 }
