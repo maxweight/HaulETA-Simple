@@ -33,6 +33,85 @@ struct Vec2 {
     float z = 0.0f;
 };
 
+struct GForceReading {
+    bool available = false;
+    Vec2 bodyG;
+    double magnitude = 0.0;
+    double peak = 0.0;
+    std::vector<Vec2> trail;
+};
+
+namespace {
+constexpr double kGravity = 9.80665;
+constexpr double kGSmoothingSeconds = 0.12;
+constexpr double kGPeakHoldSeconds = 5.0;
+constexpr int kGTrailLength = 24;
+}
+
+class GMeter {
+public:
+    void Advance(std::optional<Vec2> vehicleBodyAcceleration, double wallSeconds);
+    GForceReading Read() const;
+
+private:
+    void Clear();
+
+    bool available = false;
+    double bodyGx = 0.0;
+    double bodyGz = 0.0;
+    double peak = 0.0;
+    double peakSeconds = 0.0;
+    double clockSeconds = 0.0;
+    std::vector<Vec2> trail;
+};
+
+void GMeter::Advance(std::optional<Vec2> vehicleBodyAcceleration, double wallSeconds) {
+    const double elapsed = std::max(wallSeconds, 0.0);
+    clockSeconds += elapsed;
+    if (!vehicleBodyAcceleration) {
+        Clear();
+        return;
+    }
+    const double dt = std::min(elapsed, 0.5);
+    available = true;
+    const double bodyGx = vehicleBodyAcceleration->x / kGravity;
+    const double bodyGz = vehicleBodyAcceleration->z / kGravity;
+    const double k = dt > 0.0 ? 1.0 - std::exp(-dt / kGSmoothingSeconds) : 1.0;
+    this->bodyGx += (bodyGx - this->bodyGx) * k;
+    this->bodyGz += (bodyGz - this->bodyGz) * k;
+
+    const double magnitude = std::hypot(this->bodyGx, this->bodyGz);
+    if (trail.size() == static_cast<size_t>(kGTrailLength)) trail.erase(trail.begin());
+    trail.push_back(Vec2{static_cast<float>(this->bodyGx), static_cast<float>(this->bodyGz)});
+
+    if (magnitude >= peak) {
+        peak = magnitude;
+        peakSeconds = clockSeconds;
+    } else if (clockSeconds - peakSeconds > kGPeakHoldSeconds) {
+        peak = std::max(magnitude, peak - dt * 0.1);
+    }
+}
+
+GForceReading GMeter::Read() const {
+    GForceReading reading;
+    reading.available = available;
+    if (!available) return reading;
+    reading.bodyG = Vec2{static_cast<float>(bodyGx), static_cast<float>(bodyGz)};
+    reading.magnitude = std::hypot(bodyGx, bodyGz);
+    reading.peak = peak;
+    reading.trail = trail;
+    return reading;
+}
+
+void GMeter::Clear() {
+    available = false;
+    bodyGx = 0.0;
+    bodyGz = 0.0;
+    peak = 0.0;
+    peakSeconds = 0.0;
+    trail.clear();
+}
+
 struct TelemetrySnapshot {
     std::optional<float> speedLimitMps;
     std::optional<Vec2> acceleration;
@@ -83,12 +162,8 @@ constexpr int kGTextLeft = kGCenterX + kGBezelRadius + 3;
 constexpr double kGFullScale = 0.5;
 constexpr double kGComfortGood = 0.15;
 constexpr double kGComfortCaution = 0.30;
-constexpr double kGSmoothingSeconds = 0.12;
-constexpr double kGPeakHoldSeconds = 5.0;
-constexpr int kGTrailLength = 24;
 constexpr UINT_PTR kGMeterTimerId = 3;
 constexpr UINT kGMeterIntervalMs = 50;
-constexpr double kGravity = 9.80665;
 
 constexpr int kGCardLeft = kDividerClock + 2;
 constexpr int kGCardWidth = kPanelWidth - kGCardLeft;
@@ -549,17 +624,8 @@ Texture g_carbon;
 Texture g_metalGMeter;
 Texture g_paper;
 
-struct GSample { double right, forward; };
-struct GMeterState {
-    double right = 0.0;
-    double forward = 0.0;
-    double peak = 0.0;
-    long long peakMs = 0;
-    long long lastMs = 0;
-    GSample trail[kGTrailLength]{};
-    int trailCount = 0;
-    int trailHead = 0;
-} g_gmeter;
+GMeter g_gmeter;
+long long g_gmeterLastMs = 0;
 std::vector<uint32_t> g_background;
 Texture g_diffuser;
 double g_diffuserMean = 0.0;
@@ -907,30 +973,9 @@ Rgb GComfortColor(double g) {
 
 void UpdateGMeter(const TelemetrySnapshot& snapshot) {
     const long long now = SteadyMillis();
-    const double dt = g_gmeter.lastMs ? std::clamp((now - g_gmeter.lastMs) / 1000.0, 0.0, 0.5) : 0.0;
-    g_gmeter.lastMs = now;
-    if (!snapshot.acceleration) {
-        g_gmeter = GMeterState{};
-        g_gmeter.lastMs = now;
-        return;
-    }
-    const double right = -snapshot.acceleration->x / kGravity;
-    const double forward = snapshot.acceleration->z / kGravity;
-    const double k = dt > 0.0 ? 1.0 - std::exp(-dt / kGSmoothingSeconds) : 1.0;
-    g_gmeter.right += (right - g_gmeter.right) * k;
-    g_gmeter.forward += (forward - g_gmeter.forward) * k;
-
-    g_gmeter.trailHead = (g_gmeter.trailHead + 1) % kGTrailLength;
-    g_gmeter.trail[g_gmeter.trailHead] = {g_gmeter.right, g_gmeter.forward};
-    g_gmeter.trailCount = std::min(g_gmeter.trailCount + 1, kGTrailLength);
-
-    const double magnitude = std::hypot(g_gmeter.right, g_gmeter.forward);
-    if (magnitude >= g_gmeter.peak) {
-        g_gmeter.peak = magnitude;
-        g_gmeter.peakMs = now;
-    } else if (now - g_gmeter.peakMs > static_cast<long long>(kGPeakHoldSeconds * 1000)) {
-        g_gmeter.peak = std::max(magnitude, g_gmeter.peak - dt * 0.1);
-    }
+    const double dt = g_gmeterLastMs ? (now - g_gmeterLastMs) / 1000.0 : 0.0;
+    g_gmeterLastMs = now;
+    g_gmeter.Advance(snapshot.acceleration, dt);
 }
 
 void GDialPoint(double right, double forward, double& x, double& y) {
@@ -982,20 +1027,21 @@ void DrawGMeterDial(HDC dc) {
     DrawHeading(dc, g_fonts.smallLabel, g_txt->peak, RECT{kGTextLeft, 62, kPanelWidth - 8, 76}, DT_LEFT);
 }
 
-void DrawGMeterDynamic(HDC dc, const TelemetrySnapshot& snapshot) {
-    const bool available = snapshot.acceleration.has_value();
+void DrawGMeterDynamic(HDC dc, const GForceReading& reading) {
+    const bool available = reading.available;
     if (available) {
-        for (int i = g_gmeter.trailCount - 1; i >= 1; --i) {
-            const GSample& s = g_gmeter.trail[(g_gmeter.trailHead - i + kGTrailLength) % kGTrailLength];
+        const int capacity = static_cast<int>(reading.trail.size());
+        for (int index = 0; index < capacity - 1; ++index) {
+            const Vec2& sample = reading.trail[static_cast<size_t>(index)];
             double x = 0.0, y = 0.0;
-            GDialPoint(s.right, s.forward, x, y);
-            const double age = static_cast<double>(i) / kGTrailLength;
+            GDialPoint(-sample.x, sample.z, x, y);
+            const double age = static_cast<double>(capacity - 1 - index) / kGTrailLength;
             FillShape(x - 3, y - 3, x + 3, y + 3, [=](double px, double py) { return SdCircle(px, py, x, y, 1.6); },
                 Solid(g_pal.accent), 0.45 * (1.0 - age));
         }
         double x = 0.0, y = 0.0;
-        GDialPoint(g_gmeter.right, g_gmeter.forward, x, y);
-        const Rgb color = GComfortColor(std::hypot(g_gmeter.right, g_gmeter.forward));
+        GDialPoint(-reading.bodyG.x, reading.bodyG.z, x, y);
+        const Rgb color = GComfortColor(reading.magnitude);
         FillShape(x - 9, y - 9, x + 9, y + 9, [=](double px, double py) { return SdCircle(px, py, x, y, 4.5); },
             Solid(color), 0.35, 4.0);
         FillShape(x - 6, y - 6, x + 6, y + 6, [=](double px, double py) { return SdCircle(px, py, x, y, 4.2); },
@@ -1006,13 +1052,12 @@ void DrawGMeterDynamic(HDC dc, const TelemetrySnapshot& snapshot) {
     wchar_t peak[16] = L"--";
     Rgb currentColor = g_pal.textLabel;
     if (available) {
-        const double magnitude = std::hypot(g_gmeter.right, g_gmeter.forward);
-        _snwprintf_s(current, _countof(current), _TRUNCATE, L"%.2f", magnitude);
-        _snwprintf_s(peak, _countof(peak), _TRUNCATE, L"%.2f", g_gmeter.peak);
-        currentColor = GComfortColor(magnitude);
+        _snwprintf_s(current, _countof(current), _TRUNCATE, L"%.2f", reading.magnitude);
+        _snwprintf_s(peak, _countof(peak), _TRUNCATE, L"%.2f", reading.peak);
+        currentColor = GComfortColor(reading.magnitude);
     }
     DrawTextIn(dc, g_fonts.gForceValue, Ref(currentColor), current, RECT{kGTextLeft, 34, kPanelWidth - 6, 58}, DT_LEFT);
-    DrawTextIn(dc, g_fonts.gForcePeak, Ref(available ? GComfortColor(g_gmeter.peak) : g_pal.textLabel), peak,
+    DrawTextIn(dc, g_fonts.gForcePeak, Ref(available ? GComfortColor(reading.peak) : g_pal.textLabel), peak,
         RECT{kGTextLeft, 75, kPanelWidth - 6, 93}, DT_LEFT);
     GdiFlush();
 }
@@ -1142,7 +1187,7 @@ void PresentAll(bool rebuild, bool gMeterOnly) {
     else std::copy(g_panelBase.begin(), g_panelBase.end(), g_canvas.pixels);
     {
         TargetScope scope(g_canvas.pixels, kPanelWidth, kPanelHeight);
-        DrawGMeterDynamic(g_canvas.dc, snapshot);
+        DrawGMeterDynamic(g_canvas.dc, g_gmeter.Read());
     }
     if (!gMeterOnly) {
         AssembleMainPanel();
@@ -1983,7 +2028,8 @@ void WindowMain() {
     g_glowRight = 0.0;
     g_lightWhite = 0.0;
     g_lightBlue = 0.0;
-    g_gmeter = GMeterState{};
+    g_gmeter = GMeter{};
+    g_gmeterLastMs = 0;
 }
 
 void StopWindow() {

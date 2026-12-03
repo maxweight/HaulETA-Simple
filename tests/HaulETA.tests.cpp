@@ -256,3 +256,93 @@ TEST_CASE("registration failure") {
     CHECK(fake.logLines.size() == 2);
     for (const std::string& line : fake.logLines) CHECK(line.find("unavailable") != std::string::npos);
 }
+
+TEST_CASE("g meter jumps on a zero interval") {
+    GMeter meter;
+    REQUIRE_FALSE(meter.Read().available);
+
+    meter.Advance(Vec2{4.903325f, -9.80665f}, 0.0);
+
+    const GForceReading reading = meter.Read();
+    REQUIRE(reading.available);
+    CHECK(reading.bodyG.x == doctest::Approx(0.5f));
+    CHECK(reading.bodyG.z == doctest::Approx(-1.0f));
+    CHECK(reading.magnitude == doctest::Approx(std::hypot(0.5, 1.0)));
+}
+
+TEST_CASE("g meter approaches along the smoothing time constant") {
+    GMeter meter;
+    const double tau = 0.12;
+    const double target = 9.80665;
+
+    meter.Advance(Vec2{0.0f, static_cast<float>(target)}, tau);
+    CHECK(meter.Read().bodyG.z == doctest::Approx(0.63212056));
+    CHECK(meter.Read().bodyG.z < 1.0);
+
+    meter.Advance(Vec2{0.0f, static_cast<float>(target)}, tau);
+    CHECK(meter.Read().bodyG.z == doctest::Approx(0.86466472));
+
+    meter.Advance(Vec2{0.0f, static_cast<float>(target)}, tau);
+    CHECK(meter.Read().bodyG.z == doctest::Approx(0.95021293));
+
+    GMeter half;
+    half.Advance(Vec2{0.0f, static_cast<float>(target)}, tau / 2.0);
+    CHECK(half.Read().bodyG.z == doctest::Approx(0.39346934));
+    CHECK(half.Read().bodyG.z < 0.63212056);
+}
+
+TEST_CASE("g meter holds the peak for its window and then decays") {
+    GMeter meter;
+    const double target = 9.80665;
+    meter.Advance(Vec2{0.0f, static_cast<float>(target)}, 0.0);
+    REQUIRE(meter.Read().peak == doctest::Approx(1.0));
+
+    meter.Advance(Vec2{0.0f, 0.0f}, 0.0);
+    CHECK(meter.Read().peak == doctest::Approx(1.0));
+
+    for (int step = 0; step < 10; ++step) meter.Advance(Vec2{0.0f, 0.0f}, 0.5);
+    CHECK(meter.Read().peak == doctest::Approx(1.0));
+
+    meter.Advance(Vec2{0.0f, 0.0f}, 0.5);
+    CHECK(meter.Read().peak == doctest::Approx(0.95));
+    CHECK(meter.Read().peak >= meter.Read().magnitude);
+
+    meter.Advance(Vec2{0.0f, 0.0f}, 0.5);
+    CHECK(meter.Read().peak == doctest::Approx(0.90));
+}
+
+TEST_CASE("g meter trail reads oldest to newest and drops the oldest at capacity") {
+    GMeter meter;
+    for (int step = 1; step <= 24; ++step) meter.Advance(Vec2{step * 9.80665f, 0.0f}, 0.0);
+
+    GForceReading reading = meter.Read();
+    REQUIRE(reading.trail.size() == 24);
+    CHECK(reading.trail.front().x == doctest::Approx(1.0f));
+    CHECK(reading.trail[1].x == doctest::Approx(2.0f));
+    CHECK(reading.trail.back().x == doctest::Approx(24.0f));
+
+    meter.Advance(Vec2{25.0f * 9.80665f, 0.0f}, 0.0);
+
+    reading = meter.Read();
+    REQUIRE(reading.trail.size() == 24);
+    CHECK(reading.trail.front().x == doctest::Approx(2.0f));
+    CHECK(reading.trail.back().x == doctest::Approx(25.0f));
+}
+
+TEST_CASE("g meter clears the reading and the trail on absent input") {
+    GMeter meter;
+    meter.Advance(Vec2{9.80665f, 0.0f}, 0.0);
+    meter.Advance(Vec2{9.80665f, 0.0f}, 0.05);
+    REQUIRE(meter.Read().available);
+    REQUIRE(meter.Read().trail.size() == 2);
+
+    meter.Advance(std::nullopt, 0.05);
+
+    const GForceReading reading = meter.Read();
+    CHECK_FALSE(reading.available);
+    CHECK(reading.trail.empty());
+    CHECK(reading.magnitude == doctest::Approx(0.0));
+    CHECK(reading.peak == doctest::Approx(0.0));
+    CHECK(reading.bodyG.x == doctest::Approx(0.0f));
+    CHECK(reading.bodyG.z == doctest::Approx(0.0f));
+}
