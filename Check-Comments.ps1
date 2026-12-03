@@ -13,7 +13,9 @@ if (-not $Path -or $Path.Count -eq 0) {
         (Join-Path $root 'HaulETA.cpp'),
         (Join-Path $root 'HaulETA.rc'),
         (Join-Path $root 'Build.ps1'),
-        (Join-Path $root 'Prepare-Textures.ps1')
+        (Join-Path $root 'Prepare-Textures.ps1'),
+        (Join-Path $root 'Test.ps1'),
+        (Join-Path $root 'tests\HaulETA.tests.cpp')
     )
 }
 

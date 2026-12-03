@@ -25,7 +25,6 @@
 #undef scs_telemetry_shutdown
 #include <common/scssdk_telemetry_truck_common_channels.h>
 #include <common/scssdk_telemetry_common_channels.h>
-#include <common/scssdk_telemetry_common_configs.h>
 
 #pragma comment(lib, "dwmapi.lib")
 
@@ -51,6 +50,14 @@ public:
     TelemetrySnapshot Read() const;
     bool DriverActive() const;
     void Reset();
+    void SetDriverActive(bool active);
+    void PublishSpeedLimit(std::optional<float> speedLimitMps);
+    void PublishAcceleration(std::optional<Vec2> acceleration);
+
+private:
+    mutable std::mutex mutex;
+    TelemetrySnapshot snapshot;
+    std::atomic<bool> driverActive{false};
 };
 
 namespace {
@@ -62,8 +69,6 @@ constexpr double kPanelRadius = 18.0;
 constexpr int kDividerTop = 12;
 constexpr int kDividerBottom = kPanelHeight - 12;
 constexpr int kDividerSpeed = 72;
-constexpr int kDividerFuel = 454;
-constexpr int kDividerFatigue = 536;
 
 constexpr int kSpeedSignX = 12;
 constexpr int kSpeedSignY = 16;
@@ -212,9 +217,6 @@ constexpr int kOpacityMenuWidth = 760;
 constexpr int kOpacityMenuHeight = 620;
 constexpr double kPi = 3.14159265358979323846;
 
-constexpr int kHotkeyMoveFailed = 1;
-constexpr int kHotkeyOpacityFailed = 2;
-
 std::atomic<bool> g_leftBlinkerLit{false};
 std::atomic<bool> g_rightBlinkerLit{false};
 std::atomic<bool> g_parkingLights{false};
@@ -224,9 +226,11 @@ std::atomic<bool> g_highBeam{false};
 std::atomic<bool> g_running{false};
 std::atomic<bool> g_onFoot{false};
 
-std::atomic<int> g_hotkeyFailures{0};
-std::atomic<bool> g_hotkeyWarningPending{false};
 scs_log_t g_log = nullptr;
+
+void LogWarning(const char* message) {
+    if (g_log) g_log(SCS_LOG_TYPE_warning, message);
+}
 
 std::thread g_windowThread;
 std::atomic<HWND> g_window{nullptr};
@@ -249,12 +253,12 @@ bool GMeterCardShown() { return g_showGMeter && g_gmeterSeparate; }
 
 struct Fonts {
     HFONT label = nullptr;
-    HFONT footer = nullptr;
+    HFONT gForcePeak = nullptr;
     HFONT smallLabel = nullptr;
     HFONT unit = nullptr;
     HFONT limit = nullptr;
     HFONT limitWide = nullptr;
-    HFONT restTime = nullptr;
+    HFONT gForceValue = nullptr;
     HFONT menuTitle = nullptr;
     HFONT menuLabel = nullptr;
     HFONT menuValue = nullptr;
@@ -364,43 +368,40 @@ void ApplyWindowTransparency() {
 
 struct ChannelRegistration {
     const char* name;
+    scs_u32_t index;
     scs_value_type_t type;
     scs_u32_t flags;
     scs_telemetry_channel_callback_t callback;
     const char* failureMessage;
 };
 
-struct TelemetryState {
-    std::mutex mutex;
-    TelemetrySnapshot snapshot;
-    std::atomic<bool> driverActive{false};
-};
-TelemetryState g_telemetryState;
 Telemetry g_telemetry;
 
+template <typename T, typename Convert>
+std::optional<T> ReadOptional(const scs_value_t* value, scs_value_type_t type, Convert convert) {
+    if (!value || value->type != type) return std::nullopt;
+    return std::optional<T>{convert(*value)};
+}
+
 void SCSAPIFUNC StoreSpeedLimit(const scs_string_t, const scs_u32_t, const scs_value_t* value, const scs_context_t) {
-    const std::optional<float> reading = value && value->type == SCS_VALUE_TYPE_float ?
-        std::optional<float>{value->value_float.value} : std::nullopt;
-    std::lock_guard<std::mutex> lock(g_telemetryState.mutex);
-    g_telemetryState.snapshot.speedLimitMps = reading;
+    g_telemetry.PublishSpeedLimit(ReadOptional<float>(value, SCS_VALUE_TYPE_float,
+        [](const scs_value_t& reading) { return reading.value_float.value; }));
 }
 
 void SCSAPIFUNC StoreAcceleration(const scs_string_t, const scs_u32_t, const scs_value_t* value, const scs_context_t) {
-    const std::optional<Vec2> reading = value && value->type == SCS_VALUE_TYPE_fvector ?
-        std::optional<Vec2>{Vec2{value->value_fvector.x, value->value_fvector.z}} : std::nullopt;
-    std::lock_guard<std::mutex> lock(g_telemetryState.mutex);
-    g_telemetryState.snapshot.acceleration = reading;
+    g_telemetry.PublishAcceleration(ReadOptional<Vec2>(value, SCS_VALUE_TYPE_fvector,
+        [](const scs_value_t& reading) { return Vec2{reading.value_fvector.x, reading.value_fvector.z}; }));
 }
 
 void SCSAPIFUNC StoreDrivingState(const scs_event_t event, const void*, const scs_context_t) {
-    if (event == SCS_TELEMETRY_EVENT_started) g_telemetryState.driverActive = true;
-    else if (event == SCS_TELEMETRY_EVENT_paused) g_telemetryState.driverActive = false;
+    if (event == SCS_TELEMETRY_EVENT_started) g_telemetry.SetDriverActive(true);
+    else if (event == SCS_TELEMETRY_EVENT_paused) g_telemetry.SetDriverActive(false);
 }
 
 const ChannelRegistration kTelemetryChannels[] = {
-    {SCS_TELEMETRY_TRUCK_CHANNEL_navigation_speed_limit, SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_no_value,
+    {SCS_TELEMETRY_TRUCK_CHANNEL_navigation_speed_limit, SCS_U32_NIL, SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_no_value,
         StoreSpeedLimit, "HaulETA: navigation speed limit channel is unavailable."},
-    {SCS_TELEMETRY_TRUCK_CHANNEL_local_linear_acceleration, SCS_VALUE_TYPE_fvector, SCS_TELEMETRY_CHANNEL_FLAG_no_value,
+    {SCS_TELEMETRY_TRUCK_CHANNEL_local_linear_acceleration, SCS_U32_NIL, SCS_VALUE_TYPE_fvector, SCS_TELEMETRY_CHANNEL_FLAG_no_value,
         StoreAcceleration, "HaulETA: acceleration channel is unavailable; the G-meter will show no values."},
 };
 
@@ -453,12 +454,12 @@ HFONT MakeFont(int height, bool semibold) {
 
 void CreateFonts() {
     g_fonts.label = MakeFont(14, true);
-    g_fonts.footer = MakeFont(16, false);
+    g_fonts.gForcePeak = MakeFont(16, false);
     g_fonts.smallLabel = MakeFont(13, true);
     g_fonts.unit = MakeFont(14, true);
     g_fonts.limit = MakeFont(23, true);
     g_fonts.limitWide = MakeFont(18, true);
-    g_fonts.restTime = MakeFont(20, true);
+    g_fonts.gForceValue = MakeFont(20, true);
     g_fonts.menuTitle = MakeFont(20, true);
     g_fonts.menuLabel = MakeFont(16, false);
     g_fonts.menuValue = MakeFont(16, true);
@@ -467,8 +468,8 @@ void CreateFonts() {
 }
 
 void DestroyFonts() {
-    HFONT* all[] = {&g_fonts.label, &g_fonts.footer, &g_fonts.smallLabel,
-        &g_fonts.unit, &g_fonts.limit, &g_fonts.limitWide, &g_fonts.restTime,
+    HFONT* all[] = {&g_fonts.label, &g_fonts.gForcePeak, &g_fonts.smallLabel,
+        &g_fonts.unit, &g_fonts.limit, &g_fonts.limitWide, &g_fonts.gForceValue,
         &g_fonts.menuTitle, &g_fonts.menuLabel, &g_fonts.menuValue,
         &g_fonts.menuSmall, &g_fonts.menuHint};
     for (HFONT* font : all) {
@@ -890,10 +891,11 @@ void DrawSpeedLimitSign(HDC dc, int x, int y, int size, const TelemetrySnapshot&
         [=](double px, double py) { return SdCircle(px, py, cx, cy, inner); },
         [=](double, double py) { return Mix(Rgb{252, 252, 250}, Rgb{226, 230, 232}, (py - (cy - inner)) / (2 * inner)); });
 
-    const long limitKmh = snapshot.speedLimitMps ?
+    const bool hasLimit = snapshot.speedLimitMps.has_value();
+    const long limitKmh = hasLimit ?
         std::lround(SpeedInUnits(static_cast<double>(*snapshot.speedLimitMps))) : 0;
     wchar_t limitText[16] = L"--";
-    if (limitKmh > 0) _snwprintf_s(limitText, _countof(limitText), _TRUNCATE, L"%ld", limitKmh);
+    if (hasLimit) _snwprintf_s(limitText, _countof(limitText), _TRUNCATE, L"%ld", limitKmh);
     const int icx = static_cast<int>(cx), icy = static_cast<int>(cy);
     DrawTextIn(dc, limitKmh >= 100 ? g_fonts.limitWide : g_fonts.limit, RGB(22, 26, 30), limitText,
         RECT{icx - 20, icy - 13, icx + 20, icy + 14}, DT_CENTER);
@@ -1009,8 +1011,8 @@ void DrawGMeterDynamic(HDC dc, const TelemetrySnapshot& snapshot) {
         _snwprintf_s(peak, _countof(peak), _TRUNCATE, L"%.2f", g_gmeter.peak);
         currentColor = GComfortColor(magnitude);
     }
-    DrawTextIn(dc, g_fonts.restTime, Ref(currentColor), current, RECT{kGTextLeft, 34, kPanelWidth - 6, 58}, DT_LEFT);
-    DrawTextIn(dc, g_fonts.footer, Ref(available ? GComfortColor(g_gmeter.peak) : g_pal.textLabel), peak,
+    DrawTextIn(dc, g_fonts.gForceValue, Ref(currentColor), current, RECT{kGTextLeft, 34, kPanelWidth - 6, 58}, DT_LEFT);
+    DrawTextIn(dc, g_fonts.gForcePeak, Ref(available ? GComfortColor(g_gmeter.peak) : g_pal.textLabel), peak,
         RECT{kGTextLeft, 75, kPanelWidth - 6, 93}, DT_LEFT);
     GdiFlush();
 }
@@ -1024,7 +1026,7 @@ void DrawDividerAt(int x) {
 }
 
 void DrawDividers() {
-    for (int x : {kDividerSpeed, kDividerFuel, kDividerFatigue, kDividerClock}) DrawDividerAt(x);
+    for (int x : {kDividerSpeed, kDividerClock}) DrawDividerAt(x);
 }
 
 void RenderPanel(const TelemetrySnapshot& snapshot) {
@@ -1597,8 +1599,9 @@ void RenderMenu(const TelemetrySnapshot& snapshot) {
     }
 
     wchar_t limitText[16] = L"--";
-    const long limit = snapshot.speedLimitMps ? std::lround(SpeedInUnits(static_cast<double>(*snapshot.speedLimitMps))) : 0;
-    if (limit > 0) _snwprintf_s(limitText, _countof(limitText), _TRUNCATE, L"%ld", limit);
+    const bool hasLimit = snapshot.speedLimitMps.has_value();
+    const long limit = hasLimit ? std::lround(SpeedInUnits(static_cast<double>(*snapshot.speedLimitMps))) : 0;
+    if (hasLimit) _snwprintf_s(limitText, _countof(limitText), _TRUNCATE, L"%ld", limit);
     const int ix = static_cast<int>(ringX), iy = static_cast<int>(ringY);
     DrawTextIn(dc, limit >= 100 ? g_fonts.limitWide : g_fonts.limit, Ref(kMenuText), limitText, RECT{ix - 20, iy - 13, ix + 20, iy + 14}, DT_CENTER);
     DrawTextIn(dc, g_fonts.menuHint, Ref(kMenuMuted), SpeedUnitText(), RECT{kMenuRightX, kMenuTileTop + 66, kMenuRightX + tileW, kMenuTileTop + 88}, DT_CENTER);
@@ -1826,11 +1829,10 @@ LRESULT CALLBACK CardProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     switch (msg) {
     case WM_CREATE: {
-        int failures = 0;
-        if (!RegisterHotKey(hwnd, kMoveHotkeyId, MOD_CONTROL | MOD_NOREPEAT, VK_F11)) failures |= kHotkeyMoveFailed;
-        if (!RegisterHotKey(hwnd, kOpacityHotkeyId, MOD_CONTROL | MOD_NOREPEAT, VK_F12)) failures |= kHotkeyOpacityFailed;
-        g_hotkeyFailures = failures;
-        if (failures) g_hotkeyWarningPending = true;
+        if (!RegisterHotKey(hwnd, kMoveHotkeyId, MOD_CONTROL | MOD_NOREPEAT, VK_F11))
+            LogWarning("HaulETA: Ctrl+F11 is already used by another program; panel moving is unavailable.");
+        if (!RegisterHotKey(hwnd, kOpacityHotkeyId, MOD_CONTROL | MOD_NOREPEAT, VK_F12))
+            LogWarning("HaulETA: Ctrl+F12 is already used by another program; the transparency slider is unavailable.");
         SetTimer(hwnd, kTimerId, 250, nullptr);
         SetTimer(hwnd, kGMeterTimerId, kGMeterIntervalMs, nullptr);
         return 0;
@@ -1995,16 +1997,14 @@ bool Telemetry::Register(const ScsApi& api) {
     if (!api.registerForChannel || !api.registerForEvent) return false;
     bool registered = true;
     for (const ChannelRegistration& channel : kTelemetryChannels) {
-        if (api.registerForChannel(channel.name, SCS_U32_NIL, channel.type, channel.flags,
+        if (api.registerForChannel(channel.name, channel.index, channel.type, channel.flags,
                 channel.callback, nullptr) != SCS_RESULT_ok) {
             registered = false;
             if (api.log) api.log(SCS_LOG_TYPE_warning, channel.failureMessage);
         }
     }
-    const bool startedRegistered = api.registerForEvent(SCS_TELEMETRY_EVENT_started, StoreDrivingState, nullptr) == SCS_RESULT_ok;
-    const bool pausedRegistered = api.registerForEvent(SCS_TELEMETRY_EVENT_paused, StoreDrivingState, nullptr) == SCS_RESULT_ok;
-    if (!startedRegistered || !pausedRegistered) {
-        registered = false;
+    if (api.registerForEvent(SCS_TELEMETRY_EVENT_started, StoreDrivingState, nullptr) != SCS_RESULT_ok ||
+        api.registerForEvent(SCS_TELEMETRY_EVENT_paused, StoreDrivingState, nullptr) != SCS_RESULT_ok) {
         if (api.log)
             api.log(SCS_LOG_TYPE_warning, "HaulETA: driving-state events are unavailable; the overlay will remain hidden until gameplay starts.");
     }
@@ -2012,20 +2012,34 @@ bool Telemetry::Register(const ScsApi& api) {
 }
 
 TelemetrySnapshot Telemetry::Read() const {
-    std::lock_guard<std::mutex> lock(g_telemetryState.mutex);
-    return g_telemetryState.snapshot;
+    std::lock_guard<std::mutex> lock(mutex);
+    return snapshot;
 }
 
 bool Telemetry::DriverActive() const {
-    return g_telemetryState.driverActive.load();
+    return driverActive.load();
+}
+
+void Telemetry::SetDriverActive(bool active) {
+    driverActive = active;
+}
+
+void Telemetry::PublishSpeedLimit(std::optional<float> speedLimitMps) {
+    std::lock_guard<std::mutex> lock(mutex);
+    snapshot.speedLimitMps = speedLimitMps;
+}
+
+void Telemetry::PublishAcceleration(std::optional<Vec2> acceleration) {
+    std::lock_guard<std::mutex> lock(mutex);
+    snapshot.acceleration = acceleration;
 }
 
 void Telemetry::Reset() {
     {
-        std::lock_guard<std::mutex> lock(g_telemetryState.mutex);
-        g_telemetryState.snapshot = TelemetrySnapshot{};
+        std::lock_guard<std::mutex> lock(mutex);
+        snapshot = TelemetrySnapshot{};
     }
-    g_telemetryState.driverActive = false;
+    driverActive = false;
 }
 
 BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID) {
@@ -2043,7 +2057,6 @@ extern "C" __declspec(dllexport) SCSAPI_RESULT scs_telemetry_init(
     if (!params) return SCS_RESULT_invalid_parameter;
     const auto* p = static_cast<const scs_telemetry_init_params_v101_t*>(params);
     g_log = p->common.log;
-    auto warn = [](const char* message) { if (g_log) g_log(SCS_LOG_TYPE_warning, message); };
 
     g_telemetry.Register({p->register_for_channel, p->register_for_event, p->common.log});
 
@@ -2052,14 +2065,14 @@ extern "C" __declspec(dllexport) SCSAPI_RESULT scs_telemetry_init(
             SCS_TELEMETRY_CHANNEL_FLAG_none, StoreBlinker, nullptr) != SCS_RESULT_ok ||
         p->register_for_channel(SCS_TELEMETRY_TRUCK_CHANNEL_light_rblinker, SCS_U32_NIL, SCS_VALUE_TYPE_bool,
             SCS_TELEMETRY_CHANNEL_FLAG_none, StoreBlinker, &rightSide) != SCS_RESULT_ok)
-        warn("HaulETA: blinker lamp channels are unavailable; the panel edge will not light up with the indicators.");
+        LogWarning("HaulETA: blinker lamp channels are unavailable; the panel edge will not light up with the indicators.");
     if (p->register_for_channel(SCS_TELEMETRY_TRUCK_CHANNEL_light_parking, SCS_U32_NIL, SCS_VALUE_TYPE_bool,
             SCS_TELEMETRY_CHANNEL_FLAG_none, StoreLamp, &g_parkingLights) != SCS_RESULT_ok ||
         p->register_for_channel(SCS_TELEMETRY_TRUCK_CHANNEL_light_low_beam, SCS_U32_NIL, SCS_VALUE_TYPE_bool,
             SCS_TELEMETRY_CHANNEL_FLAG_none, StoreLamp, &g_lowBeam) != SCS_RESULT_ok ||
         p->register_for_channel(SCS_TELEMETRY_TRUCK_CHANNEL_light_high_beam, SCS_U32_NIL, SCS_VALUE_TYPE_bool,
             SCS_TELEMETRY_CHANNEL_FLAG_none, StoreLamp, &g_highBeam) != SCS_RESULT_ok)
-        warn("HaulETA: head lamp channels are unavailable; the frame will not light up with the headlights.");
+        LogWarning("HaulETA: head lamp channels are unavailable; the frame will not light up with the headlights.");
 
     g_running = true;
     if (!g_windowThread.joinable()) g_windowThread = std::thread(WindowMain);
@@ -2070,8 +2083,6 @@ extern "C" __declspec(dllexport) SCSAPI_VOID scs_telemetry_shutdown(void) {
     StopWindow();
     g_log = nullptr;
     g_onFoot = false;
-    g_hotkeyFailures = 0;
-    g_hotkeyWarningPending = false;
     g_leftBlinkerLit = false;
     g_rightBlinkerLit = false;
     g_parkingLights = false;

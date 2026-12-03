@@ -8,8 +8,6 @@ HaulETA Simple shows the information you need on the road in one compact, modern
 
 > Built with **Claude (Anthropic)** — the plugin's code, design, textures pipeline and documentation were created in a collaboration with Claude.
 
-![HaulETA Simple – dark and light theme](docs/preview.png)
-
 ---
 
 ## Features
@@ -57,8 +55,6 @@ The panel appears when you start driving and hides while the game is paused or m
 ### Settings window (Ctrl+F12)
 
 A minimalist yellow-and-black window, drawn entirely by the plugin. Drag it by its header; close it with ×, **Done** or Esc.
-
-![HaulETA Simple – settings window](docs/settings.png)
 
 - **Transparency** of all panels
 - **Background** – Dark (carbon) or Light

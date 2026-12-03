@@ -25,7 +25,7 @@ New-Item -ItemType Directory -Path $outDir -Force | Out-Null
 $object = Join-Path $outDir 'HaulETA.tests.obj'
 $include = Join-Path $root 'scs_sdk_include'
 $output = Join-Path $outDir 'HaulETA.tests.exe'
-$compile = 'cl.exe /nologo /EHsc /std:c++17 /utf-8 /O2 /DUNICODE /D_UNICODE /I "{0}" /I "{1}" /Fo"{2}" "{3}" user32.lib gdi32.lib comctl32.lib uxtheme.lib shell32.lib ole32.lib /link /OUT:"{4}"' -f $include, $testsDir, $object, $testSource, $output
+$compile = 'cl.exe /nologo /EHsc /std:c++17 /utf-8 /O2 /DUNICODE /D_UNICODE /I "{0}" /I "{1}" /Fo"{2}" "{3}" user32.lib gdi32.lib shell32.lib ole32.lib /link /OUT:"{4}"' -f $include, $testsDir, $object, $testSource, $output
 
 $env:PATH = (Split-Path -Parent $vswhere) + ';' + $env:PATH
 $cmd = 'call "{0}" >nul && cd /d "{1}" && {2}' -f $vcvars, $root, $compile
