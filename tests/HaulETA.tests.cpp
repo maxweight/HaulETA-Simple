@@ -529,6 +529,31 @@ TEST_CASE("the restart flag yields no acceleration and rebases the pair") {
     CHECK(snapshot.acceleration->x == doctest::Approx(10.0f));
 }
 
+TEST_CASE("the restart flag on an incomplete frame still clears the history") {
+    FakeScsApi fake;
+    REQUIRE(ArrangeMotion(fake));
+    DriveFrame(fake, MotionStep{}.At(1000000).Moving(1.0f, 0.0f, 0.0f));
+    DriveFrame(fake, MotionStep{}.At(1100000).Moving(2.0f, 0.0f, 0.0f));
+    REQUIRE(g_telemetry.Read().acceleration.has_value());
+
+    SUBCASE("missing orientation") {
+        DriveFrame(fake, MotionStep{}.At(1200000).Moving(3.0f, 0.0f, 0.0f).Restarted().WithoutOrientation());
+    }
+
+    SUBCASE("missing body velocity") {
+        DriveFrame(fake, MotionStep{}.At(1200000).Restarted().WithoutVelocity());
+    }
+    CHECK_FALSE(g_telemetry.Read().acceleration.has_value());
+
+    DriveFrame(fake, MotionStep{}.At(1300000).Moving(4.0f, 0.0f, 0.0f));
+    CHECK_FALSE(g_telemetry.Read().acceleration.has_value());
+
+    DriveFrame(fake, MotionStep{}.At(1400000).Moving(5.0f, 0.0f, 0.0f));
+    const TelemetrySnapshot snapshot = g_telemetry.Read();
+    REQUIRE(snapshot.acceleration.has_value());
+    CHECK(snapshot.acceleration->x == doctest::Approx(10.0f));
+}
+
 TEST_CASE("a non-increasing physics timestamp yields no acceleration") {
     FakeScsApi fake;
     REQUIRE(ArrangeMotion(fake));

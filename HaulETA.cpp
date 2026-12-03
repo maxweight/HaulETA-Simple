@@ -2155,11 +2155,11 @@ Vec3 VehicleBodyAcceleration::Rotate(const Mat3& matrix, const Vec3& vector) {
 }
 
 std::optional<Vec2> VehicleBodyAcceleration::Step(const MotionFrame& frame) {
-    if (!frame.bodyVelocity || !frame.orientation) return std::nullopt;
     if (frame.timerRestart || (previous && frame.physicsMicroseconds <= previous->physicsMicroseconds)) {
         previous.reset();
         return std::nullopt;
     }
+    if (!frame.bodyVelocity || !frame.orientation) return std::nullopt;
     std::optional<Vec2> reading;
     if (previous) {
         const double interval = (frame.physicsMicroseconds - previous->physicsMicroseconds) / 1000000.0;
