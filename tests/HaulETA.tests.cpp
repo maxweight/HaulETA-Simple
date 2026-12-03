@@ -466,3 +466,56 @@ TEST_CASE("an interval above the timeout yields no acceleration") {
     REQUIRE(snapshot.acceleration.has_value());
     CHECK(snapshot.acceleration->x == doctest::Approx(10.0f));
 }
+
+TEST_CASE("a straight line at constant speed has no acceleration") {
+    FakeScsApi fake;
+    REQUIRE(ArrangeMotion(fake));
+    DriveFrame(fake, MotionStep{}.At(1000000).Moving(0.0f, 0.0f, -20.0f));
+    DriveFrame(fake, MotionStep{}.At(1100000).Moving(0.0f, 0.0f, -20.0f));
+    const TelemetrySnapshot snapshot = g_telemetry.Read();
+    REQUIRE(snapshot.acceleration.has_value());
+    CHECK(snapshot.acceleration->x == doctest::Approx(0.0f));
+    CHECK(snapshot.acceleration->z == doctest::Approx(0.0f));
+}
+
+TEST_CASE("straight-line acceleration matches the velocity change over the measured interval") {
+    FakeScsApi fake;
+    REQUIRE(ArrangeMotion(fake));
+    DriveFrame(fake, MotionStep{}.At(1000000).Moving(0.0f, 0.0f, -10.0f));
+    DriveFrame(fake, MotionStep{}.At(1100000).Moving(0.0f, 0.0f, -14.0f));
+    const TelemetrySnapshot snapshot = g_telemetry.Read();
+    REQUIRE(snapshot.acceleration.has_value());
+    CHECK(snapshot.acceleration->x == doctest::Approx(0.0f));
+    CHECK(snapshot.acceleration->z == doctest::Approx(-40.0f));
+}
+
+namespace {
+
+struct BendTruthRow {
+    float earlierHeading;
+    float currentHeading;
+    float expectedRight;
+    float expectedBack;
+};
+
+constexpr BendTruthRow kBendTruth[] = {
+    {0.00f, 0.25f, -200.0f, -200.0f},
+    {0.50f, 0.25f, 200.0f, -200.0f},
+};
+
+}
+
+TEST_CASE("a steady bend produces both truth-table accelerations") {
+    for (const BendTruthRow& row : kBendTruth) {
+        CAPTURE(row.earlierHeading);
+        CAPTURE(row.currentHeading);
+        FakeScsApi fake;
+        REQUIRE(ArrangeMotion(fake));
+        DriveFrame(fake, MotionStep{}.At(1000000).Moving(0.0f, 0.0f, -20.0f).Turned(row.earlierHeading));
+        DriveFrame(fake, MotionStep{}.At(1100000).Moving(0.0f, 0.0f, -20.0f).Turned(row.currentHeading));
+        const TelemetrySnapshot snapshot = g_telemetry.Read();
+        REQUIRE(snapshot.acceleration.has_value());
+        CHECK(snapshot.acceleration->x == doctest::Approx(row.expectedRight));
+        CHECK(snapshot.acceleration->z == doctest::Approx(row.expectedBack));
+    }
+}
