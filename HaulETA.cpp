@@ -79,13 +79,6 @@ constexpr int kRouteLeft = 82;
 constexpr int kRouteRight = 364;
 constexpr int kArrivalLeft = 206;
 
-constexpr int kFuelFrameX = 375;
-constexpr int kFuelFrameY = 30;
-constexpr int kFuelFrameWidth = 76;
-constexpr int kFuelFrameHeight = 64;
-constexpr double kFuelGaugeCenterY = 48.0;
-constexpr double kFuelGaugeRadius = 26.0;
-
 constexpr int kFatigueFigureWidth = 22;
 constexpr int kFatigueFigureHeight = 42;
 constexpr int kFatigueX = (kDividerFuel + kDividerFatigue) / 2 - kFatigueFigureWidth / 2;
@@ -122,7 +115,6 @@ constexpr int kRouteCardDivider = 314;
 constexpr int kCardGap = 24;
 
 constexpr int kCarbonTextureId = 101;
-constexpr int kMetalGaugeTextureId = 102;
 constexpr int kMetalClockTextureId = 103;
 constexpr int kDiffuserTextureId = 104;
 constexpr int kMetalGMeterTextureId = 105;
@@ -283,7 +275,6 @@ const wchar_t* DistanceUnitText() { return g_useMph ? L"mi" : L"km"; }
 constexpr Rgb kGood{88, 214, 140};
 constexpr Rgb kCaution{255, 184, 64};
 constexpr Rgb kWarning{255, 84, 84};
-constexpr Rgb kNeedle{255, 112, 64};
 
 constexpr UINT_PTR kTimerId = 1;
 constexpr UINT kMoveHotkeyId = 1;
@@ -300,8 +291,6 @@ constexpr int kHotkeyOpacityFailed = 2;
 
 std::atomic<std::optional<float>> g_distanceMeters;
 std::atomic<float> g_speedMps{0.0f};
-std::atomic<std::optional<float>> g_fuelLiters;
-std::atomic<float> g_fuelCapacityLiters{0.0f};
 std::atomic<std::optional<float>> g_navigationTimeSeconds;
 std::atomic<std::optional<float>> g_localScale;
 std::atomic<std::optional<scs_u32_t>> g_gameTimeMinutes;
@@ -372,8 +361,6 @@ struct Fonts {
     HFONT footer = nullptr;
     HFONT smallLabel = nullptr;
     HFONT unit = nullptr;
-    HFONT gauge = nullptr;
-    HFONT gaugeHalf = nullptr;
     HFONT limit = nullptr;
     HFONT limitWide = nullptr;
     HFONT restTime = nullptr;
@@ -583,14 +570,6 @@ void StoreLocalScale(const scs_string_t, const scs_u32_t, const scs_value_t* val
     g_localScale = std::optional<float>{value->value_float.value};
 }
 
-void StoreFuel(const scs_string_t, const scs_u32_t, const scs_value_t* value, const scs_context_t) {
-    if (!value || value->type != SCS_VALUE_TYPE_float) {
-        g_fuelLiters = std::nullopt;
-        return;
-    }
-    g_fuelLiters = std::optional<float>{std::max(0.0f, value->value_float.value)};
-}
-
 void StoreRestStop(const scs_string_t, const scs_u32_t, const scs_value_t* value, const scs_context_t) {
     if (!value || value->type != SCS_VALUE_TYPE_s32) {
         g_restStopMinutes = std::nullopt;
@@ -689,17 +668,6 @@ void SCSAPIFUNC OnTelemetryEvent(const scs_event_t event, const void* eventInfo,
             g_job = std::move(job);
             return;
         }
-        if (!configuration->id || std::strcmp(configuration->id, SCS_TELEMETRY_CONFIG_truck) != 0) return;
-        float capacity = 0.0f;
-        for (const scs_named_value_t* attribute = configuration->attributes;
-            attribute && attribute->name; ++attribute) {
-            if (std::strcmp(attribute->name, SCS_TELEMETRY_CONFIG_ATTRIBUTE_fuel_capacity) == 0 &&
-                attribute->value.type == SCS_VALUE_TYPE_float) {
-                capacity = std::max(0.0f, attribute->value.value_float.value);
-                break;
-            }
-        }
-        g_fuelCapacityLiters = capacity;
     }
 }
 
@@ -774,8 +742,6 @@ void CreateFonts() {
     g_fonts.footer = MakeFont(16, false);
     g_fonts.smallLabel = MakeFont(13, true);
     g_fonts.unit = MakeFont(14, true);
-    g_fonts.gauge = MakeFont(13, true);
-    g_fonts.gaugeHalf = MakeFont(11, true);
     g_fonts.limit = MakeFont(23, true);
     g_fonts.limitWide = MakeFont(18, true);
     g_fonts.restTime = MakeFont(20, true);
@@ -793,7 +759,7 @@ void CreateFonts() {
 
 void DestroyFonts() {
     HFONT* all[] = {&g_fonts.label, &g_fonts.value, &g_fonts.footer, &g_fonts.smallLabel,
-        &g_fonts.unit, &g_fonts.gauge, &g_fonts.gaugeHalf, &g_fonts.limit, &g_fonts.limitWide, &g_fonts.restTime,
+        &g_fonts.unit, &g_fonts.limit, &g_fonts.limitWide, &g_fonts.restTime,
         &g_fonts.clock, &g_fonts.routeCity, &g_fonts.routeCompany, &g_fonts.routeTime, &g_fonts.menuTitle, &g_fonts.menuLabel, &g_fonts.menuValue,
         &g_fonts.menuSmall, &g_fonts.menuHint, &g_fonts.menuBig};
     for (HFONT* font : all) {
@@ -873,7 +839,6 @@ Surface g_gSurface;
 Surface g_routeSurface;
 
 Texture g_carbon;
-Texture g_metalGauge;
 Texture g_metalClock;
 Texture g_metalGMeter;
 Texture g_paper;
@@ -981,16 +946,6 @@ double SdSegment(double px, double py, double ax, double ay, double bx, double b
     const double length2 = bax * bax + bay * bay;
     const double h = length2 > 0.0 ? std::clamp((pax * bax + pay * bay) / length2, 0.0, 1.0) : 0.0;
     return std::hypot(pax - bax * h, pay - bay * h) - radius;
-}
-
-double SdArc(double px, double py, double cx, double cy, double radius, double halfWidth, double a0, double a1) {
-    double angle = std::atan2(py - cy, px - cx);
-    while (angle < a0) angle += 2.0 * kPi;
-    while (angle >= a0 + 2.0 * kPi) angle -= 2.0 * kPi;
-    if (angle <= a1) return std::abs(std::hypot(px - cx, py - cy) - radius) - halfWidth;
-    const double end0 = std::hypot(px - (cx + std::cos(a0) * radius), py - (cy + std::sin(a0) * radius));
-    const double end1 = std::hypot(px - (cx + std::cos(a1) * radius), py - (cy + std::sin(a1) * radius));
-    return std::min(end0, end1) - halfWidth;
 }
 
 template <size_t N>
@@ -1141,7 +1096,6 @@ int RouteCardWidth() {
 
 void LoadPanelAssets() {
     g_carbon = LoadTexture(kCarbonTextureId);
-    g_metalGauge = LoadTexture(kMetalGaugeTextureId);
     g_metalClock = LoadTexture(kMetalClockTextureId);
     g_metalGMeter = LoadTexture(kMetalGMeterTextureId);
     g_paper = LoadTexture(kPaperTextureId);
@@ -1318,73 +1272,6 @@ void DrawSpeedLimitSign(HDC dc, int x, int y, int size, const TelemetrySnapshot&
     const int icx = static_cast<int>(cx), icy = static_cast<int>(cy);
     DrawTextIn(dc, limitKmh >= 100 ? g_fonts.limitWide : g_fonts.limit, RGB(22, 26, 30), limitText,
         RECT{icx - 20, icy - 13, icx + 20, icy + 14}, DT_CENTER);
-}
-
-void DrawFuelGaugeDial(HDC dc, int x, int y, double level, bool available) {
-    DrawBezel(g_metalGauge, x, y, kFuelFrameWidth, kFuelFrameHeight, 12.0, 3.0, Rgb{36, 41, 46}, Rgb{13, 15, 18});
-
-    const double cx = x + kFuelFrameWidth / 2.0;
-    const double cy = y + kFuelGaugeCenterY;
-    const double radius = kFuelGaugeRadius;
-    const double box[4] = {cx - radius - 4, cy - radius - 4, cx + radius + 4, cy + 4};
-
-    FillShape(box[0], box[1], box[2], box[3],
-        [=](double px, double py) { return SdArc(px, py, cx, cy, radius, 2.2, kPi, 2.0 * kPi); },
-        Solid(g_pal.track), g_pal.trackAlpha * 1.1);
-    FillShape(box[0], box[1], box[2], box[3],
-        [=](double px, double py) { return SdArc(px, py, cx, cy, radius, 2.2, kPi, kPi * 1.125); },
-        Solid(kWarning), 0.45);
-
-    if (available && level > 0.0) {
-        const Rgb color = level < 0.125 ? kWarning : (level < 0.25 ? kCaution : g_pal.accent);
-        const double end = kPi + kPi * std::clamp(level, 0.0, 1.0);
-        FillShape(box[0] - 3, box[1] - 3, box[2] + 3, box[3] + 3,
-            [=](double px, double py) { return SdArc(px, py, cx, cy, radius, 2.2, kPi, end); },
-            Solid(color), 0.30, 3.0);
-        FillShape(box[0], box[1], box[2], box[3],
-            [=](double px, double py) { return SdArc(px, py, cx, cy, radius, 2.2, kPi, end); },
-            Solid(color));
-    }
-
-    for (int i = 0; i <= 4; ++i) {
-        const bool major = (i % 2) == 0;
-        const double angle = kPi + kPi * i / 4.0;
-        const double inner = radius - (major ? 11.0 : 8.0);
-        const double outer = radius - 4.5;
-        const double ax = cx + std::cos(angle) * inner, ay = cy + std::sin(angle) * inner;
-        const double bx = cx + std::cos(angle) * outer, by = cy + std::sin(angle) * outer;
-        FillShape(std::min(ax, bx) - 2, std::min(ay, by) - 2, std::max(ax, bx) + 2, std::max(ay, by) + 2,
-            [=](double px, double py) { return SdSegment(px, py, ax, ay, bx, by, major ? 0.9 : 0.6); },
-            Solid(g_pal.tick), 0.9);
-    }
-
-    const int icx = static_cast<int>(std::lround(cx)), icy = static_cast<int>(std::lround(cy));
-    const int ir = static_cast<int>(radius);
-    DrawTextIn(dc, g_fonts.gauge, Ref(kWarning), L"E", RECT{icx - ir - 8, icy + 1, icx - ir + 8, icy + 13}, DT_CENTER);
-    DrawTextIn(dc, g_fonts.gauge, Ref(g_pal.textValue), L"F", RECT{icx + ir - 8, icy + 1, icx + ir + 8, icy + 13}, DT_CENTER);
-    DrawTextIn(dc, g_fonts.gaugeHalf, Ref(g_pal.textLabel), L"1/2",
-        RECT{icx - 12, icy - ir - 15, icx + 12, icy - ir - 3}, DT_CENTER);
-}
-
-void DrawFuelGaugeNeedle(int x, int y, double level, bool available) {
-    if (!available) return;
-    const double cx = x + kFuelFrameWidth / 2.0;
-    const double cy = y + kFuelGaugeCenterY;
-    const double angle = kPi + kPi * std::clamp(level, 0.0, 1.0);
-    const double tipX = cx + std::cos(angle) * (kFuelGaugeRadius - 3.0);
-    const double tipY = cy + std::sin(angle) * (kFuelGaugeRadius - 3.0);
-    const double tailX = cx - std::cos(angle) * 5.0;
-    const double tailY = cy - std::sin(angle) * 5.0;
-    const double l = std::min(tipX, tailX) - 6, t = std::min(tipY, tailY) - 6;
-    const double r = std::max(tipX, tailX) + 6, b = std::max(tipY, tailY) + 6;
-    FillShape(l, t, r, b, [=](double px, double py) { return SdSegment(px, py, tailX, tailY, tipX, tipY, 2.6); },
-        Solid(kNeedle), 0.30, 3.0);
-    FillShape(l, t, r, b, [=](double px, double py) { return SdSegment(px, py, tailX, tailY, tipX, tipY, 1.3); },
-        Solid(kNeedle));
-    FillShape(cx - 6, cy - 6, cx + 6, cy + 6, [=](double px, double py) { return SdCircle(px, py, cx, cy, 4.8); },
-        [=](double, double py) { return Mix(Rgb{214, 220, 226}, Rgb{98, 106, 114}, (py - cy + 4.8) / 9.6); });
-    FillShape(cx - 3, cy - 3, cx + 3, cy + 3, [=](double px, double py) { return SdCircle(px, py, cx, cy, 1.8); },
-        Solid({28, 32, 36}));
 }
 
 void DrawFatigueFigure(int x, int y, double rested, bool available) {
@@ -1666,16 +1553,9 @@ void RenderPanel(const TelemetrySnapshot& snapshot) {
     std::copy(g_background.begin(), g_background.end(), g_canvas.pixels);
     const RouteValues route = ComputeRouteValues();
 
-    const float fuelCapacity = g_fuelCapacityLiters.load();
-    const std::optional<float> fuel = g_fuelLiters.load();
-    const bool fuelAvailable = fuel.has_value() && fuelCapacity > 0.0f;
-    const double fuelLevel = fuelAvailable ?
-        std::clamp(static_cast<double>(*fuel / fuelCapacity), 0.0, 1.0) : 0.0;
-
     DrawDividers();
     DrawProgressBar(kRouteLeft + 1.5, kRouteRight - 1.5, kProgressY, route.progress);
     DrawSpeedLimitSign(dc, kSpeedSignX, kSpeedSignY, kSpeedSignSize, snapshot);
-    DrawFuelGaugeDial(dc, kFuelFrameX, kFuelFrameY, fuelLevel, fuelAvailable);
     const std::optional<scs_s32_t> restStop = g_restStopMinutes.load();
     DrawFatigueFigure(kFatigueX, kFatigueY, restStop ? RestedFraction() : 0.0, restStop.has_value());
     DrawClock(dc, kClockX, kClockY);
@@ -1691,13 +1571,10 @@ void RenderPanel(const TelemetrySnapshot& snapshot) {
         std::wstring(g_txt->timeLeftPrefix) + route.remaining + L"  ·  " + route.distance : IdleFooterText();
     DrawTextIn(dc, g_fonts.footer, Ref(g_pal.textSoft), footer.c_str(), RECT{kRouteLeft, 72, kRouteRight, 96}, DT_LEFT | DT_END_ELLIPSIS);
 
-    DrawHeading(dc, g_fonts.smallLabel, g_txt->fuel, RECT{kDividerRoute + 2, 6, kDividerFuel, 24}, DT_CENTER | DT_END_ELLIPSIS);
     DrawHeading(dc, g_fonts.smallLabel, g_txt->fatigue, RECT{kDividerFuel + 2, 6, kDividerFatigue, 24}, DT_CENTER | DT_END_ELLIPSIS);
     DrawRestCountdown(dc, RECT{kDividerFuel + 2, kRestTextTop, kDividerFatigue - 2, kRestTextBottom});
     DrawHeading(dc, g_fonts.label, g_txt->localTime, RECT{kDividerFatigue + 2, 6, kDividerClock - 6, 24}, DT_CENTER);
     GdiFlush();
-
-    DrawFuelGaugeNeedle(kFuelFrameX, kFuelFrameY, fuelLevel, fuelAvailable);
 
     g_panelBase.assign(g_canvas.pixels, g_canvas.pixels + static_cast<size_t>(kPanelWidth) * kPanelHeight);
 }
@@ -2808,8 +2685,6 @@ extern "C" __declspec(dllexport) SCSAPI_RESULT scs_telemetry_init(
             StoreNavigationTime, "HaulETA: navigation time channel is unavailable."},
         {SCS_TELEMETRY_CHANNEL_local_scale, SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_no_value,
             StoreLocalScale, "HaulETA: local time scale channel is unavailable."},
-        {SCS_TELEMETRY_TRUCK_CHANNEL_fuel, SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_no_value,
-            StoreFuel, "HaulETA: fuel amount channel is unavailable."},
         {SCS_TELEMETRY_CHANNEL_next_rest_stop, SCS_VALUE_TYPE_s32, SCS_TELEMETRY_CHANNEL_FLAG_no_value,
             StoreRestStop, "HaulETA: rest-state channel is unavailable; the fatigue figure will show only its outline."},
         {SCS_TELEMETRY_CHANNEL_game_time, SCS_VALUE_TYPE_u32, SCS_TELEMETRY_CHANNEL_FLAG_no_value,
@@ -2846,10 +2721,8 @@ extern "C" __declspec(dllexport) SCSAPI_VOID scs_telemetry_shutdown(void) {
     g_routeMeters = std::nullopt;
     g_navigationTimeSeconds = std::nullopt;
     g_localScale = std::nullopt;
-    g_fuelLiters = std::nullopt;
     g_restStopMinutes = std::nullopt;
     g_restStopMaxMinutes = 0;
-    g_fuelCapacityLiters = 0.0f;
     g_gameTimeMinutes = std::nullopt;
     g_onFoot = false;
     g_tripStarted = false;
