@@ -32,7 +32,6 @@ function Save-Tiled([string]$source, [int]$tile, [int]$width, [int]$height, [str
 }
 
 Save-Tiled (Join-Path $src 'Fabric004_1K-JPG_Color.jpg') 128 788 104 (Join-Path $out 'carbon_788x104.bmp')
-Save-Tiled (Join-Path $src 'Metal009_1K-JPG_Color.jpg') 256 120 42 (Join-Path $out 'metal_120x42.bmp')
 Save-Tiled (Join-Path $src 'Plastic004_1K-JPG_Roughness.jpg') 512 816 132 (Join-Path $out 'diffuser_816x132.bmp')
 Save-Tiled (Join-Path $src 'Metal009_1K-JPG_Color.jpg') 256 62 62 (Join-Path $out 'metal_62x62.bmp')
 Save-Tiled (Join-Path $src 'Paper001_1K-JPG_Color.jpg') 512 788 104 (Join-Path $out 'paper_788x104.bmp')
