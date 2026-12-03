@@ -28,9 +28,8 @@
 
 #pragma comment(lib, "dwmapi.lib")
 
-namespace {
 constexpr double kTurnRadians = 6.28318530717958647692;
-constexpr double kMotionTimeoutSeconds = 0.25;}
+constexpr double kMotionTimeoutSeconds = 0.25;
 
 struct Vec2 {
     float x = 0.0f;
