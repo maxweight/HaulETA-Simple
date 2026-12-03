@@ -33,6 +33,84 @@ struct Vec2 {
     float z = 0.0f;
 };
 
+struct GForceReading {
+    bool available = false;
+    Vec2 bodyG;
+    double magnitude = 0.0;
+    double peak = 0.0;
+    std::vector<Vec2> trail;
+};
+
+namespace {
+constexpr double kGravity = 9.80665;
+constexpr double kGSmoothingSeconds = 0.12;
+constexpr double kGPeakHoldSeconds = 5.0;
+constexpr int kGTrailLength = 24;
+}
+
+class GMeter {
+public:
+    void Advance(std::optional<Vec2> vehicleBodyAcceleration, double wallSeconds);
+    GForceReading Read() const;
+
+private:
+    void Clear();
+
+    bool available = false;
+    double bodyGx = 0.0;
+    double bodyGz = 0.0;
+    double peak = 0.0;
+    double peakSeconds = 0.0;
+    double clockSeconds = 0.0;
+    std::vector<Vec2> trail;
+};
+
+void GMeter::Advance(std::optional<Vec2> vehicleBodyAcceleration, double wallSeconds) {
+    const double dt = wallSeconds;
+    clockSeconds += dt;
+    if (!vehicleBodyAcceleration) {
+        Clear();
+        return;
+    }
+    available = true;
+    const double bodyGx = vehicleBodyAcceleration->x / kGravity;
+    const double bodyGz = vehicleBodyAcceleration->z / kGravity;
+    const double k = dt > 0.0 ? 1.0 - std::exp(-dt / kGSmoothingSeconds) : 1.0;
+    this->bodyGx += (bodyGx - this->bodyGx) * k;
+    this->bodyGz += (bodyGz - this->bodyGz) * k;
+
+    const double magnitude = std::hypot(this->bodyGx, this->bodyGz);
+    if (trail.size() == static_cast<size_t>(kGTrailLength)) trail.erase(trail.begin());
+    trail.push_back(Vec2{static_cast<float>(this->bodyGx), static_cast<float>(this->bodyGz)});
+
+    if (magnitude >= peak) {
+        peak = magnitude;
+        peakSeconds = clockSeconds;
+    } else if (clockSeconds - peakSeconds > kGPeakHoldSeconds) {
+        peak = std::max(magnitude, peak - dt * 0.1);
+    }
+}
+
+GForceReading GMeter::Read() const {
+    GForceReading reading;
+    reading.available = available;
+    if (!available) return reading;
+    reading.bodyG = Vec2{static_cast<float>(bodyGx), static_cast<float>(bodyGz)};
+    reading.magnitude = std::hypot(bodyGx, bodyGz);
+    reading.peak = peak;
+    reading.trail = trail;
+    return reading;
+}
+
+void GMeter::Clear() {
+    available = false;
+    bodyGx = 0.0;
+    bodyGz = 0.0;
+    peak = 0.0;
+    peakSeconds = 0.0;
+    trail.clear();
+}
+
 struct TelemetrySnapshot {
     std::optional<float> speedLimitMps;
     std::optional<Vec2> acceleration;
@@ -83,12 +161,8 @@ constexpr int kGTextLeft = kGCenterX + kGBezelRadius + 3;
 constexpr double kGFullScale = 0.5;
 constexpr double kGComfortGood = 0.15;
 constexpr double kGComfortCaution = 0.30;
-constexpr double kGSmoothingSeconds = 0.12;
-constexpr double kGPeakHoldSeconds = 5.0;
-constexpr int kGTrailLength = 24;
 constexpr UINT_PTR kGMeterTimerId = 3;
 constexpr UINT kGMeterIntervalMs = 50;
-constexpr double kGravity = 9.80665;
 
 constexpr int kGCardLeft = kDividerClock + 2;
 constexpr int kGCardWidth = kPanelWidth - kGCardLeft;
