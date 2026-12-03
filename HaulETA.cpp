@@ -3,8 +3,6 @@
 #include <windows.h>
 #include <windowsx.h>
 #include <dwmapi.h>
-#include <commctrl.h>
-#include <uxtheme.h>
 #include <shlobj.h>
 
 #include <algorithm>
@@ -13,9 +11,8 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
-#include <cstring>
-#include <ctime>
 #include <cwchar>
+#include <optional>
 #include <string>
 #include <mutex>
 #include <thread>
@@ -28,341 +25,213 @@
 #undef scs_telemetry_shutdown
 #include <common/scssdk_telemetry_truck_common_channels.h>
 #include <common/scssdk_telemetry_common_channels.h>
-#include <common/scssdk_telemetry_common_configs.h>
 
 #pragma comment(lib, "dwmapi.lib")
+
+struct Vec2 {
+    float x = 0.0f;
+    float z = 0.0f;
+};
+
+struct TelemetrySnapshot {
+    std::optional<float> speedLimitMps;
+    std::optional<Vec2> acceleration;
+};
+
+struct ScsApi {
+    scs_telemetry_register_for_channel_t registerForChannel = nullptr;
+    scs_telemetry_register_for_event_t registerForEvent = nullptr;
+    scs_log_t log = nullptr;
+};
+
+class Telemetry {
+public:
+    bool Register(const ScsApi& api);
+    TelemetrySnapshot Read() const;
+    bool DriverActive() const;
+    void Reset();
+    void SetDriverActive(bool active);
+    void PublishSpeedLimit(std::optional<float> speedLimitMps);
+    void PublishAcceleration(std::optional<Vec2> acceleration);
+
+private:
+    mutable std::mutex mutex;
+    TelemetrySnapshot snapshot;
+    std::atomic<bool> driverActive{false};
+};
 
 namespace {
 constexpr wchar_t kVersionTitle[] = L"HaulETA Simple 0.1.10";
 
-// ---------------------------------------------------------------------------
-// Panel layout (pixels). The panel is one layered window; everything is drawn
-// into it. Column dividers separate: speed limit | route | fuel | fatigue | clock | G-meter.
-// ---------------------------------------------------------------------------
 constexpr int kPanelWidth = 788;
 constexpr int kPanelHeight = 104;
 constexpr double kPanelRadius = 18.0;
 constexpr int kDividerTop = 12;
 constexpr int kDividerBottom = kPanelHeight - 12;
-constexpr double kProgressY = 67.5;  // route progress bar under the times
 constexpr int kDividerSpeed = 72;
-constexpr int kDividerRoute = 368;
-constexpr int kDividerFuel = 454;
-constexpr int kDividerFatigue = 536;
 
 constexpr int kSpeedSignX = 12;
 constexpr int kSpeedSignY = 16;
 constexpr int kSpeedSignSize = 48;
 
-constexpr int kRouteLeft = 82;
-constexpr int kRouteRight = 364;
-constexpr int kArrivalLeft = 206;
-
-constexpr int kFuelFrameX = 375;
-constexpr int kFuelFrameY = 30;
-constexpr int kFuelFrameWidth = 76;
-constexpr int kFuelFrameHeight = 64;
-constexpr double kFuelGaugeCenterY = 48.0;  // relative to kFuelFrameY
-constexpr double kFuelGaugeRadius = 26.0;
-
-constexpr int kFatigueFigureWidth = 22;
-constexpr int kFatigueFigureHeight = 42;
-constexpr int kFatigueX = (kDividerFuel + kDividerFatigue) / 2 - kFatigueFigureWidth / 2;
-constexpr int kFatigueY = 31;
-constexpr int kRestTextTop = 75;
-constexpr int kRestTextBottom = 97;
-// Below this many in-game minutes the rest countdown turns red.
-constexpr int kRestWarningMinutes = 60;
-
-constexpr int kClockX = 544;
-constexpr int kClockY = 36;
-constexpr int kClockWidth = 120;
-constexpr int kClockHeight = 42;
-
-// G-meter column (right end): round metal-bezel dial with a dot for the force the passengers
-// feel (sideways and forward/back), the current value and a short-term peak next to it.
 constexpr int kDividerClock = 672;
-constexpr int kGBezelRadius = 31;                       // metal_62x62.bmp
+constexpr int kGBezelRadius = 31;
 constexpr double kGFaceRadius = 28.0;
-constexpr int kGCenterX = kDividerClock + 6 + kGBezelRadius;  // 709
+constexpr int kGCenterX = kDividerClock + 6 + kGBezelRadius;
 constexpr int kGCenterY = 61;
-constexpr int kGTextLeft = kGCenterX + kGBezelRadius + 3;     // 743
-constexpr double kGFullScale = 0.5;      // g at the edge of the dial
-constexpr double kGComfortGood = 0.15;   // below: green (comfortable for passengers)
-constexpr double kGComfortCaution = 0.30;  // below: amber, above: red
+constexpr int kGTextLeft = kGCenterX + kGBezelRadius + 3;
+constexpr double kGFullScale = 0.5;
+constexpr double kGComfortGood = 0.15;
+constexpr double kGComfortCaution = 0.30;
 constexpr double kGSmoothingSeconds = 0.12;
 constexpr double kGPeakHoldSeconds = 5.0;
-constexpr int kGTrailLength = 24;        // dial trail: ~1.2 s at 20 updates per second
+constexpr int kGTrailLength = 24;
 constexpr UINT_PTR kGMeterTimerId = 3;
 constexpr UINT kGMeterIntervalMs = 50;
 constexpr double kGravity = 9.80665;
 
-// Detachable elements (Ctrl+F12 checkboxes). When detached they leave the panel, which gets shorter,
-// and appear as their own small panels that can be placed anywhere (Ctrl+F11, then drag).
-constexpr int kGCardLeft = kDividerClock + 2;                 // G-meter card = panel columns 674..788
-constexpr int kGCardWidth = kPanelWidth - kGCardLeft;         // 114
-constexpr int kRouteCardWidth = 400;                          // "from -> to" card with the time left
-constexpr int kRouteCardDivider = 314;
-constexpr int kCardGap = 24;                                  // default distance above the main panel
+constexpr int kGCardLeft = kDividerClock + 2;
+constexpr int kGCardWidth = kPanelWidth - kGCardLeft;
+constexpr int kCardGap = 24;
 
-// Texture resources compiled into the DLL from assets\ (see HaulETA.rc).
-constexpr int kCarbonTextureId = 101;      // carbon_788x104.bmp, panel background
-constexpr int kMetalGaugeTextureId = 102;  // metal_76x64.bmp, fuel gauge bezel
-constexpr int kMetalClockTextureId = 103;  // metal_120x42.bmp, clock bezel
-constexpr int kDiffuserTextureId = 104;    // diffuser_816x132.bmp, frosted plastic for the edge glow
-constexpr int kMetalGMeterTextureId = 105; // metal_62x62.bmp, G-meter bezel
+constexpr int kCarbonTextureId = 101;
+constexpr int kDiffuserTextureId = 104;
+constexpr int kMetalGMeterTextureId = 105;
 
-// Edge glow: every window is larger than its panel by this margin on every side,
-// so the amber glow can spill out around the panel edge.
 constexpr int kGlowMargin = 14;
-constexpr double kGlowRiseSeconds = 0.06;  // lamp on: quick warm-up
-constexpr double kGlowFallSeconds = 0.22;  // lamp off: softer fade, like a bulb
+constexpr double kGlowRiseSeconds = 0.06;
+constexpr double kGlowFallSeconds = 0.22;
 constexpr UINT kGlowMessage = WM_APP + 1;
 constexpr UINT_PTR kGlowTimerId = 2;
 
-// Headlight frame glow (whole edge, same back-lit style as the blinker glow):
-// parking lights -> faint white, low beam -> stronger white, high beam -> blue, no lights -> none.
 constexpr double kParkingGlow = 0.32;
 constexpr double kLowBeamGlow = 0.78;
 constexpr double kHighBeamGlow = 0.90;
-constexpr double kLightRiseSeconds = 0.18;  // time for a full 0 -> 1 change
+constexpr double kLightRiseSeconds = 0.18;
 constexpr double kLightFallSeconds = 0.35;
 
 struct Rgb { int r, g, b; };
 
-// Background themes (Ctrl+F12 drop-down). Dark: carbon fibre and brushed metal. Light: white paper
-// card with a soft shadow, near-black text, violet accents, violet gauge frames and a black clock pill.
 struct Palette {
     bool light;
-    Rgb textLabel;    // headings
-    Rgb textSoft;     // footer
-    Rgb textValue;    // values
-    Rgb accent;       // arrival time, progress, fuel level
+    Rgb textLabel;
+    Rgb textSoft;
+    Rgb textValue;
+    Rgb accent;
     Rgb accentDeep;
-    Rgb tick;         // gauge ticks and G-meter rings
-    double shadowAlpha;              // soft shadows under the sign and the gauges
+    Rgb tick;
+    double shadowAlpha;
     double dividerDark, dividerLight;
-    Rgb track; double trackAlpha;    // empty part of progress bars and the fuel scale
-    Rgb rim; double rimAlpha;        // thin panel rim
+    Rgb track; double trackAlpha;
+    Rgb rim; double rimAlpha;
     Rgb figureOutline, figureHollow;
 };
 constexpr Palette kDarkPalette{false, {140, 156, 168}, {178, 190, 199}, {240, 244, 247}, {64, 196, 255}, {36, 122, 214},
     {206, 214, 220}, 0.55, 0.35, 0.10, {255, 255, 255}, 0.11, {255, 255, 255}, 0.16, {124, 138, 149}, {20, 24, 28}};
 constexpr Palette kLightPalette{true, {126, 126, 140}, {92, 92, 106}, {22, 22, 28}, {108, 76, 245}, {78, 48, 206},
     {72, 72, 88}, 0.20, 0.10, 0.75, {0, 0, 0}, 0.08, {0, 0, 0}, 0.07, {118, 118, 134}, {232, 232, 240}};
-Palette g_pal = kDarkPalette;  // the theme in use
-constexpr int kPaperTextureId = 106;  // paper_788x104.bmp, light theme background
+Palette g_pal = kDarkPalette;
+constexpr int kPaperTextureId = 106;
 
-// ---------------------------------------------------------------------------
-// User interface languages (Ctrl+F12 drop-down). English is the default for a new install; the list
-// holds the five languages most used by ETS2 players according to Steam review languages (English,
-// Russian, Turkish, German, Polish) plus Hungarian.
-// ---------------------------------------------------------------------------
 struct UiText {
-    const wchar_t* languageName;   // shown in the language drop-down, in its own language
-    // Panel
-    const wchar_t* departure;
-    const wchar_t* estimatedArrival;
-    const wchar_t* timeLeftPrefix;
-    const wchar_t* fuel;
-    const wchar_t* fatigue;
-    const wchar_t* restNow;
-    const wchar_t* localTime;
+    const wchar_t* languageName;
     const wchar_t* gForce;
     const wchar_t* peak;
     const wchar_t* kmh;
-    const wchar_t* waitingForRoute;
-    const wchar_t* hotkeysBothBusy;
-    const wchar_t* hotkeyMoveBusy;
-    const wchar_t* hotkeySettingsBusy;
-    // Route card
-    const wchar_t* from;
-    const wchar_t* to;
-    const wchar_t* noJob;
-    const wchar_t* arrivalPrefix;
-    const wchar_t* timeLeft;
-    const wchar_t* hoursMinutes;
-    // Settings window
     const wchar_t* transparencyTitle;
-    const wchar_t* allPanels;
     const wchar_t* background;
     const wchar_t* language;
     const wchar_t* themeDark;
     const wchar_t* themeLight;
     const wchar_t* separateTitle;
     const wchar_t* gMeterSeparate;
-    const wchar_t* routeSeparate;
     const wchar_t* moveHint;
-    const wchar_t* settingsTitle;  // caption of the settings window
-    // Units, shown elements, preview (0.1.10)
+    const wchar_t* settingsTitle;
     const wchar_t* units;
     const wchar_t* unitKmhOption;
     const wchar_t* unitMphOption;
     const wchar_t* mph;
     const wchar_t* showTitle;
     const wchar_t* showGMeter;
-    const wchar_t* showFromTo;
-    const wchar_t* showEta;
     const wchar_t* preview;
     const wchar_t* done;
 };
 
 constexpr UiText kTexts[] = {
     {L"English",
-        L"DEPARTURE", L"EST. ARRIVAL", L"Time left: ", L"FUEL", L"FATIGUE", L"REST!", L"LOCAL TIME",
-        L"G-FORCE", L"MAX", L"km/h", L"Waiting for a GPS route",
-        L"Ctrl+F11 and Ctrl+F12 in use (other program)", L"Ctrl+F11 in use (other program)", L"Ctrl+F12 in use (other program)",
-        L"FROM", L"TO", L"No active job", L"arrival ", L"TIME LEFT", L"HRS:MIN",
-        L"Window transparency", L"All panels", L"Background", L"Language", L"Dark (carbon)", L"Light",
-        L"Separate elements", L"G-meter as a separate element", L"Route separate: from → to, time left",
-        L"Move: Ctrl+F11, then drag with the mouse", L"Settings",
+        L"G-FORCE", L"MAX", L"km/h", L"Window transparency",
+        L"Background", L"Language", L"Dark (carbon)", L"Light",
+        L"Separate elements", L"G-meter as a separate element", L"Move: Ctrl+F11, then drag with the mouse", L"Settings",
         L"Units", L"Kilometres per hour · km/h", L"Miles per hour · mph", L"mph",
-        L"Show", L"G-meter", L"From → to (route card)", L"Time left and ETA", L"Preview", L"Done"},
+        L"Show", L"G-meter", L"Preview", L"Done"},
     {L"Magyar",
-        L"INDULÁS", L"BECSÜLT ÉRKEZÉS", L"Hátralévő idő: ", L"ÜZEMANYAG", L"FÁRADTSÁG", L"PIHENJ!", L"HELYI IDŐ",
-        L"G-ERŐ", L"MAX", L"km/h", L"Várakozás GPS-útvonalra",
-        L"Ctrl+F11 és Ctrl+F12 foglalt (másik program)", L"Ctrl+F11 foglalt (másik program)", L"Ctrl+F12 foglalt (másik program)",
-        L"HONNAN", L"HOVÁ", L"Nincs aktív fuvar", L"érkezés ", L"HÁTRALÉVŐ", L"ÓRA:PERC",
-        L"Ablak átlátszósága", L"Minden panel", L"Háttér", L"Nyelv", L"Sötét (karbon)", L"Világos",
-        L"Külön elemek", L"G-méter külön elemként", L"Útvonal külön: honnan → hová, hátralévő idő",
-        L"Áthelyezés: Ctrl+F11, majd húzd az egérrel", L"Beállítások",
+        L"G-ERŐ", L"MAX", L"km/h", L"Ablak átlátszósága",
+        L"Háttér", L"Nyelv", L"Sötét (karbon)", L"Világos",
+        L"Külön elemek", L"G-méter külön elemként", L"Áthelyezés: Ctrl+F11, majd húzd az egérrel", L"Beállítások",
         L"Mértékegység", L"Kilométer per óra · km/h", L"Mérföld per óra · mph", L"mph",
-        L"Megjelenítés", L"G-méter", L"Honnan → hová (útvonal-kártya)", L"Hátralévő idő és ETA", L"Előnézet", L"Kész"},
+        L"Megjelenítés", L"G-méter", L"Előnézet", L"Kész"},
     {L"Русский",
-        L"ВЫЕЗД", L"ОЖИД. ПРИБЫТИЕ", L"Осталось: ", L"ТОПЛИВО", L"УСТАЛОСТЬ", L"ОТДЫХ!", L"МЕСТНОЕ ВРЕМЯ",
-        L"ПЕРЕГРУЗКА", L"МАКС", L"км/ч", L"Ожидание GPS-маршрута",
-        L"Ctrl+F11 и Ctrl+F12 заняты (другая программа)", L"Ctrl+F11 занят (другая программа)", L"Ctrl+F12 занят (другая программа)",
-        L"ОТКУДА", L"КУДА", L"Нет активного заказа", L"прибытие ", L"ОСТАЛОСЬ", L"Ч:МИН",
-        L"Прозрачность окна", L"Все панели", L"Фон", L"Язык", L"Тёмный (карбон)", L"Светлый",
-        L"Отдельные элементы", L"G-метр отдельным элементом", L"Маршрут отдельно: откуда → куда, остаток времени",
-        L"Перемещение: Ctrl+F11, затем перетащите мышью", L"Настройки",
+        L"ПЕРЕГРУЗКА", L"МАКС", L"км/ч", L"Прозрачность окна",
+        L"Фон", L"Язык", L"Тёмный (карбон)", L"Светлый",
+        L"Отдельные элементы", L"G-метр отдельным элементом", L"Перемещение: Ctrl+F11, затем перетащите мышью", L"Настройки",
         L"Единицы", L"Километры в час · км/ч", L"Мили в час · миль/ч", L"миль/ч",
-        L"Показывать", L"G-метр", L"Откуда → куда (карточка маршрута)", L"Остаток времени и ETA", L"Предпросмотр", L"Готово"},
+        L"Показывать", L"G-метр", L"Предпросмотр", L"Готово"},
     {L"Türkçe",
-        L"KALKIŞ", L"TAHMİNİ VARIŞ", L"Kalan süre: ", L"YAKIT", L"YORGUNLUK", L"MOLA VER!", L"YEREL SAAT",
-        L"G-KUVVETİ", L"MAKS", L"km/s", L"GPS rotası bekleniyor",
-        L"Ctrl+F11 ve Ctrl+F12 kullanımda (başka program)", L"Ctrl+F11 kullanımda (başka program)", L"Ctrl+F12 kullanımda (başka program)",
-        L"NEREDEN", L"NEREYE", L"Aktif iş yok", L"varış ", L"KALAN", L"SA:DK",
-        L"Pencere saydamlığı", L"Tüm paneller", L"Arka plan", L"Dil", L"Koyu (karbon)", L"Açık",
-        L"Ayrı öğeler", L"G-metre ayrı öğe olarak", L"Rota ayrı: nereden → nereye, kalan süre",
-        L"Taşıma: Ctrl+F11, ardından fareyle sürükleyin", L"Ayarlar",
+        L"G-KUVVETİ", L"MAKS", L"km/s", L"Pencere saydamlığı",
+        L"Arka plan", L"Dil", L"Koyu (karbon)", L"Açık",
+        L"Ayrı öğeler", L"G-metre ayrı öğe olarak", L"Taşıma: Ctrl+F11, ardından fareyle sürükleyin", L"Ayarlar",
         L"Birimler", L"Kilometre/saat · km/s", L"Mil/saat · mph", L"mph",
-        L"Göster", L"G-metre", L"Nereden → nereye (rota kartı)", L"Kalan süre ve ETA", L"Önizleme", L"Tamam"},
+        L"Göster", L"G-metre", L"Önizleme", L"Tamam"},
     {L"Deutsch",
-        L"ABFAHRT", L"ANKUNFT (CA.)", L"Restzeit: ", L"KRAFTSTOFF", L"MÜDIGKEIT", L"PAUSE!", L"ORTSZEIT",
-        L"G-KRAFT", L"MAX", L"km/h", L"Warte auf GPS-Route",
-        L"Strg+F11 und Strg+F12 belegt (anderes Programm)", L"Strg+F11 belegt (anderes Programm)", L"Strg+F12 belegt (anderes Programm)",
-        L"VON", L"NACH", L"Kein aktiver Auftrag", L"Ankunft ", L"RESTZEIT", L"STD:MIN",
-        L"Fenstertransparenz", L"Alle Panels", L"Hintergrund", L"Sprache", L"Dunkel (Carbon)", L"Hell",
-        L"Separate Elemente", L"G-Meter als separates Element", L"Route separat: von → nach, Restzeit",
-        L"Verschieben: Strg+F11, dann mit der Maus ziehen", L"Einstellungen",
+        L"G-KRAFT", L"MAX", L"km/h", L"Fenstertransparenz",
+        L"Hintergrund", L"Sprache", L"Dunkel (Carbon)", L"Hell",
+        L"Separate Elemente", L"G-Meter als separates Element", L"Verschieben: Strg+F11, dann mit der Maus ziehen", L"Einstellungen",
         L"Einheiten", L"Kilometer pro Stunde · km/h", L"Meilen pro Stunde · mph", L"mph",
-        L"Anzeigen", L"G-Meter", L"Von → nach (Routenkarte)", L"Restzeit und ETA", L"Vorschau", L"Fertig"},
+        L"Anzeigen", L"G-Meter", L"Vorschau", L"Fertig"},
     {L"Polski",
-        L"WYJAZD", L"SZAC. PRZYJAZD", L"Pozostały czas: ", L"PALIWO", L"ZMĘCZENIE", L"ODPOCZNIJ!", L"CZAS LOKALNY",
-        L"SIŁA G", L"MAKS", L"km/h", L"Oczekiwanie na trasę GPS",
-        L"Ctrl+F11 i Ctrl+F12 zajęte (inny program)", L"Ctrl+F11 zajęty (inny program)", L"Ctrl+F12 zajęty (inny program)",
-        L"SKĄD", L"DOKĄD", L"Brak aktywnego zlecenia", L"przyjazd ", L"POZOSTAŁO", L"GODZ:MIN",
-        L"Przezroczystość okna", L"Wszystkie panele", L"Tło", L"Język", L"Ciemny (karbon)", L"Jasny",
-        L"Osobne elementy", L"G-metr jako osobny element", L"Trasa osobno: skąd → dokąd, pozostały czas",
-        L"Przenoszenie: Ctrl+F11, potem przeciągnij myszą", L"Ustawienia",
+        L"SIŁA G", L"MAKS", L"km/h", L"Przezroczystość okna",
+        L"Tło", L"Język", L"Ciemny (karbon)", L"Jasny",
+        L"Osobne elementy", L"G-metr jako osobny element", L"Przenoszenie: Ctrl+F11, potem przeciągnij myszą", L"Ustawienia",
         L"Jednostki", L"Kilometry na godzinę · km/h", L"Mile na godzinę · mph", L"mph",
-        L"Pokaż", L"G-metr", L"Skąd → dokąd (karta trasy)", L"Pozostały czas i ETA", L"Podgląd", L"Gotowe"},
+        L"Pokaż", L"G-metr", L"Podgląd", L"Gotowe"},
 };
 constexpr int kLanguageCount = static_cast<int>(sizeof(kTexts) / sizeof(kTexts[0]));
-constexpr const wchar_t* kLanguageCodes[] = {L"en", L"hu", L"ru", L"tr", L"de", L"pl"};  // settings.ini values
+constexpr const wchar_t* kLanguageCodes[] = {L"en", L"hu", L"ru", L"tr", L"de", L"pl"};
 static_assert(sizeof(kLanguageCodes) / sizeof(kLanguageCodes[0]) == sizeof(kTexts) / sizeof(kTexts[0]), "one code per language");
-int g_language = 0;                    // index into kTexts (0 = English, the default for a new install)
+int g_language = 0;
 const UiText* g_txt = &kTexts[0];
 
-// Units (Ctrl+F12 drop-down): km/h and km, or mph and miles. Window thread only.
 bool g_useMph = false;
 double SpeedInUnits(double metresPerSecond) { return metresPerSecond * (g_useMph ? 2.2369362921 : 3.6); }
-double DistanceInUnits(double metres) { return metres / (g_useMph ? 1609.344 : 1000.0); }
 const wchar_t* SpeedUnitText() { return g_useMph ? g_txt->mph : g_txt->kmh; }
-const wchar_t* DistanceUnitText() { return g_useMph ? L"mi" : L"km"; }
 constexpr Rgb kGood{88, 214, 140};
 constexpr Rgb kCaution{255, 184, 64};
 constexpr Rgb kWarning{255, 84, 84};
-constexpr Rgb kNeedle{255, 112, 64};
 
 constexpr UINT_PTR kTimerId = 1;
 constexpr UINT kMoveHotkeyId = 1;
 constexpr UINT kOpacityHotkeyId = 2;
 constexpr int kMaxTransparency = 80;
 constexpr int kDefaultTransparency = 4;
-constexpr int kOpacityMenuWidth = 760;   // settings window, two columns
+constexpr int kOpacityMenuWidth = 760;
 constexpr int kOpacityMenuHeight = 620;
-// Default number of in-game minutes treated as "fully rested". If the game
-// reports a larger value it is used instead; settings.ini can override it.
-constexpr int kRestStateFullMinutes = 600;
 constexpr double kPi = 3.14159265358979323846;
 
-constexpr int kHotkeyMoveFailed = 1;
-constexpr int kHotkeyOpacityFailed = 2;
+std::atomic<bool> g_leftBlinkerLit{false};
+std::atomic<bool> g_rightBlinkerLit{false};
+std::atomic<bool> g_parkingLights{false};
+std::atomic<bool> g_lowBeam{false};
+std::atomic<bool> g_highBeam{false};
 
-// ---------------------------------------------------------------------------
-// Telemetry state (written on the game thread, read on the window thread).
-// ---------------------------------------------------------------------------
-std::atomic<float> g_distanceMeters{0.0f};
-std::atomic<float> g_speedMps{0.0f};
-std::atomic<float> g_speedLimitMps{0.0f};
-std::atomic<float> g_fuelLiters{0.0f};
-std::atomic<float> g_fuelCapacityLiters{0.0f};
-std::atomic<float> g_navigationTimeSeconds{0.0f};
-std::atomic<float> g_localScale{0.0f};
-std::atomic<scs_u32_t> g_gameTimeMinutes{0};
-std::atomic<scs_s32_t> g_restStopMinutes{0};
-std::atomic<scs_s32_t> g_restStopMaxMinutes{0};
-std::atomic<bool> g_hasDistance{false};
-std::atomic<bool> g_hasNavigationTime{false};
-std::atomic<bool> g_hasLocalScale{false};
-std::atomic<bool> g_hasSpeedLimit{false};
-std::atomic<bool> g_hasFuel{false};
-std::atomic<bool> g_hasRestStop{false};
-std::atomic<bool> g_hasGameTime{false};
-std::atomic<bool> g_leftBlinkerLit{false};   // left blinker lamp currently on (follows the flashing)
-std::atomic<bool> g_rightBlinkerLit{false};  // right blinker lamp currently on
-std::atomic<bool> g_parkingLights{false};    // truck.light.parking
-std::atomic<bool> g_lowBeam{false};          // truck.light.beam.low
-std::atomic<bool> g_highBeam{false};         // truck.light.beam.high
-std::atomic<float> g_accelX{0.0f};           // truck.local.acceleration.linear, x (right), m/s^2
-std::atomic<float> g_accelZ{0.0f};           // truck.local.acceleration.linear, z (backwards), m/s^2
-std::atomic<bool> g_hasAccel{false};
-
-// Current job (telemetry "job" configuration): where from and where to.
-struct JobInfo {
-    bool active = false;
-    std::wstring sourceCity, sourceCompany, destinationCity, destinationCompany;
-};
-std::mutex g_jobMutex;
-JobInfo g_job;  // guarded by g_jobMutex
-
-JobInfo ReadJob() {
-    std::lock_guard<std::mutex> lock(g_jobMutex);
-    return g_job;
-}
 std::atomic<bool> g_running{false};
-std::atomic<bool> g_driverActive{false};
-std::atomic<bool> g_onFoot{false};  // the driver walks outside the truck (TM Real Walk)
-std::atomic<double> g_initialDistance{0.0};
-std::atomic<double> g_previousDistance{0.0};
-std::atomic<long long> g_routeStartedMs{0};
-std::atomic<long long> g_routeStartedEpoch{0};
-std::atomic<bool> g_hasRoute{false};
-std::atomic<bool> g_tripStarted{false};
-std::atomic<bool> g_tripCompleted{false};
-std::atomic<long long> g_tripCompletedEpoch{0};
-std::atomic<double> g_tripElapsedAtCompletion{0.0};
+std::atomic<bool> g_onFoot{false};
 
-// Hotkey registration result (set on the window thread, logged on the game thread).
-std::atomic<int> g_hotkeyFailures{0};
-std::atomic<bool> g_hotkeyWarningPending{false};
-scs_log_t g_log = nullptr; // only used on the game thread
+scs_log_t g_log = nullptr;
 
-// ---------------------------------------------------------------------------
-// Window state (window thread only, except g_window).
-// ---------------------------------------------------------------------------
+void LogWarning(const char* message) {
+    if (g_log) g_log(SCS_LOG_TYPE_warning, message);
+}
+
 std::thread g_windowThread;
 std::atomic<HWND> g_window{nullptr};
 HWND g_opacityMenu = nullptr;
@@ -372,47 +241,29 @@ bool g_dragMode = false;
 bool g_overlayVisible = false;
 long long g_lastWindowRefreshMs = 0;
 int g_transparency = kDefaultTransparency;
-int g_fatigueFullMinutesOverride = 0;
 struct WindowPosition { int x; int y; bool saved; };
-WindowPosition g_position{0, 0, false};        // main panel
-WindowPosition g_gPosition{0, 0, false};       // detached G-meter
-WindowPosition g_routePosition{0, 0, false};   // detached route card
+WindowPosition g_position{0, 0, false};
+WindowPosition g_gPosition{0, 0, false};
 bool g_gmeterSeparate = false;
-bool g_routeSeparate = false;
-// Which elements are shown at all (Ctrl+F12 "Show"): the G-meter, the "from -> to" part of the route
-// card and the time left / ETA (the route column of the panel, the time-left part of the route card).
 bool g_showGMeter = true;
-bool g_showFromTo = true;
-bool g_showEta = true;
 HWND g_gWindow = nullptr;
-HWND g_routeWindow = nullptr;
 
 bool GMeterInPanel() { return g_showGMeter && !g_gmeterSeparate; }
 bool GMeterCardShown() { return g_showGMeter && g_gmeterSeparate; }
-bool EtaInPanel() { return g_showEta && !g_routeSeparate; }
-bool RouteCardShown() { return g_routeSeparate && (g_showFromTo || g_showEta); }
 
 struct Fonts {
-    HFONT label = nullptr;       // column headings
-    HFONT value = nullptr;       // departure / arrival times
-    HFONT footer = nullptr;      // remaining time and distance
-    HFONT smallLabel = nullptr;  // fuel / fatigue headings
-    HFONT unit = nullptr;        // km/h
-    HFONT gauge = nullptr;       // E / F
-    HFONT gaugeHalf = nullptr;   // 1/2
-    HFONT limit = nullptr;       // speed limit, two digits
-    HFONT limitWide = nullptr;   // speed limit, three digits
-    HFONT restTime = nullptr;    // time to next rest
-    HFONT clock = nullptr;       // local time
-    HFONT routeCity = nullptr;   // route card: city names
-    HFONT routeCompany = nullptr; // route card: company names
-    HFONT routeTime = nullptr;   // route card: time left
+    HFONT label = nullptr;
+    HFONT gForcePeak = nullptr;
+    HFONT smallLabel = nullptr;
+    HFONT unit = nullptr;
+    HFONT limit = nullptr;
+    HFONT limitWide = nullptr;
+    HFONT gForceValue = nullptr;
     HFONT menuTitle = nullptr;
     HFONT menuLabel = nullptr;
     HFONT menuValue = nullptr;
-    HFONT menuSmall = nullptr;   // settings: capital labels, badge
-    HFONT menuHint = nullptr;    // settings: version, hint, units
-    HFONT menuBig = nullptr;     // settings: preview numbers
+    HFONT menuSmall = nullptr;
+    HFONT menuHint = nullptr;
 } g_fonts;
 
 long long SteadyMillis() {
@@ -420,9 +271,6 @@ long long SteadyMillis() {
         std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 
-// ---------------------------------------------------------------------------
-// Settings
-// ---------------------------------------------------------------------------
 std::wstring SettingsPath() {
     wchar_t base[MAX_PATH]{};
     DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", base, MAX_PATH);
@@ -436,7 +284,6 @@ void LoadSettings() {
     const auto path = SettingsPath();
     if (path.empty()) return;
     const wchar_t* file = path.c_str();
-    // [simple] is the current section; [window] is read as a fallback for older settings files.
     const int legacyX = GetPrivateProfileIntW(L"window", L"x", 0, file);
     const int legacyY = GetPrivateProfileIntW(L"window", L"y", 0, file);
     const int legacySaved = GetPrivateProfileIntW(L"window", L"saved", 0, file);
@@ -445,26 +292,19 @@ void LoadSettings() {
     g_position.saved = GetPrivateProfileIntW(L"simple", L"saved", legacySaved, file) != 0;
     g_transparency = std::clamp(static_cast<int>(GetPrivateProfileIntW(L"transparency", L"eta",
         kDefaultTransparency, file)), 0, kMaxTransparency);
-    g_fatigueFullMinutesOverride = std::max(0, static_cast<int>(
-        GetPrivateProfileIntW(L"fatigue", L"full_minutes", 0, file)));
     auto readPosition = [file](const wchar_t* section) {
         return WindowPosition{static_cast<int>(GetPrivateProfileIntW(section, L"x", 0, file)),
             static_cast<int>(GetPrivateProfileIntW(section, L"y", 0, file)),
             GetPrivateProfileIntW(section, L"saved", 0, file) != 0};
     };
     g_gPosition = readPosition(L"gmeter");
-    g_routePosition = readPosition(L"routecard");
     g_gmeterSeparate = GetPrivateProfileIntW(L"layout", L"gmeter_separate", 0, file) != 0;
-    g_routeSeparate = GetPrivateProfileIntW(L"layout", L"route_separate", 0, file) != 0;
     g_showGMeter = GetPrivateProfileIntW(L"layout", L"show_gmeter", 1, file) != 0;
-    g_showFromTo = GetPrivateProfileIntW(L"layout", L"show_fromto", 1, file) != 0;
-    g_showEta = GetPrivateProfileIntW(L"layout", L"show_eta", 1, file) != 0;
     wchar_t units[16]{};
     GetPrivateProfileStringW(L"appearance", L"units", L"kmh", units, _countof(units), file);
     g_useMph = _wcsicmp(units, L"mph") == 0;
     g_pal = GetPrivateProfileIntW(L"appearance", L"theme", 0, file) == 1 ? kLightPalette : kDarkPalette;
     wchar_t code[16]{};
-    // No language saved yet (first install) or an unknown code: English.
     GetPrivateProfileStringW(L"appearance", L"language", L"en", code, _countof(code), file);
     g_language = 0;
     for (int i = 0; i < kLanguageCount; ++i)
@@ -472,7 +312,6 @@ void LoadSettings() {
     g_txt = &kTexts[g_language];
 }
 
-// Saves a window's position as the top-left corner of its panel, inside the glow margin.
 void SavePosition(HWND window, const wchar_t* section, WindowPosition& position) {
     if (!window) return;
     RECT r{};
@@ -488,21 +327,16 @@ void SavePosition(HWND window, const wchar_t* section, WindowPosition& position)
     position = {x, y, true};
 }
 
-// Saves the positions of all windows that are currently shown (after moving them with Ctrl+F11).
 void SaveAllPositions() {
     if (HWND main = g_window.load()) SavePosition(main, L"simple", g_position);
     if (GMeterCardShown() && g_gWindow && IsWindowVisible(g_gWindow)) SavePosition(g_gWindow, L"gmeter", g_gPosition);
-    if (RouteCardShown() && g_routeWindow && IsWindowVisible(g_routeWindow)) SavePosition(g_routeWindow, L"routecard", g_routePosition);
 }
 
 void SaveLayout() {
     const auto path = SettingsPath();
     if (path.empty()) return;
     WritePrivateProfileStringW(L"layout", L"gmeter_separate", g_gmeterSeparate ? L"1" : L"0", path.c_str());
-    WritePrivateProfileStringW(L"layout", L"route_separate", g_routeSeparate ? L"1" : L"0", path.c_str());
     WritePrivateProfileStringW(L"layout", L"show_gmeter", g_showGMeter ? L"1" : L"0", path.c_str());
-    WritePrivateProfileStringW(L"layout", L"show_fromto", g_showFromTo ? L"1" : L"0", path.c_str());
-    WritePrivateProfileStringW(L"layout", L"show_eta", g_showEta ? L"1" : L"0", path.c_str());
 }
 
 void SaveUnits() {
@@ -528,109 +362,48 @@ void SaveTransparency() {
 
 void PresentAll(bool rebuild = true, bool gMeterOnly = false);
 
-// The transparency is applied as the constant alpha of UpdateLayeredWindow, so re-present all windows.
 void ApplyWindowTransparency() {
     PresentAll();
 }
 
-// ---------------------------------------------------------------------------
-// Telemetry callbacks (game thread)
-// ---------------------------------------------------------------------------
-void FlushPendingWarnings() {
-    if (!g_log || !g_hotkeyWarningPending.exchange(false)) return;
-    const int failures = g_hotkeyFailures.load();
-    if (failures & kHotkeyMoveFailed)
-        g_log(SCS_LOG_TYPE_warning, "HaulETA: Ctrl+F11 is already used by another program; panel moving is unavailable.");
-    if (failures & kHotkeyOpacityFailed)
-        g_log(SCS_LOG_TYPE_warning, "HaulETA: Ctrl+F12 is already used by another program; the transparency slider is unavailable.");
+struct ChannelRegistration {
+    const char* name;
+    scs_u32_t index;
+    scs_value_type_t type;
+    scs_u32_t flags;
+    scs_telemetry_channel_callback_t callback;
+    const char* failureMessage;
+};
+
+Telemetry g_telemetry;
+
+template <typename T, typename Convert>
+std::optional<T> ReadOptional(const scs_value_t* value, scs_value_type_t type, Convert convert) {
+    if (!value || value->type != type) return std::nullopt;
+    return std::optional<T>{convert(*value)};
 }
 
-void StartTripIfMoving(float speed) {
-    if (speed <= 1.0f || !g_hasRoute.load() || g_tripStarted.load()) return;
-    const auto epoch = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
-    g_initialDistance = g_distanceMeters.load();
-    g_routeStartedMs = SteadyMillis();
-    g_routeStartedEpoch = static_cast<long long>(epoch);
-    g_tripStarted = true;
+void SCSAPIFUNC StoreSpeedLimit(const scs_string_t, const scs_u32_t, const scs_value_t* value, const scs_context_t) {
+    g_telemetry.PublishSpeedLimit(ReadOptional<float>(value, SCS_VALUE_TYPE_float,
+        [](const scs_value_t& reading) { return reading.value_float.value; }));
 }
 
-void StoreSpeed(const scs_string_t, const scs_u32_t, const scs_value_t* value, const scs_context_t) {
-    FlushPendingWarnings();
-    if (!value || value->type != SCS_VALUE_TYPE_float) return;
-    const float speed = value->value_float.value;
-    g_speedMps = speed;
-    StartTripIfMoving(std::abs(speed));
+void SCSAPIFUNC StoreAcceleration(const scs_string_t, const scs_u32_t, const scs_value_t* value, const scs_context_t) {
+    g_telemetry.PublishAcceleration(ReadOptional<Vec2>(value, SCS_VALUE_TYPE_fvector,
+        [](const scs_value_t& reading) { return Vec2{reading.value_fvector.x, reading.value_fvector.z}; }));
 }
 
-void StoreNavigationTime(const scs_string_t, const scs_u32_t, const scs_value_t* value, const scs_context_t) {
-    if (!value || value->type != SCS_VALUE_TYPE_float) {
-        g_hasNavigationTime = false;
-        return;
-    }
-    g_navigationTimeSeconds = value->value_float.value;
-    g_hasNavigationTime = true;
+void SCSAPIFUNC StoreDrivingState(const scs_event_t event, const void*, const scs_context_t) {
+    if (event == SCS_TELEMETRY_EVENT_started) g_telemetry.SetDriverActive(true);
+    else if (event == SCS_TELEMETRY_EVENT_paused) g_telemetry.SetDriverActive(false);
 }
 
-void StoreLocalScale(const scs_string_t, const scs_u32_t, const scs_value_t* value, const scs_context_t) {
-    if (!value || value->type != SCS_VALUE_TYPE_float) {
-        g_hasLocalScale = false;
-        return;
-    }
-    g_localScale = value->value_float.value;
-    g_hasLocalScale = true;
-}
-
-void StoreSpeedLimit(const scs_string_t, const scs_u32_t, const scs_value_t* value, const scs_context_t) {
-    if (!value || value->type != SCS_VALUE_TYPE_float) {
-        g_hasSpeedLimit = false;
-        return;
-    }
-    g_speedLimitMps = value->value_float.value;
-    g_hasSpeedLimit = true;
-}
-
-void StoreFuel(const scs_string_t, const scs_u32_t, const scs_value_t* value, const scs_context_t) {
-    if (!value || value->type != SCS_VALUE_TYPE_float) {
-        g_hasFuel = false;
-        return;
-    }
-    g_fuelLiters = std::max(0.0f, value->value_float.value);
-    g_hasFuel = true;
-}
-
-void StoreRestStop(const scs_string_t, const scs_u32_t, const scs_value_t* value, const scs_context_t) {
-    if (!value || value->type != SCS_VALUE_TYPE_s32) {
-        g_hasRestStop = false;
-        return;
-    }
-    const scs_s32_t minutes = value->value_s32.value;
-    g_restStopMinutes = minutes;
-    if (minutes > g_restStopMaxMinutes.load()) g_restStopMaxMinutes = minutes;
-    g_hasRestStop = true;
-}
-
-void StoreGameTime(const scs_string_t, const scs_u32_t, const scs_value_t* value, const scs_context_t) {
-    if (!value || value->type != SCS_VALUE_TYPE_u32) {
-        g_hasGameTime = false;
-        return;
-    }
-    g_gameTimeMinutes = value->value_u32.value;
-    g_hasGameTime = true;
-}
-
-// Blinker lamps (truck.light.lblinker / rblinker): they switch on and off with the actual flashing,
-// so the panel glow pulses in step with the indicator. The window thread is woken to animate it.
-// Head lamps (parking / low beam / high beam): the context points at the matching flag.
-// Vehicle-space linear acceleration (X right, Y up, Z backwards) for the G-meter.
-void StoreAcceleration(const scs_string_t, const scs_u32_t, const scs_value_t* value, const scs_context_t) {
-    if (!value || value->type != SCS_VALUE_TYPE_fvector) {
-        g_hasAccel = false;
-        return;
-    }
-    g_accelX = value->value_fvector.x;
-    g_accelZ = value->value_fvector.z;
-    g_hasAccel = true;
-}
+const ChannelRegistration kTelemetryChannels[] = {
+    {SCS_TELEMETRY_TRUCK_CHANNEL_navigation_speed_limit, SCS_U32_NIL, SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_no_value,
+        StoreSpeedLimit, "HaulETA: navigation speed limit channel is unavailable."},
+    {SCS_TELEMETRY_TRUCK_CHANNEL_local_linear_acceleration, SCS_U32_NIL, SCS_VALUE_TYPE_fvector, SCS_TELEMETRY_CHANNEL_FLAG_no_value,
+        StoreAcceleration, "HaulETA: acceleration channel is unavailable; the G-meter will show no values."},
+};
 
 void StoreLamp(const scs_string_t, const scs_u32_t, const scs_value_t* value, const scs_context_t context) {
     auto* state = static_cast<std::atomic<bool>*>(context);
@@ -642,135 +415,11 @@ void StoreLamp(const scs_string_t, const scs_u32_t, const scs_value_t* value, co
 
 void StoreBlinker(const scs_string_t, const scs_u32_t, const scs_value_t* value, const scs_context_t context) {
     const bool lit = value && value->type == SCS_VALUE_TYPE_bool && value->value_bool.value != 0;
-    auto& state = context ? g_rightBlinkerLit : g_leftBlinkerLit;  // context: nullptr = left, non-null = right
+    auto& state = context ? g_rightBlinkerLit : g_leftBlinkerLit;
     if (state.exchange(lit) == lit) return;
     if (HWND window = g_window.load()) PostMessageW(window, kGlowMessage, 0, 0);
 }
 
-void StoreDistance(const scs_string_t, const scs_u32_t, const scs_value_t* value, const scs_context_t) {
-    if (!value || value->type != SCS_VALUE_TYPE_float) {
-        g_hasDistance = false;
-        g_hasRoute = false;
-        return;
-    }
-    const double distance = std::max(0.0, static_cast<double>(value->value_float.value));
-    const double previous = g_previousDistance.load();
-    const bool newRoute = !g_hasRoute.load() || g_tripCompleted.load() ||
-        distance > previous + std::max(3000.0, previous * 0.10);
-    if (distance <= 5.0) {
-        if (g_hasRoute.load() && g_tripStarted.load()) {
-            const long long started = g_routeStartedMs.load();
-            g_tripElapsedAtCompletion = std::max<long long>(0, SteadyMillis() - started) / 1000.0;
-            g_tripCompletedEpoch = static_cast<long long>(
-                std::chrono::system_clock::to_time_t(std::chrono::system_clock::now()));
-            g_tripCompleted = true;
-        }
-        g_hasRoute = false;
-        g_distanceMeters = static_cast<float>(distance);
-        g_hasDistance = true;
-        return;
-    }
-    if (newRoute) {
-        g_initialDistance = distance;
-        g_routeStartedMs = 0;
-        g_routeStartedEpoch = 0;
-        g_tripStarted = false;
-        g_tripCompleted = false;
-        g_tripCompletedEpoch = 0;
-        g_tripElapsedAtCompletion = 0.0;
-    }
-    g_previousDistance = distance;
-    g_hasRoute = true;
-    g_distanceMeters = static_cast<float>(distance);
-    g_hasDistance = true;
-    StartTripIfMoving(std::abs(g_speedMps.load()));
-}
-
-void SCSAPIFUNC OnTelemetryEvent(const scs_event_t event, const void* eventInfo, const scs_context_t) {
-    FlushPendingWarnings();
-    if (event == SCS_TELEMETRY_EVENT_started) g_driverActive = true;
-    else if (event == SCS_TELEMETRY_EVENT_paused) g_driverActive = false;
-    else if (event == SCS_TELEMETRY_EVENT_configuration && eventInfo) {
-        const auto* configuration = static_cast<const scs_telemetry_configuration_t*>(eventInfo);
-        if (configuration->id && std::strcmp(configuration->id, SCS_TELEMETRY_CONFIG_job) == 0) {
-            // An empty attribute set means there is no job.
-            auto widen = [](const char* text) {
-                std::wstring result;
-                if (!text || !*text) return result;
-                const int length = MultiByteToWideChar(CP_UTF8, 0, text, -1, nullptr, 0);
-                if (length <= 1) return result;
-                result.resize(static_cast<size_t>(length) - 1);
-                MultiByteToWideChar(CP_UTF8, 0, text, -1, result.data(), length);
-                return result;
-            };
-            JobInfo job;
-            for (const scs_named_value_t* attribute = configuration->attributes; attribute && attribute->name; ++attribute) {
-                job.active = true;
-                if (attribute->value.type != SCS_VALUE_TYPE_string) continue;
-                const char* text = attribute->value.value_string.value;
-                if (std::strcmp(attribute->name, SCS_TELEMETRY_CONFIG_ATTRIBUTE_source_city) == 0) job.sourceCity = widen(text);
-                else if (std::strcmp(attribute->name, SCS_TELEMETRY_CONFIG_ATTRIBUTE_source_company) == 0) job.sourceCompany = widen(text);
-                else if (std::strcmp(attribute->name, SCS_TELEMETRY_CONFIG_ATTRIBUTE_destination_city) == 0) job.destinationCity = widen(text);
-                else if (std::strcmp(attribute->name, SCS_TELEMETRY_CONFIG_ATTRIBUTE_destination_company) == 0) job.destinationCompany = widen(text);
-            }
-            std::lock_guard<std::mutex> lock(g_jobMutex);
-            g_job = std::move(job);
-            return;
-        }
-        if (!configuration->id || std::strcmp(configuration->id, SCS_TELEMETRY_CONFIG_truck) != 0) return;
-        float capacity = 0.0f;
-        for (const scs_named_value_t* attribute = configuration->attributes;
-            attribute && attribute->name; ++attribute) {
-            if (std::strcmp(attribute->name, SCS_TELEMETRY_CONFIG_ATTRIBUTE_fuel_capacity) == 0 &&
-                attribute->value.type == SCS_VALUE_TYPE_float) {
-                capacity = std::max(0.0f, attribute->value.value_float.value);
-                break;
-            }
-        }
-        g_fuelCapacityLiters = capacity;
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Estimates
-// ---------------------------------------------------------------------------
-double EstimateRemainingRealSeconds() {
-    const double distance = g_distanceMeters.load();
-    if (!g_hasDistance.load() || !g_hasRoute.load() || distance <= 5.0) return -1.0;
-
-    const double navigationTime = g_navigationTimeSeconds.load();
-    const double localScale = g_localScale.load();
-    if (g_hasNavigationTime.load() && g_hasLocalScale.load() && navigationTime > 0.0 && localScale > 0.0) {
-        // ETS2/ATS report route time in simulated seconds. local.scale is simulated seconds per real second.
-        return std::clamp(navigationTime / localScale, 0.0, 7.0 * 24.0 * 60.0 * 60.0);
-    }
-
-    // Fallback: derive actual route progress in metres per real second after a short warm-up.
-    if (g_tripStarted.load()) {
-        const long long elapsedMs = std::max<long long>(0, SteadyMillis() - g_routeStartedMs.load());
-        const double travelled = std::max(0.0, g_initialDistance.load() - distance);
-        if (elapsedMs >= 10000 && travelled >= 120.0) {
-            const double observedMetresPerSecond = travelled / (static_cast<double>(elapsedMs) / 1000.0);
-            return distance / std::clamp(observedMetresPerSecond, 0.5, 80.0);
-        }
-    }
-
-    const double speed = std::abs(static_cast<double>(g_speedMps.load()));
-    if (g_hasLocalScale.load() && localScale > 0.0 && speed > 1.0)
-        return distance / (speed * localScale);
-    return -1.0;
-}
-
-double RestedFraction() {
-    const int observedMax = g_restStopMaxMinutes.load();
-    const int fullMinutes = g_fatigueFullMinutesOverride > 0 ?
-        g_fatigueFullMinutesOverride : std::max(kRestStateFullMinutes, observedMax);
-    return std::clamp(static_cast<double>(g_restStopMinutes.load()) / fullMinutes, 0.0, 1.0);
-}
-
-// ---------------------------------------------------------------------------
-// Fonts (Bahnschrift when installed, Segoe UI otherwise)
-// ---------------------------------------------------------------------------
 bool FontInstalled(const wchar_t* face) {
     LOGFONTW query{};
     query.lfCharSet = DEFAULT_CHARSET;
@@ -805,44 +454,30 @@ HFONT MakeFont(int height, bool semibold) {
 
 void CreateFonts() {
     g_fonts.label = MakeFont(14, true);
-    g_fonts.value = MakeFont(36, true);
-    g_fonts.footer = MakeFont(16, false);
+    g_fonts.gForcePeak = MakeFont(16, false);
     g_fonts.smallLabel = MakeFont(13, true);
     g_fonts.unit = MakeFont(14, true);
-    g_fonts.gauge = MakeFont(13, true);
-    g_fonts.gaugeHalf = MakeFont(11, true);
     g_fonts.limit = MakeFont(23, true);
     g_fonts.limitWide = MakeFont(18, true);
-    g_fonts.restTime = MakeFont(20, true);
-    g_fonts.clock = MakeFont(34, true);
-    g_fonts.routeCity = MakeFont(21, true);
-    g_fonts.routeCompany = MakeFont(14, false);
-    g_fonts.routeTime = MakeFont(31, true);
+    g_fonts.gForceValue = MakeFont(20, true);
     g_fonts.menuTitle = MakeFont(20, true);
     g_fonts.menuLabel = MakeFont(16, false);
     g_fonts.menuValue = MakeFont(16, true);
     g_fonts.menuSmall = MakeFont(13, true);
     g_fonts.menuHint = MakeFont(14, false);
-    g_fonts.menuBig = MakeFont(30, true);
 }
 
 void DestroyFonts() {
-    HFONT* all[] = {&g_fonts.label, &g_fonts.value, &g_fonts.footer, &g_fonts.smallLabel,
-        &g_fonts.unit, &g_fonts.gauge, &g_fonts.gaugeHalf, &g_fonts.limit, &g_fonts.limitWide, &g_fonts.restTime,
-        &g_fonts.clock, &g_fonts.routeCity, &g_fonts.routeCompany, &g_fonts.routeTime, &g_fonts.menuTitle, &g_fonts.menuLabel, &g_fonts.menuValue,
-        &g_fonts.menuSmall, &g_fonts.menuHint, &g_fonts.menuBig};
+    HFONT* all[] = {&g_fonts.label, &g_fonts.gForcePeak, &g_fonts.smallLabel,
+        &g_fonts.unit, &g_fonts.limit, &g_fonts.limitWide, &g_fonts.gForceValue,
+        &g_fonts.menuTitle, &g_fonts.menuLabel, &g_fonts.menuValue,
+        &g_fonts.menuSmall, &g_fonts.menuHint};
     for (HFONT* font : all) {
         if (*font) DeleteObject(*font);
         *font = nullptr;
     }
 }
 
-// ---------------------------------------------------------------------------
-// Canvas: the panel is rendered into a 32-bit top-down DIB. Shapes are filled
-// with anti-aliased signed-distance functions straight into the pixel buffer;
-// text is drawn with GDI into the same DIB. The finished image is shown with
-// per-pixel alpha (UpdateLayeredWindow), so the rounded corners are smooth.
-// ---------------------------------------------------------------------------
 COLORREF Ref(Rgb c) { return RGB(c.r, c.g, c.b); }
 
 Rgb Mix(Rgb a, Rgb b, double t) {
@@ -861,7 +496,7 @@ Rgb Scale(Rgb c, double factor) {
 struct Texture {
     int width = 0;
     int height = 0;
-    std::vector<uint32_t> pixels;  // 0x00RRGGBB, top-down
+    std::vector<uint32_t> pixels;
     bool Valid() const { return width > 0 && height > 0; }
     Rgb At(int x, int y) const {
         const uint32_t p = pixels[static_cast<size_t>(std::clamp(y, 0, height - 1)) * width +
@@ -876,56 +511,44 @@ struct Canvas {
     HGDIOBJ oldBitmap = nullptr;
     uint32_t* pixels = nullptr;
 };
-Canvas g_canvas;       // the full panel with every column (kPanelWidth x kPanelHeight)
-Canvas g_routeCanvas;  // the detached route card (kRouteCardWidth x kPanelHeight)
+Canvas g_canvas;
 
-// Blinker glow (window thread). Levels run 0..1 and follow the lamps with a short fade.
-double g_lightWhite = 0.0;  // headlight frame glow, white part (parking / low beam)
-double g_lightBlue = 0.0;   // headlight frame glow, blue part (high beam)
+double g_lightWhite = 0.0;
+double g_lightBlue = 0.0;
 double g_glowLeft = 0.0;
 double g_glowRight = 0.0;
 long long g_glowLastMs = 0;
 bool g_glowTimerRunning = false;
-std::vector<uint32_t> g_panelBase;  // last fully rendered panel, before glow and alpha mask
-std::vector<uint32_t> g_routeBase;  // last rendered route card
+std::vector<uint32_t> g_panelBase;
 constexpr Rgb kGlowHalo{255, 166, 34};
 constexpr Rgb kGlowRim{255, 190, 72};
-constexpr Rgb kLightWhiteHalo{226, 236, 255};  // slightly cool white, like LED headlights
+constexpr Rgb kLightWhiteHalo{226, 236, 255};
 constexpr Rgb kLightWhiteRim{238, 244, 255};
 constexpr Rgb kLightBlueHalo{52, 132, 255};
 constexpr Rgb kLightBlueRim{96, 166, 255};
 
-// Colour and strength of the edge glow for one window column, combined from the headlight
-// glow (whole frame) and the blinker glow (its side), filled per frame by PrepareGlowColumns.
 struct GlowColumn { double level; double r, g, b; double rimR, rimG, rimB; };
 
-// One on-screen panel (the main panel, or a detached card): its assembled pixels, the tables for
-// its rounded alpha mask and edge glow, and the layered-window image (panel plus glow margin).
 struct Surface {
-    int width = 0, height = 0;              // panel size
-    int windowWidth = 0, windowHeight = 0;  // panel plus kGlowMargin on every side
-    std::vector<uint32_t> panel;            // assembled panel pixels (opaque)
-    std::vector<uint8_t> mask;              // anti-aliased rounded-corner coverage
-    std::vector<float> inner;               // brightness of the lit rim inside the edge
-    std::vector<float> halo;                // brightness of the glow outside the edge (window-sized)
-    std::vector<float> shadow;              // light theme drop shadow (window-sized alpha)
-    std::vector<float> leftSide, rightSide; // per window column: how much each blinker lights it
-    std::vector<GlowColumn> columns;        // per window column glow colour, filled per frame
+    int width = 0, height = 0;
+    int windowWidth = 0, windowHeight = 0;
+    std::vector<uint32_t> panel;
+    std::vector<uint8_t> mask;
+    std::vector<float> inner;
+    std::vector<float> halo;
+    std::vector<float> shadow;
+    std::vector<float> leftSide, rightSide;
+    std::vector<GlowColumn> columns;
     bool glowActive = false;
-    Canvas frame;                           // DIB for UpdateLayeredWindow
+    Canvas frame;
 };
 Surface g_mainSurface;
 Surface g_gSurface;
-Surface g_routeSurface;
 
 Texture g_carbon;
-Texture g_metalGauge;
-Texture g_metalClock;
 Texture g_metalGMeter;
-Texture g_paper;  // light theme background
+Texture g_paper;
 
-// G-meter state (window thread). Values are the force felt by the passengers, in g:
-// right = sideways to the right, forward = pushed forward (braking).
 struct GSample { double right, forward; };
 struct GMeterState {
     double right = 0.0;
@@ -935,11 +558,10 @@ struct GMeterState {
     long long lastMs = 0;
     GSample trail[kGTrailLength]{};
     int trailCount = 0;
-    int trailHead = 0;  // index of the newest sample
+    int trailHead = 0;
 } g_gmeter;
-std::vector<uint32_t> g_background;       // prepared background of the full panel
-std::vector<uint32_t> g_routeBackground;  // prepared background of the route card
-Texture g_diffuser;                       // frosted plastic that breaks up the edge glow
+std::vector<uint32_t> g_background;
+Texture g_diffuser;
 double g_diffuserMean = 0.0;
 
 Texture LoadTexture(int resourceId) {
@@ -952,7 +574,7 @@ Texture LoadTexture(int resourceId) {
         BITMAPINFO request{};
         request.bmiHeader.biSize = sizeof(request.bmiHeader);
         request.bmiHeader.biWidth = info.bmWidth;
-        request.bmiHeader.biHeight = -info.bmHeight;  // top-down
+        request.bmiHeader.biHeight = -info.bmHeight;
         request.bmiHeader.biPlanes = 1;
         request.bmiHeader.biBitCount = 32;
         request.bmiHeader.biCompression = BI_RGB;
@@ -976,7 +598,6 @@ uint32_t Pack(Rgb c) {
     return (static_cast<uint32_t>(c.r) << 16) | (static_cast<uint32_t>(c.g) << 8) | static_cast<uint32_t>(c.b);
 }
 
-// The pixel buffer that BlendPixel / FillShape draw into (the full panel, a detached card, ...).
 struct PixelTarget { uint32_t* pixels = nullptr; int width = 0; int height = 0; };
 PixelTarget g_target;
 struct TargetScope {
@@ -992,8 +613,6 @@ void BlendPixel(int x, int y, Rgb c, double alpha) {
     p = Pack(Mix(under, c, std::min(alpha, 1.0)));
 }
 
-// Fills every pixel of the box whose centre lies inside the shape (signed distance < 0),
-// with a soft edge of `soft` pixels for anti-aliasing (or larger values for shadows).
 template <typename Sdf, typename Color>
 void FillShape(double left, double top, double right, double bottom, Sdf sdf, Color color,
     double opacity = 1.0, double soft = 1.0) {
@@ -1027,7 +646,6 @@ double SdCircle(double px, double py, double cx, double cy, double radius) {
     return std::hypot(px - cx, py - cy) - radius;
 }
 
-// Capsule: a line from (ax, ay) to (bx, by) with round ends, `radius` = half the line width.
 double SdSegment(double px, double py, double ax, double ay, double bx, double by, double radius) {
     const double pax = px - ax, pay = py - ay, bax = bx - ax, bay = by - ay;
     const double length2 = bax * bax + bay * bay;
@@ -1035,39 +653,6 @@ double SdSegment(double px, double py, double ax, double ay, double bx, double b
     return std::hypot(pax - bax * h, pay - bay * h) - radius;
 }
 
-// Ring arc from angle a0 to a1 (radians, a0 <= a1, y axis down like PointOnCircle) with round caps.
-double SdArc(double px, double py, double cx, double cy, double radius, double halfWidth, double a0, double a1) {
-    double angle = std::atan2(py - cy, px - cx);
-    while (angle < a0) angle += 2.0 * kPi;
-    while (angle >= a0 + 2.0 * kPi) angle -= 2.0 * kPi;
-    if (angle <= a1) return std::abs(std::hypot(px - cx, py - cy) - radius) - halfWidth;
-    const double end0 = std::hypot(px - (cx + std::cos(a0) * radius), py - (cy + std::sin(a0) * radius));
-    const double end1 = std::hypot(px - (cx + std::cos(a1) * radius), py - (cy + std::sin(a1) * radius));
-    return std::min(end0, end1) - halfWidth;
-}
-
-// Convex polygon: the largest signed distance to its edge lines (exact on the edges).
-template <size_t N>
-double SdConvex(double px, double py, const double (&points)[N][2]) {
-    double centroidX = 0.0, centroidY = 0.0;
-    for (const auto& p : points) { centroidX += p[0] / N; centroidY += p[1] / N; }
-    double distance = -1e9;
-    for (size_t i = 0; i < N; ++i) {
-        const double* a = points[i];
-        const double* b = points[(i + 1) % N];
-        double nx = b[1] - a[1], ny = a[0] - b[0];
-        const double length = std::hypot(nx, ny);
-        if (length <= 0.0) continue;
-        nx /= length; ny /= length;
-        if ((centroidX - a[0]) * nx + (centroidY - a[1]) * ny > 0.0) { nx = -nx; ny = -ny; }
-        distance = std::max(distance, (px - a[0]) * nx + (py - a[1]) * ny);
-    }
-    return distance;
-}
-
-// Background of a panel of the given width. Dark theme: the carbon weave darkened, slightly
-// cool-tinted, lit from the top and darkened towards the left and right ends. Light theme: white
-// paper with its grain slightly strengthened and a gentle top-to-bottom light falloff.
 std::vector<uint32_t> BuildBackground(int width) {
     std::vector<uint32_t> background(static_cast<size_t>(width) * kPanelHeight, 0);
     for (int y = 0; y < kPanelHeight; ++y) {
@@ -1097,7 +682,7 @@ bool CreateCanvas(Canvas& canvas, int width, int height) {
     BITMAPINFO info{};
     info.bmiHeader.biSize = sizeof(info.bmiHeader);
     info.bmiHeader.biWidth = width;
-    info.bmiHeader.biHeight = -height;  // top-down
+    info.bmiHeader.biHeight = -height;
     info.bmiHeader.biPlanes = 1;
     info.bmiHeader.biBitCount = 32;
     info.bmiHeader.biCompression = BI_RGB;
@@ -1125,8 +710,6 @@ void DestroyCanvas(Canvas& canvas) {
     canvas = Canvas{};
 }
 
-// Prepares a surface for a panel of width x height: alpha mask, glow tables and window image.
-// Nothing is rebuilt if the size has not changed.
 void BuildSurface(Surface& s, int width, int height) {
     if (s.width == width && s.height == height && !s.mask.empty()) return;
     s.width = width;
@@ -1137,8 +720,6 @@ void BuildSurface(Surface& s, int width, int height) {
     DestroyCanvas(s.frame);
     CreateCanvas(s.frame, s.windowWidth, s.windowHeight);
 
-    // The frosted-plastic texture breaks the light up slightly, as if it shone through a
-    // diffuser behind the panel: its brightness is normalised around 1.
     auto diffuse = [](int wx, int wy) {
         if (!g_diffuser.Valid() || g_diffuserMean <= 0.0) return 1.0;
         const Rgb c = g_diffuser.At(wx % g_diffuser.width, wy % g_diffuser.height);
@@ -1162,14 +743,12 @@ void BuildSurface(Surface& s, int width, int height) {
         for (int wx = 0; wx < s.windowWidth; ++wx) {
             const double d = SdRoundRect(wx + 0.5, wy + 0.5, kGlowMargin, kGlowMargin,
                 kGlowMargin + width, kGlowMargin + height, kPanelRadius);
-            if (d <= -1.0) continue;  // under the opaque panel
+            if (d <= -1.0) continue;
             const double outside = std::max(d, 0.0);
-            // A bright core right at the edge plus a wider, softer halo.
             const double light = 1.0 * std::exp(-outside / 3.0) + 0.6 * std::exp(-outside / 7.0);
             const double edgeFade = std::clamp(std::min({wx, wy, s.windowWidth - 1 - wx, s.windowHeight - 1 - wy}) / 4.0, 0.0, 1.0);
             s.halo[static_cast<size_t>(wy) * s.windowWidth + wx] = static_cast<float>(light * edgeFade * diffuse(wx, wy));
         }
-    // Light theme: soft drop shadow under the floating white card (slightly offset downwards).
     s.shadow.assign(static_cast<size_t>(s.windowWidth) * s.windowHeight, 0.0f);
     for (int wy = 0; wy < s.windowHeight; ++wy)
         for (int wx = 0; wx < s.windowWidth; ++wx) {
@@ -1179,37 +758,23 @@ void BuildSurface(Surface& s, int width, int height) {
             s.shadow[static_cast<size_t>(wy) * s.windowWidth + wx] =
                 static_cast<float>(0.26 * std::exp(-std::max(d, 0.0) / 4.5) * edgeFade);
         }
-    // The left blinker lights the left part of the frame and fades out towards the middle; the right one mirrors it.
     s.leftSide.assign(s.windowWidth, 0.0f);
     s.rightSide.assign(s.windowWidth, 0.0f);
     for (int wx = 0; wx < s.windowWidth; ++wx) {
         const double t = std::clamp(((wx - kGlowMargin) - 0.28 * width) / (0.30 * width), 0.0, 1.0);
-        const double fromLeft = 1.0 - t * t * (3.0 - 2.0 * t);  // smoothstep
+        const double fromLeft = 1.0 - t * t * (3.0 - 2.0 * t);
         s.leftSide[wx] = static_cast<float>(fromLeft);
         s.rightSide[s.windowWidth - 1 - wx] = static_cast<float>(fromLeft);
     }
     s.columns.assign(s.windowWidth, GlowColumn{});
 }
 
-// Width of the main panel: the full panel minus the columns that are hidden or shown as separate cards.
 int MainPanelWidth() {
-    const int right = GMeterInPanel() ? kPanelWidth : kDividerClock;
-    return EtaInPanel() ? right : kDividerSpeed + (right - kDividerRoute);
-}
-
-// Route card: "from -> to" with the time left (400 px), only "from -> to" (314 px), or only the
-// time left / ETA (the route column of the panel, 294 px).
-constexpr int kEtaCardLeft = kDividerSpeed + 2;
-int RouteCardWidth() {
-    if (g_showFromTo && g_showEta) return kRouteCardWidth;
-    if (g_showFromTo) return kRouteCardDivider;
-    return kDividerRoute - kEtaCardLeft;
+    return GMeterInPanel() ? kPanelWidth : kDividerClock;
 }
 
 void LoadPanelAssets() {
     g_carbon = LoadTexture(kCarbonTextureId);
-    g_metalGauge = LoadTexture(kMetalGaugeTextureId);
-    g_metalClock = LoadTexture(kMetalClockTextureId);
     g_metalGMeter = LoadTexture(kMetalGMeterTextureId);
     g_paper = LoadTexture(kPaperTextureId);
     g_diffuser = LoadTexture(kDiffuserTextureId);
@@ -1219,31 +784,26 @@ void LoadPanelAssets() {
         g_diffuserMean /= 3.0 * g_diffuser.pixels.size();
     }
     g_background = BuildBackground(kPanelWidth);
-    g_routeBackground = BuildBackground(kRouteCardWidth);
     BuildSurface(g_mainSurface, MainPanelWidth(), kPanelHeight);
     BuildSurface(g_gSurface, kGCardWidth, kPanelHeight);
-    BuildSurface(g_routeSurface, RouteCardWidth(), kPanelHeight);
 }
 
 bool EnsureCanvas() {
-    return CreateCanvas(g_canvas, kPanelWidth, kPanelHeight) && CreateCanvas(g_routeCanvas, kRouteCardWidth, kPanelHeight);
+    return CreateCanvas(g_canvas, kPanelWidth, kPanelHeight);
 }
 
 void DestroyCanvas() {
     DestroyCanvas(g_canvas);
-    DestroyCanvas(g_routeCanvas);
-    for (Surface* s : {&g_mainSurface, &g_gSurface, &g_routeSurface}) {
+    for (Surface* s : {&g_mainSurface, &g_gSurface}) {
         DestroyCanvas(s->frame);
         *s = Surface{};
     }
 }
 
-// How strongly the blinker glow lights a window column of a surface (0..1).
 double GlowLevelAt(const Surface& s, int windowX) {
     return std::max(g_glowLeft * s.leftSide[windowX], g_glowRight * s.rightSide[windowX]);
 }
 
-// Headlight glow targets from the lamp switches: high beam wins (blue), then low beam, then parking lights.
 void LightTargets(double& white, double& blue) {
     white = 0.0;
     blue = 0.0;
@@ -1252,7 +812,6 @@ void LightTargets(double& white, double& blue) {
     else if (g_parkingLights.load()) white = kParkingGlow;
 }
 
-// True when every glow level already equals its target (no animation needed).
 bool GlowSettled() {
     double white = 0.0, blue = 0.0;
     LightTargets(white, blue);
@@ -1261,7 +820,6 @@ bool GlowSettled() {
         g_lightWhite == white && g_lightBlue == blue;
 }
 
-// Moves the glow levels towards the lamp states; returns true once all have settled.
 bool UpdateGlow() {
     const long long now = SteadyMillis();
     const double dt = std::clamp((now - g_glowLastMs) / 1000.0, 0.0, 0.1);
@@ -1273,7 +831,6 @@ bool UpdateGlow() {
     };
     double white = 0.0, blue = 0.0;
     LightTargets(white, blue);
-    // Changing between white and blue cross-fades: the outgoing colour fades while the new one rises.
     const bool whiteSettled = step(g_lightWhite, white, kLightRiseSeconds, kLightFallSeconds);
     const bool blueSettled = step(g_lightBlue, blue, kLightRiseSeconds, kLightFallSeconds);
     const bool leftSettled = step(g_glowLeft, g_leftBlinkerLit.load() ? 1.0 : 0.0, kGlowRiseSeconds, kGlowFallSeconds);
@@ -1281,8 +838,6 @@ bool UpdateGlow() {
     return whiteSettled && blueSettled && leftSettled && rightSettled;
 }
 
-// Combines the headlight glow (all around the frame) with the blinker glow (its side) per column.
-// Where the blinker shines it takes over from the headlight colour, so the amber flash stays clear.
 void PrepareGlowColumns(Surface& s) {
     s.glowActive = g_lightWhite > 0.0 || g_lightBlue > 0.0 || g_glowLeft > 0.0 || g_glowRight > 0.0;
     if (!s.glowActive) return;
@@ -1294,7 +849,6 @@ void PrepareGlowColumns(Surface& s) {
         GlowColumn& c = s.columns[wx];
         c.level = level;
         if (level <= 0.0) { c = GlowColumn{}; continue; }
-        // Light-weighted average colour of the parts that shine here.
         const double wAmber = blink / level, wWhite = base * g_lightWhite / level, wBlue = base * g_lightBlue / level;
         c.r = wAmber * kGlowHalo.r + wWhite * kLightWhiteHalo.r + wBlue * kLightBlueHalo.r;
         c.g = wAmber * kGlowHalo.g + wWhite * kLightWhiteHalo.g + wBlue * kLightBlueHalo.g;
@@ -1306,9 +860,6 @@ void PrepareGlowColumns(Surface& s) {
 }
 
 
-// ---------------------------------------------------------------------------
-// Text and time helpers
-// ---------------------------------------------------------------------------
 void DrawTextIn(HDC dc, HFONT font, COLORREF color, const wchar_t* text, RECT rect, UINT format) {
     HGDIOBJ oldFont = SelectObject(dc, font);
     SetTextColor(dc, color);
@@ -1316,75 +867,17 @@ void DrawTextIn(HDC dc, HFONT font, COLORREF color, const wchar_t* text, RECT re
     SelectObject(dc, oldFont);
 }
 
-// Column headings: small capitals with a little letter spacing.
 void DrawHeading(HDC dc, HFONT font, const wchar_t* text, RECT rect, UINT format) {
     const int previous = SetTextCharacterExtra(dc, 1);
     DrawTextIn(dc, font, Ref(g_pal.textLabel), text, rect, format | DT_END_ELLIPSIS);
     SetTextCharacterExtra(dc, previous);
 }
 
-POINT PointOnCircle(int cx, int cy, double radius, double angle) {
-    return POINT{static_cast<LONG>(std::lround(cx + std::cos(angle) * radius)),
-        static_cast<LONG>(std::lround(cy + std::sin(angle) * radius))};
-}
-
-std::wstring ClockTimeText(std::time_t time) {
-    std::tm local{};
-    localtime_s(&local, &time);
-    wchar_t text[16]{};
-    std::wcsftime(text, _countof(text), L"%H:%M", &local);
-    return text;
-}
-
-std::wstring DurationText(double seconds) {
-    const long long minutes = std::max<long long>(0, static_cast<long long>(seconds / 60.0));
-    wchar_t text[24]{};
-    _snwprintf_s(text, _countof(text), _TRUNCATE, L"%02lld:%02lld", minutes / 60, minutes % 60);
-    return text;
-}
-
-// ---------------------------------------------------------------------------
-// Panel parts
-// ---------------------------------------------------------------------------
-void DrawSoftShadow(double left, double top, double right, double bottom, double radius) {
-    FillShape(left - 4, top - 2, right + 4, bottom + 6,
-        [=](double px, double py) { return SdRoundRect(px, py, left, top + 1.5, right, bottom + 1.5, radius); },
-        Solid({0, 0, 0}), g_pal.shadowAlpha, 3.0);
-}
-
-// Light theme gauge faces and the violet frames around them (instead of brushed metal).
 constexpr Rgb kLightFaceTop{250, 250, 253};
 constexpr Rgb kLightFaceBottom{234, 233, 243};
 Rgb VioletFrame(double t) { return Mix(Rgb{136, 108, 255}, Rgb{84, 54, 214}, t); }
 
-// Bezel with an inset face; the caller draws on the face. Dark theme: brushed metal and the given
-// dark face colours. Light theme: a violet frame and a light face.
-void DrawBezel(const Texture& metal, int x, int y, int width, int height, double radius, double inset,
-    Rgb faceTop, Rgb faceBottom) {
-    DrawSoftShadow(x, y, x + width, y + height, radius);
-    if (g_pal.light) { faceTop = kLightFaceTop; faceBottom = kLightFaceBottom; }
-    FillShape(x, y, x + width, y + height,
-        [=](double px, double py) { return SdRoundRect(px, py, x, y, x + width, y + height, radius); },
-        [&, x, y, height](double px, double py) {
-            if (g_pal.light) return VioletFrame((py - y) / height);
-            // Lit from above: the top edge of the metal is brighter than the bottom.
-            const double shade = 1.12 - 0.38 * (py - y) / height;
-            const Rgb base = metal.Valid() ? metal.At(static_cast<int>(px) - x, static_cast<int>(py) - y) : Rgb{150, 156, 162};
-            return Scale(base, shade);
-        });
-    const double l = x + inset, t = y + inset, r = x + width - inset, b = y + height - inset;
-    FillShape(l, t, r, b,
-        [=](double px, double py) { return SdRoundRect(px, py, l, t, r, b, radius - inset); },
-        [=](double, double py) { return Mix(faceTop, faceBottom, (py - t) / (b - t)); });
-    // Thin dark inner rim so the face looks recessed.
-    FillShape(l, t, r, b,
-        [=](double px, double py) {
-            const double d = SdRoundRect(px, py, l, t, r, b, radius - inset);
-            return std::max(d, -(d + 1.0));
-        }, Solid({0, 0, 0}), g_pal.light ? 0.18 : 0.6);
-}
-
-void DrawSpeedLimitSign(HDC dc, int x, int y, int size) {
+void DrawSpeedLimitSign(HDC dc, int x, int y, int size, const TelemetrySnapshot& snapshot) {
     const double cx = x + size / 2.0;
     const double cy = y + size / 2.0;
     const double r = size / 2.0;
@@ -1398,205 +891,31 @@ void DrawSpeedLimitSign(HDC dc, int x, int y, int size) {
         [=](double px, double py) { return SdCircle(px, py, cx, cy, inner); },
         [=](double, double py) { return Mix(Rgb{252, 252, 250}, Rgb{226, 230, 232}, (py - (cy - inner)) / (2 * inner)); });
 
-    const long limitKmh = g_hasSpeedLimit.load() ?
-        std::lround(SpeedInUnits(static_cast<double>(g_speedLimitMps.load()))) : 0;  // km/h or mph
+    const bool hasLimit = snapshot.speedLimitMps.has_value();
+    const long limitKmh = hasLimit ?
+        std::lround(SpeedInUnits(static_cast<double>(*snapshot.speedLimitMps))) : 0;
     wchar_t limitText[16] = L"--";
-    if (limitKmh > 0) _snwprintf_s(limitText, _countof(limitText), _TRUNCATE, L"%ld", limitKmh);
+    if (hasLimit) _snwprintf_s(limitText, _countof(limitText), _TRUNCATE, L"%ld", limitKmh);
     const int icx = static_cast<int>(cx), icy = static_cast<int>(cy);
     DrawTextIn(dc, limitKmh >= 100 ? g_fonts.limitWide : g_fonts.limit, RGB(22, 26, 30), limitText,
         RECT{icx - 20, icy - 13, icx + 20, icy + 14}, DT_CENTER);
 }
 
-// Analog fuel gauge, part 1: bezel, dial, coloured level arc, ticks and labels.
-void DrawFuelGaugeDial(HDC dc, int x, int y, double level, bool available) {
-    DrawBezel(g_metalGauge, x, y, kFuelFrameWidth, kFuelFrameHeight, 12.0, 3.0, Rgb{36, 41, 46}, Rgb{13, 15, 18});
-
-    const double cx = x + kFuelFrameWidth / 2.0;
-    const double cy = y + kFuelGaugeCenterY;
-    const double radius = kFuelGaugeRadius;
-    const double box[4] = {cx - radius - 4, cy - radius - 4, cx + radius + 4, cy + 4};
-
-    // Track (whole scale) with the reserve zone (lowest eighth) tinted red.
-    FillShape(box[0], box[1], box[2], box[3],
-        [=](double px, double py) { return SdArc(px, py, cx, cy, radius, 2.2, kPi, 2.0 * kPi); },
-        Solid(g_pal.track), g_pal.trackAlpha * 1.1);
-    FillShape(box[0], box[1], box[2], box[3],
-        [=](double px, double py) { return SdArc(px, py, cx, cy, radius, 2.2, kPi, kPi * 1.125); },
-        Solid(kWarning), 0.45);
-
-    // Current level as a coloured arc: red in reserve, amber under a quarter, accent otherwise.
-    if (available && level > 0.0) {
-        const Rgb color = level < 0.125 ? kWarning : (level < 0.25 ? kCaution : g_pal.accent);
-        const double end = kPi + kPi * std::clamp(level, 0.0, 1.0);
-        FillShape(box[0] - 3, box[1] - 3, box[2] + 3, box[3] + 3,
-            [=](double px, double py) { return SdArc(px, py, cx, cy, radius, 2.2, kPi, end); },
-            Solid(color), 0.30, 3.0);  // glow
-        FillShape(box[0], box[1], box[2], box[3],
-            [=](double px, double py) { return SdArc(px, py, cx, cy, radius, 2.2, kPi, end); },
-            Solid(color));
-    }
-
-    // Ticks: long at E, 1/2 and F; short at 1/4 and 3/4.
-    for (int i = 0; i <= 4; ++i) {
-        const bool major = (i % 2) == 0;
-        const double angle = kPi + kPi * i / 4.0;
-        const double inner = radius - (major ? 11.0 : 8.0);
-        const double outer = radius - 4.5;
-        const double ax = cx + std::cos(angle) * inner, ay = cy + std::sin(angle) * inner;
-        const double bx = cx + std::cos(angle) * outer, by = cy + std::sin(angle) * outer;
-        FillShape(std::min(ax, bx) - 2, std::min(ay, by) - 2, std::max(ax, bx) + 2, std::max(ay, by) + 2,
-            [=](double px, double py) { return SdSegment(px, py, ax, ay, bx, by, major ? 0.9 : 0.6); },
-            Solid(g_pal.tick), 0.9);
-    }
-
-    const int icx = static_cast<int>(std::lround(cx)), icy = static_cast<int>(std::lround(cy));
-    const int ir = static_cast<int>(radius);
-    DrawTextIn(dc, g_fonts.gauge, Ref(kWarning), L"E", RECT{icx - ir - 8, icy + 1, icx - ir + 8, icy + 13}, DT_CENTER);
-    DrawTextIn(dc, g_fonts.gauge, Ref(g_pal.textValue), L"F", RECT{icx + ir - 8, icy + 1, icx + ir + 8, icy + 13}, DT_CENTER);
-    DrawTextIn(dc, g_fonts.gaugeHalf, Ref(g_pal.textLabel), L"1/2",
-        RECT{icx - 12, icy - ir - 15, icx + 12, icy - ir - 3}, DT_CENTER);
-}
-
-// Analog fuel gauge, part 2: needle and metal pivot (drawn after the text so it stays on top).
-void DrawFuelGaugeNeedle(int x, int y, double level, bool available) {
-    if (!available) return;
-    const double cx = x + kFuelFrameWidth / 2.0;
-    const double cy = y + kFuelGaugeCenterY;
-    const double angle = kPi + kPi * std::clamp(level, 0.0, 1.0);
-    const double tipX = cx + std::cos(angle) * (kFuelGaugeRadius - 3.0);
-    const double tipY = cy + std::sin(angle) * (kFuelGaugeRadius - 3.0);
-    const double tailX = cx - std::cos(angle) * 5.0;
-    const double tailY = cy - std::sin(angle) * 5.0;
-    const double l = std::min(tipX, tailX) - 6, t = std::min(tipY, tailY) - 6;
-    const double r = std::max(tipX, tailX) + 6, b = std::max(tipY, tailY) + 6;
-    FillShape(l, t, r, b, [=](double px, double py) { return SdSegment(px, py, tailX, tailY, tipX, tipY, 2.6); },
-        Solid(kNeedle), 0.30, 3.0);
-    FillShape(l, t, r, b, [=](double px, double py) { return SdSegment(px, py, tailX, tailY, tipX, tipY, 1.3); },
-        Solid(kNeedle));
-    FillShape(cx - 6, cy - 6, cx + 6, cy + 6, [=](double px, double py) { return SdCircle(px, py, cx, cy, 4.8); },
-        [=](double, double py) { return Mix(Rgb{214, 220, 226}, Rgb{98, 106, 114}, (py - cy + 4.8) / 9.6); });
-    FillShape(cx - 3, cy - 3, cx + 3, cy + 3, [=](double px, double py) { return SdCircle(px, py, cx, cy, 1.8); },
-        Solid({28, 32, 36}));
-}
-
-// Fatigue figure: head, torso and four limbs. The coloured "energy" fill drains like a level
-// falling from the top of the head downwards: first the head empties, then the torso and arms,
-// and finally the legs down to the feet.
-void DrawFatigueFigure(int x, int y, double rested, bool available) {
-    rested = std::clamp(rested, 0.0, 1.0);
-    const double ox = x, oy = y;
-    const double body[4][2] = {{ox + 5.5, oy + 10}, {ox + 16.5, oy + 10}, {ox + 15.5, oy + 23}, {ox + 6.5, oy + 23}};
-    // Limbs run from the torso to the hand / foot: two arms, then two legs.
-    const double limbs[4][4] = {
-        {6, 11, 2, 23}, {16, 11, 20, 23},
-        {8.5, 23, 5.5, 39.5}, {13.5, 23, 16.5, 39.5},
-    };
-    auto figure = [=](double px, double py) {
-        double d = SdCircle(px, py, ox + 11.0, oy + 4.5, 4.5);
-        d = std::min(d, SdConvex(px, py, body));
-        for (const auto& limb : limbs)
-            d = std::min(d, SdSegment(px, py, ox + limb[0], oy + limb[1], ox + limb[2], oy + limb[3], 1.7));
-        return d;
-    };
-    const double l = ox - 4, t = oy - 3, r = ox + kFatigueFigureWidth + 4, b = oy + kFatigueFigureHeight + 3;
-
-    // Outline and the empty (hollow) figure, always visible.
-    FillShape(l, t, r, b, [=](double px, double py) { return figure(px, py) - 1.4; }, Solid(g_pal.figureOutline));
-    FillShape(l, t, r, b, figure, Solid(g_pal.figureHollow));
-    if (!available || rested <= 0.0) return;
-
-    // Remaining energy, coloured by the time left until the next rest.
-    const int minutes = g_restStopMinutes.load();
-    const Rgb color = minutes > 2 * kRestWarningMinutes ? kGood : (minutes > kRestWarningMinutes ? kCaution : kWarning);
-    constexpr double kFillTop = -1.0;
-    const double kFillBottom = kFatigueFigureHeight + 1.0;
-    const double level = oy + kFillBottom - (kFillBottom - kFillTop) * rested;
-    FillShape(l, t, r, b,
-        [=](double px, double py) { return std::max(figure(px, py), level - py); },
-        [=](double, double py) { return Mix(Scale(color, 1.15), Scale(color, 0.8), (py - oy) / kFatigueFigureHeight); });
-}
-
-// Draws centred text with the largest of the given fonts that fits the rectangle's width
-// (translations differ in length, e.g. "PIHENJ!" vs "ODPOCZNIJ!").
-void DrawFittedText(HDC dc, std::initializer_list<HFONT> fonts, COLORREF color, const wchar_t* text, const RECT& rect) {
-    HFONT chosen = *(fonts.end() - 1);
-    for (HFONT font : fonts) {
-        HGDIOBJ old = SelectObject(dc, font);
-        SIZE size{};
-        GetTextExtentPoint32W(dc, text, static_cast<int>(wcslen(text)), &size);
-        SelectObject(dc, old);
-        if (size.cx <= rect.right - rect.left) { chosen = font; break; }
-    }
-    DrawTextIn(dc, chosen, color, text, rect, DT_CENTER | DT_END_ELLIPSIS);
-}
-
-// Time left until the next mandatory rest, in in-game hours:minutes (as the game shows it).
-void DrawRestCountdown(HDC dc, const RECT& rect) {
-    if (!g_hasRestStop.load()) {
-        DrawTextIn(dc, g_fonts.restTime, Ref(g_pal.textLabel), L"--:--", rect, DT_CENTER);
-        return;
-    }
-    const int minutes = g_restStopMinutes.load();
-    if (minutes <= 0) {
-        DrawFittedText(dc, {g_fonts.restTime, g_fonts.footer, g_fonts.smallLabel}, Ref(kWarning), g_txt->restNow, rect);
-        return;
-    }
-    wchar_t text[16]{};
-    _snwprintf_s(text, _countof(text), _TRUNCATE, L"%d:%02d", minutes / 60, minutes % 60);
-    const Rgb color = minutes <= kRestWarningMinutes ? kWarning : g_pal.textValue;
-    DrawTextIn(dc, g_fonts.restTime, Ref(color), text, rect, DT_CENTER);
-}
-
-// Local time on a dark glass face in a brushed-metal bezel. Blue by day, green
-// from in-game 17:30 until 06:00.
-void DrawClock(HDC dc, int x, int y) {
-    if (g_pal.light) {
-        // Light theme: a black pill (like the selected tab of the reference design) with a soft shadow.
-        const double pill = kClockHeight / 2.0;
-        DrawSoftShadow(x, y, x + kClockWidth, y + kClockHeight, pill);
-        FillShape(x, y, x + kClockWidth, y + kClockHeight,
-            [=](double px, double py) { return SdRoundRect(px, py, x, y, x + kClockWidth, y + kClockHeight, pill); },
-            [=](double, double py) { return Mix(Rgb{34, 34, 40}, Rgb{12, 12, 16}, (py - y) / kClockHeight); });
-    } else {
-        DrawBezel(g_metalClock, x, y, kClockWidth, kClockHeight, 10.0, 2.5, Rgb{20, 24, 29}, Rgb{8, 10, 12});
-        const double l = x + 2.5, t = y + 2.5, r = x + kClockWidth - 2.5, b = y + kClockHeight - 2.5;
-        // Glass reflection on the upper half of the face.
-        FillShape(l, t, r, b,
-            [=](double px, double py) { return std::max(SdRoundRect(px, py, l, t, r, b, 7.5), py - (t + 15.0)); },
-            Solid({255, 255, 255}), 0.05);
-    }
-
-    const scs_u32_t gameMinuteOfDay = g_gameTimeMinutes.load() % 1440;
-    const bool evening = g_hasGameTime.load() && (gameMinuteOfDay >= 17 * 60 + 30 || gameMinuteOfDay < 6 * 60);
-    const Rgb digits = evening ? Rgb{108, 236, 148} : Rgb{120, 206, 255};
-    SYSTEMTIME now{};
-    GetLocalTime(&now);
-    wchar_t text[8]{};
-    _snwprintf_s(text, _countof(text), _TRUNCATE, L"%02u:%02u", now.wHour, now.wMinute);
-    DrawTextIn(dc, g_fonts.clock, Ref(digits), text, RECT{x, y + 1, x + kClockWidth, y + kClockHeight}, DT_CENTER);
-}
-
-// ---------------------------------------------------------------------------
-// G-meter
-// ---------------------------------------------------------------------------
 Rgb GComfortColor(double g) {
     return g < kGComfortGood ? kGood : (g < kGComfortCaution ? kCaution : kWarning);
 }
 
-// Reads the acceleration, smooths it and keeps the trail and the held peak. Called about 20 times a second.
-void UpdateGMeter() {
+void UpdateGMeter(const TelemetrySnapshot& snapshot) {
     const long long now = SteadyMillis();
     const double dt = g_gmeter.lastMs ? std::clamp((now - g_gmeter.lastMs) / 1000.0, 0.0, 0.5) : 0.0;
     g_gmeter.lastMs = now;
-    if (!g_hasAccel.load()) {
+    if (!snapshot.acceleration) {
         g_gmeter = GMeterState{};
         g_gmeter.lastMs = now;
         return;
     }
-    // Felt force is opposite to the acceleration: X points right, Z backwards in vehicle space,
-    // so braking (acceleration towards +Z) pushes the passengers forward.
-    const double right = -g_accelX.load() / kGravity;
-    const double forward = g_accelZ.load() / kGravity;
+    const double right = -snapshot.acceleration->x / kGravity;
+    const double forward = snapshot.acceleration->z / kGravity;
     const double k = dt > 0.0 ? 1.0 - std::exp(-dt / kGSmoothingSeconds) : 1.0;
     g_gmeter.right += (right - g_gmeter.right) * k;
     g_gmeter.forward += (forward - g_gmeter.forward) * k;
@@ -1605,7 +924,6 @@ void UpdateGMeter() {
     g_gmeter.trail[g_gmeter.trailHead] = {g_gmeter.right, g_gmeter.forward};
     g_gmeter.trailCount = std::min(g_gmeter.trailCount + 1, kGTrailLength);
 
-    // Peak: held for a few seconds, then it sinks slowly towards the current value.
     const double magnitude = std::hypot(g_gmeter.right, g_gmeter.forward);
     if (magnitude >= g_gmeter.peak) {
         g_gmeter.peak = magnitude;
@@ -1615,10 +933,9 @@ void UpdateGMeter() {
     }
 }
 
-// Dial position of a felt force (right / forward in g), clamped to the dial.
 void GDialPoint(double right, double forward, double& x, double& y) {
     const double scale = (kGFaceRadius - 4.0) / kGFullScale;
-    double dx = right * scale, dy = -forward * scale;  // forward = up on the dial
+    double dx = right * scale, dy = -forward * scale;
     const double length = std::hypot(dx, dy);
     const double limit = kGFaceRadius - 4.0;
     if (length > limit) { dx *= limit / length; dy *= limit / length; }
@@ -1626,9 +943,8 @@ void GDialPoint(double right, double forward, double& x, double& y) {
     y = kGCenterY + dy;
 }
 
-// Static part of the G-meter (drawn with the rest of the panel): bezel, face, rings, cross and labels.
 void DrawGMeterDial(HDC dc) {
-    GdiFlush();  // finish earlier GDI text before writing pixels directly
+    GdiFlush();
     const double cx = kGCenterX, cy = kGCenterY, R = kGBezelRadius, F = kGFaceRadius;
     FillShape(cx - R - 5, cy - R - 3, cx + R + 5, cy + R + 7,
         [=](double px, double py) { return SdCircle(px, py, cx, cy + 1.5, R); }, Solid({0, 0, 0}), g_pal.shadowAlpha, 3.0);
@@ -1648,7 +964,6 @@ void DrawGMeterDial(HDC dc) {
     FillShape(cx - F, cy - F, cx + F, cy + F,
         [=](double px, double py) { const double d = SdCircle(px, py, cx, cy, F); return std::max(d, -(d + 1.0)); },
         Solid({0, 0, 0}), g_pal.light ? 0.18 : 0.6);
-    // Comfort zone (green tint inside the "good" ring), scale rings at half and full scale, and a cross.
     const double scale = (F - 4.0) / kGFullScale;
     FillShape(cx - F, cy - F, cx + F, cy + F,
         [=](double px, double py) { return SdCircle(px, py, cx, cy, kGComfortGood * scale); }, Solid(kGood), 0.10);
@@ -1667,12 +982,9 @@ void DrawGMeterDial(HDC dc) {
     DrawHeading(dc, g_fonts.smallLabel, g_txt->peak, RECT{kGTextLeft, 62, kPanelWidth - 8, 76}, DT_LEFT);
 }
 
-// Moving part of the G-meter (redrawn about 20 times a second on top of the cached panel):
-// the fading trail, the dot and the current / peak values.
-void DrawGMeterDynamic(HDC dc) {
-    const bool available = g_hasAccel.load();
+void DrawGMeterDynamic(HDC dc, const TelemetrySnapshot& snapshot) {
+    const bool available = snapshot.acceleration.has_value();
     if (available) {
-        // Trail, oldest first, fading out.
         for (int i = g_gmeter.trailCount - 1; i >= 1; --i) {
             const GSample& s = g_gmeter.trail[(g_gmeter.trailHead - i + kGTrailLength) % kGTrailLength];
             double x = 0.0, y = 0.0;
@@ -1685,7 +997,7 @@ void DrawGMeterDynamic(HDC dc) {
         GDialPoint(g_gmeter.right, g_gmeter.forward, x, y);
         const Rgb color = GComfortColor(std::hypot(g_gmeter.right, g_gmeter.forward));
         FillShape(x - 9, y - 9, x + 9, y + 9, [=](double px, double py) { return SdCircle(px, py, x, y, 4.5); },
-            Solid(color), 0.35, 4.0);  // glow
+            Solid(color), 0.35, 4.0);
         FillShape(x - 6, y - 6, x + 6, y + 6, [=](double px, double py) { return SdCircle(px, py, x, y, 4.2); },
             [=](double, double py) { return Mix(Scale(color, 1.2), Scale(color, 0.8), (py - (y - 4.2)) / 8.4); });
     }
@@ -1699,13 +1011,12 @@ void DrawGMeterDynamic(HDC dc) {
         _snwprintf_s(peak, _countof(peak), _TRUNCATE, L"%.2f", g_gmeter.peak);
         currentColor = GComfortColor(magnitude);
     }
-    DrawTextIn(dc, g_fonts.restTime, Ref(currentColor), current, RECT{kGTextLeft, 34, kPanelWidth - 6, 58}, DT_LEFT);
-    DrawTextIn(dc, g_fonts.footer, Ref(available ? GComfortColor(g_gmeter.peak) : g_pal.textLabel), peak,
+    DrawTextIn(dc, g_fonts.gForceValue, Ref(currentColor), current, RECT{kGTextLeft, 34, kPanelWidth - 6, 58}, DT_LEFT);
+    DrawTextIn(dc, g_fonts.gForcePeak, Ref(available ? GComfortColor(g_gmeter.peak) : g_pal.textLabel), peak,
         RECT{kGTextLeft, 75, kPanelWidth - 6, 93}, DT_LEFT);
     GdiFlush();
 }
 
-// Etched divider line (dark line next to a light one), fading out towards both ends.
 void DrawDividerAt(int x) {
     for (int y = kDividerTop; y < kDividerBottom; ++y) {
         const double fade = std::sin(kPi * (y - kDividerTop + 0.5) / (kDividerBottom - kDividerTop));
@@ -1715,162 +1026,25 @@ void DrawDividerAt(int x) {
 }
 
 void DrawDividers() {
-    for (int x : {kDividerSpeed, kDividerRoute, kDividerFuel, kDividerFatigue, kDividerClock}) DrawDividerAt(x);
+    for (int x : {kDividerSpeed, kDividerClock}) DrawDividerAt(x);
 }
 
-void DrawProgressBar(double left, double right, double cy, double fraction) {
-    FillShape(left - 3, cy - 4, right + 3, cy + 4,
-        [=](double px, double py) { return SdSegment(px, py, left, cy, right, cy, 2.0); },
-        Solid(g_pal.track), g_pal.trackAlpha);
-    if (fraction <= 0.0) return;
-    const double end = left + (right - left) * std::clamp(fraction, 0.0, 1.0);
-    FillShape(left - 3, cy - 4, end + 3, cy + 4,
-        [=](double px, double py) { return SdSegment(px, py, left, cy, end, cy, 2.0); },
-        [=](double px, double) { return Mix(g_pal.accentDeep, g_pal.accent, (px - left) / (right - left)); });
-}
-
-std::wstring IdleFooterText() {
-    const int failures = g_hotkeyFailures.load();
-    if ((failures & kHotkeyMoveFailed) && (failures & kHotkeyOpacityFailed))
-        return g_txt->hotkeysBothBusy;
-    if (failures & kHotkeyMoveFailed) return g_txt->hotkeyMoveBusy;
-    if (failures & kHotkeyOpacityFailed) return g_txt->hotkeySettingsBusy;
-    return g_txt->waitingForRoute;
-}
-
-// Departure, estimated arrival, time and distance left and route progress, shared by the panel and the route card.
-struct RouteValues {
-    std::wstring departure = L"--:--";
-    std::wstring arrival = L"--:--";
-    std::wstring remaining = L"--:--";
-    std::wstring distance = L"-- km";
-    double progress = 0.0;
-    bool active = false;     // a GPS route is being followed
-    bool completed = false;  // the last route has been finished
-};
-
-RouteValues ComputeRouteValues() {
-    RouteValues v;
-    v.active = g_hasDistance.load() && g_hasRoute.load();
-    v.completed = g_tripCompleted.load();
-    if (g_tripStarted.load() || v.completed)
-        v.departure = ClockTimeText(static_cast<std::time_t>(g_routeStartedEpoch.load()));
-    wchar_t distanceText[32]{};
-    _snwprintf_s(distanceText, _countof(distanceText), _TRUNCATE, L"-- %s", DistanceUnitText());
-    if (v.completed) {
-        v.arrival = ClockTimeText(static_cast<std::time_t>(g_tripCompletedEpoch.load()));
-        v.remaining = L"00:00";
-        _snwprintf_s(distanceText, _countof(distanceText), _TRUNCATE, L"0.0 %s", DistanceUnitText());
-        v.progress = 1.0;
-    } else if (v.active) {
-        const double eta = EstimateRemainingRealSeconds();
-        if (eta >= 0.0) {
-            v.arrival = ClockTimeText(std::chrono::system_clock::to_time_t(
-                std::chrono::system_clock::now() + std::chrono::seconds(static_cast<long long>(std::ceil(eta)))));
-            v.remaining = DurationText(eta);
-        }
-        const double distance = g_distanceMeters.load();
-        _snwprintf_s(distanceText, _countof(distanceText), _TRUNCATE, L"%.1f %s", DistanceInUnits(distance), DistanceUnitText());
-        const double initial = g_initialDistance.load();
-        if (initial > 0.0) v.progress = std::clamp(1.0 - distance / initial, 0.0, 1.0);
-    }
-    v.distance = distanceText;
-    return v;
-}
-
-// Renders every column of the panel into g_canvas (the detached ones are cut out later).
-void RenderPanel() {
+void RenderPanel(const TelemetrySnapshot& snapshot) {
     TargetScope scope(g_canvas.pixels, kPanelWidth, kPanelHeight);
     HDC dc = g_canvas.dc;
     std::copy(g_background.begin(), g_background.end(), g_canvas.pixels);
-    const RouteValues route = ComputeRouteValues();
 
-    const float fuelCapacity = g_fuelCapacityLiters.load();
-    const bool fuelAvailable = g_hasFuel.load() && fuelCapacity > 0.0f;
-    const double fuelLevel = fuelAvailable ?
-        std::clamp(static_cast<double>(g_fuelLiters.load() / fuelCapacity), 0.0, 1.0) : 0.0;
-
-    // Shapes first (written straight into the pixels) ...
     DrawDividers();
-    DrawProgressBar(kRouteLeft + 1.5, kRouteRight - 1.5, kProgressY, route.progress);
-    DrawSpeedLimitSign(dc, kSpeedSignX, kSpeedSignY, kSpeedSignSize);
-    DrawFuelGaugeDial(dc, kFuelFrameX, kFuelFrameY, fuelLevel, fuelAvailable);
-    DrawFatigueFigure(kFatigueX, kFatigueY, g_hasRestStop.load() ? RestedFraction() : 0.0, g_hasRestStop.load());
-    DrawClock(dc, kClockX, kClockY);
+    DrawSpeedLimitSign(dc, kSpeedSignX, kSpeedSignY, kSpeedSignSize, snapshot);
     DrawGMeterDial(dc);
 
-    // ... then the GDI text on top ...
     DrawTextIn(dc, g_fonts.unit, Ref(g_pal.textLabel), SpeedUnitText(), RECT{4, 68, kDividerSpeed - 4, 90}, DT_CENTER);
 
-    DrawHeading(dc, g_fonts.label, g_txt->departure, RECT{kRouteLeft, 6, kArrivalLeft - 6, 24}, DT_LEFT);
-    DrawHeading(dc, g_fonts.label, g_txt->estimatedArrival, RECT{kArrivalLeft, 6, kRouteRight, 24}, DT_LEFT);
-    DrawTextIn(dc, g_fonts.value, Ref(g_pal.textValue), route.departure.c_str(), RECT{kRouteLeft, 22, kArrivalLeft - 6, 62}, DT_LEFT);
-    DrawTextIn(dc, g_fonts.value, Ref(g_pal.accent), route.arrival.c_str(), RECT{kArrivalLeft, 22, kRouteRight, 62}, DT_LEFT);
-    std::wstring footer = route.active || route.completed ?
-        std::wstring(g_txt->timeLeftPrefix) + route.remaining + L"  ·  " + route.distance : IdleFooterText();
-    DrawTextIn(dc, g_fonts.footer, Ref(g_pal.textSoft), footer.c_str(), RECT{kRouteLeft, 72, kRouteRight, 96}, DT_LEFT | DT_END_ELLIPSIS);
-
-    DrawHeading(dc, g_fonts.smallLabel, g_txt->fuel, RECT{kDividerRoute + 2, 6, kDividerFuel, 24}, DT_CENTER | DT_END_ELLIPSIS);
-    DrawHeading(dc, g_fonts.smallLabel, g_txt->fatigue, RECT{kDividerFuel + 2, 6, kDividerFatigue, 24}, DT_CENTER | DT_END_ELLIPSIS);
-    DrawRestCountdown(dc, RECT{kDividerFuel + 2, kRestTextTop, kDividerFatigue - 2, kRestTextBottom});
-    DrawHeading(dc, g_fonts.label, g_txt->localTime, RECT{kDividerFatigue + 2, 6, kDividerClock - 6, 24}, DT_CENTER);
     GdiFlush();
 
-    // ... and finally the parts that must sit above the text.
-    DrawFuelGaugeNeedle(kFuelFrameX, kFuelFrameY, fuelLevel, fuelAvailable);
-
-    // Keep this panel so animation and G-meter frames only redo what moves.
     g_panelBase.assign(g_canvas.pixels, g_canvas.pixels + static_cast<size_t>(kPanelWidth) * kPanelHeight);
 }
 
-// Detached route card: where from, where to, and how much time is left.
-void RenderRouteCard() {
-    TargetScope scope(g_routeCanvas.pixels, kRouteCardWidth, kPanelHeight);
-    HDC dc = g_routeCanvas.dc;
-    std::copy(g_routeBackground.begin(), g_routeBackground.end(), g_routeCanvas.pixels);
-    const RouteValues route = ComputeRouteValues();
-    const JobInfo job = ReadJob();
-    constexpr int left = 16, middle = 160, right = kRouteCardDivider - 12;
-    // Without the time left / ETA the card keeps only "from -> to", centred vertically.
-    const bool eta = g_showEta;
-    const int dy = eta ? 0 : 14;
-
-    if (eta) {
-        DrawDividerAt(kRouteCardDivider);
-        DrawProgressBar(left + 1.5, right - 1.5, kProgressY, route.progress);
-    }
-
-    DrawHeading(dc, g_fonts.label, g_txt->from, RECT{left, 6 + dy, middle - 8, 24 + dy}, DT_LEFT);
-    DrawHeading(dc, g_fonts.label, g_txt->to, RECT{middle, 6 + dy, right, 24 + dy}, DT_LEFT);
-    if (job.active) {
-        const std::wstring from = job.sourceCity.empty() ? L"—" : job.sourceCity;
-        const std::wstring to = job.destinationCity.empty() ? L"—" : job.destinationCity;
-        DrawTextIn(dc, g_fonts.routeCity, Ref(g_pal.textValue), from.c_str(), RECT{left, 22 + dy, middle - 18, 48 + dy}, DT_LEFT | DT_END_ELLIPSIS);
-        DrawTextIn(dc, g_fonts.routeCity, Ref(g_pal.textLabel), L"›", RECT{middle - 18, 22 + dy, middle - 2, 48 + dy}, DT_CENTER);
-        DrawTextIn(dc, g_fonts.routeCity, Ref(g_pal.accent), to.c_str(), RECT{middle, 22 + dy, right, 48 + dy}, DT_LEFT | DT_END_ELLIPSIS);
-        DrawTextIn(dc, g_fonts.routeCompany, Ref(g_pal.textSoft), job.sourceCompany.c_str(), RECT{left, 47 + dy, middle - 18, 63 + dy}, DT_LEFT | DT_END_ELLIPSIS);
-        DrawTextIn(dc, g_fonts.routeCompany, Ref(g_pal.textSoft), job.destinationCompany.c_str(), RECT{middle, 47 + dy, right, 63 + dy}, DT_LEFT | DT_END_ELLIPSIS);
-    } else {
-        DrawTextIn(dc, g_fonts.routeCity, Ref(g_pal.textLabel), L"—", RECT{left, 22 + dy, middle - 18, 48 + dy}, DT_LEFT);
-        DrawTextIn(dc, g_fonts.routeCity, Ref(g_pal.textLabel), L"—", RECT{middle, 22 + dy, right, 48 + dy}, DT_LEFT);
-        DrawTextIn(dc, g_fonts.routeCompany, Ref(g_pal.textSoft), g_txt->noJob, RECT{left, 47 + dy, right, 63 + dy}, DT_LEFT | DT_END_ELLIPSIS);
-    }
-    if (eta) {
-        std::wstring footer = route.active || route.completed ?
-            route.distance + L"  ·  " + g_txt->arrivalPrefix + route.arrival : IdleFooterText();
-        DrawTextIn(dc, g_fonts.footer, Ref(g_pal.textSoft), footer.c_str(), RECT{left, 72, right, 96}, DT_LEFT | DT_END_ELLIPSIS);
-
-        // Time left, large, on the right.
-        DrawHeading(dc, g_fonts.smallLabel, g_txt->timeLeft, RECT{kRouteCardDivider + 4, 6, kRouteCardWidth - 6, 24}, DT_CENTER);
-        DrawTextIn(dc, g_fonts.routeTime, Ref(route.active || route.completed ? g_pal.textValue : g_pal.textLabel), route.remaining.c_str(),
-            RECT{kRouteCardDivider + 2, 26, kRouteCardWidth - 4, 64}, DT_CENTER);
-        DrawHeading(dc, g_fonts.smallLabel, g_txt->hoursMinutes, RECT{kRouteCardDivider + 4, 66, kRouteCardWidth - 6, 82}, DT_CENTER);
-    }
-    GdiFlush();
-    g_routeBase.assign(g_routeCanvas.pixels, g_routeCanvas.pixels + static_cast<size_t>(kRouteCardWidth) * kPanelHeight);
-}
-
-// Copies the columns [x0, x1) of the full panel into a surface, starting at column `to`.
 void CopyColumns(Surface& s, int x0, int x1, int to) {
     for (int y = 0; y < kPanelHeight; ++y)
         std::copy(g_canvas.pixels + static_cast<size_t>(y) * kPanelWidth + x0,
@@ -1878,21 +1052,13 @@ void CopyColumns(Surface& s, int x0, int x1, int to) {
             s.panel.begin() + static_cast<size_t>(y) * s.width + to);
 }
 
-// Main panel = the full panel without the hidden or detached columns (route: 72..368, G-meter: 672..788).
 void AssembleMainPanel() {
     const int right = GMeterInPanel() ? kPanelWidth : kDividerClock;
-    if (!EtaInPanel()) {
-        CopyColumns(g_mainSurface, 0, kDividerSpeed, 0);
-        CopyColumns(g_mainSurface, kDividerRoute, right, kDividerSpeed);
-    } else {
-        CopyColumns(g_mainSurface, 0, right, 0);
-    }
+    CopyColumns(g_mainSurface, 0, right, 0);
 }
 
-// Rim, edge glow and the rounded alpha mask of a surface (premultiplied, as UpdateLayeredWindow expects).
 void FinishSurface(Surface& s) {
     TargetScope scope(s.panel.data(), s.width, s.height);
-    // Rim: thin and light normally, accent-coloured while the panels can be moved (Ctrl+F11).
     const double rimWidth = g_dragMode ? 2.0 : 1.0;
     const double w = s.width, h = s.height;
     FillShape(0, 0, w, h,
@@ -1901,7 +1067,6 @@ void FinishSurface(Surface& s) {
             return std::max(d, -(d + rimWidth));
         }, Solid(g_dragMode ? g_pal.accent : g_pal.rim), g_dragMode ? 0.95 : g_pal.rimAlpha);
 
-    // Edge glow on the rim (headlights all around, blinker amber on its side), as if lit from behind.
     PrepareGlowColumns(s);
     if (s.glowActive) {
         for (int y = 0; y < s.height; ++y)
@@ -1924,8 +1089,6 @@ void FinishSurface(Surface& s) {
     }
 }
 
-// Builds the window image of a surface: the glow in the margin (only while a light is on or
-// fading) with the finished, premultiplied panel composited on top of it.
 void ComposeSurface(Surface& s) {
     if (!s.frame.pixels) return;
     for (int wy = 0; wy < s.windowHeight; ++wy) {
@@ -1933,13 +1096,11 @@ void ComposeSurface(Surface& s) {
         const int py = wy - kGlowMargin;
         for (int wx = 0; wx < s.windowWidth; ++wx) {
             uint32_t a = 0, r = 0, g = 0, b = 0;
-            // Light theme: drop shadow (black, premultiplied) at the bottom of the stack.
             if (g_pal.light) a = static_cast<uint32_t>(std::lround(s.shadow[static_cast<size_t>(wy) * s.windowWidth + wx] * 255.0));
             if (s.glowActive) {
                 const GlowColumn& c = s.columns[wx];
                 const double light = s.halo[static_cast<size_t>(wy) * s.windowWidth + wx] * c.level;
                 if (light > 0.002) {
-                    // Glow over the shadow (both premultiplied).
                     const double alpha = std::min(1.0, light) * 0.92;
                     const uint32_t ga = static_cast<uint32_t>(std::lround(alpha * 255.0));
                     const uint32_t keep = 255 - ga;
@@ -1974,16 +1135,14 @@ void ShowSurface(Surface& s, HWND window) {
     UpdateLayeredWindow(window, nullptr, nullptr, &size, s.frame.dc, &source, 0, &blend, ULW_ALPHA);
 }
 
-// Renders and shows the main panel and the detached cards with the user's transparency.
-// rebuild = false reuses the cached panel (animation / G-meter frames); gMeterOnly updates only the
-// detached G-meter card (when the G-meter lives in its own window, its updates need nothing else).
 void PresentAll(bool rebuild, bool gMeterOnly) {
     if (!EnsureCanvas() || g_mainSurface.mask.empty()) return;
-    if (rebuild || g_panelBase.empty()) RenderPanel();
+    const TelemetrySnapshot snapshot = g_telemetry.Read();
+    if (rebuild || g_panelBase.empty()) RenderPanel(snapshot);
     else std::copy(g_panelBase.begin(), g_panelBase.end(), g_canvas.pixels);
     {
         TargetScope scope(g_canvas.pixels, kPanelWidth, kPanelHeight);
-        DrawGMeterDynamic(g_canvas.dc);
+        DrawGMeterDynamic(g_canvas.dc, snapshot);
     }
     if (!gMeterOnly) {
         AssembleMainPanel();
@@ -1993,23 +1152,8 @@ void PresentAll(bool rebuild, bool gMeterOnly) {
         CopyColumns(g_gSurface, kGCardLeft, kPanelWidth, 0);
         ShowSurface(g_gSurface, g_gWindow);
     }
-    if (RouteCardShown() && !gMeterOnly && g_routeSurface.width == RouteCardWidth()) {
-        if (!g_showFromTo) {
-            // Only the time left / ETA: the route column of the panel.
-            CopyColumns(g_routeSurface, kEtaCardLeft, kDividerRoute, 0);
-        } else {
-            if (rebuild || g_routeBase.empty()) RenderRouteCard();
-            const int w = g_routeSurface.width;  // the card may be narrower than the rendered one
-            for (int y = 0; y < kPanelHeight; ++y)
-                std::copy(g_routeBase.begin() + static_cast<size_t>(y) * kRouteCardWidth,
-                    g_routeBase.begin() + static_cast<size_t>(y) * kRouteCardWidth + w,
-                    g_routeSurface.panel.begin() + static_cast<size_t>(y) * w);
-        }
-        ShowSurface(g_routeSurface, g_routeWindow);
-    }
 }
 
-// Starts the fast glow animation (about 60 fps) until the glow has settled again.
 void StartGlowAnimation(HWND window) {
     if (g_glowTimerRunning || !window) return;
     g_glowLastMs = SteadyMillis();
@@ -2025,9 +1169,6 @@ void OnGlowTimer(HWND window) {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Game window tracking
-// ---------------------------------------------------------------------------
 struct GameWindowSearch {
     HWND window = nullptr;
     long long area = 0;
@@ -2041,7 +1182,6 @@ BOOL CALLBACK FindGameWindowCallback(HWND hwnd, LPARAM parameter) {
     if (!IsWindowVisible(hwnd) || GetWindow(hwnd, GW_OWNER) != nullptr) return TRUE;
     DWORD processId = 0;
     GetWindowThreadProcessId(hwnd, &processId);
-    // The plugin runs inside the game process, so only its own windows are candidates.
     if (processId != GetCurrentProcessId()) return TRUE;
     HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, processId);
     if (!process) return TRUE;
@@ -2070,8 +1210,6 @@ HWND FindGameWindow() {
     return search.window;
 }
 
-// Moves a layered window so its panel's corner is at (x, y), kept inside the game client area,
-// and shows or hides it.
 void PlaceWindow(HWND window, const Surface& s, int x, int y, bool place, bool show,
     int clientLeft, int clientTop, int clientWidth, int clientHeight) {
     if (!window) return;
@@ -2089,26 +1227,19 @@ void PlaceWindow(HWND window, const Surface& s, int x, int y, bool place, bool s
     if ((IsWindowVisible(window) != FALSE) != show) ShowWindow(window, show ? SW_SHOWNOACTIVATE : SW_HIDE);
 }
 
-// ---------------------------------------------------------------------------
-// In the truck or on foot: TM Real Walk writes "[walker] enter at world" to the game's log when the
-// driver gets out and "[walker] exit at world" when he is back in the seat. The new lines of
-// game.log.txt are read with every overlay refresh (four times a second); while the driver walks,
-// every panel is hidden. Without TM Real Walk the driver is always in the truck.
-// ---------------------------------------------------------------------------
 struct GameLogWatch {
     std::wstring path;
     HANDLE file = INVALID_HANDLE_VALUE;
     LONGLONG offset = 0;
-    std::string partial;  // an unfinished last line
+    std::string partial;
 } g_logWatch;
 
 std::wstring GameLogPath() {
     wchar_t custom[MAX_PATH]{};
-    const DWORD n = GetEnvironmentVariableW(L"HAULETA_GAMELOG", custom, MAX_PATH);  // for tests
+    const DWORD n = GetEnvironmentVariableW(L"HAULETA_GAMELOG", custom, MAX_PATH);
     if (n && n < MAX_PATH) return custom;
     PWSTR docs = nullptr;
     std::wstring path;
-    // The plugin runs inside the game: amtrucks.exe keeps its log under "American Truck Simulator".
     wchar_t exe[MAX_PATH]{};
     GetModuleFileNameW(nullptr, exe, MAX_PATH);
     const wchar_t* exeName = std::wcsrchr(exe, L'\\');
@@ -2133,12 +1264,12 @@ void PollGameLog() {
         w.file = CreateFileW(w.path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
             nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
         if (w.file == INVALID_HANDLE_VALUE) return;
-        w.offset = 0;  // the log starts with the game, so reading it from the start gives the current state
+        w.offset = 0;
         w.partial.clear();
     }
     LARGE_INTEGER size{};
     if (!GetFileSizeEx(w.file, &size)) return;
-    if (size.QuadPart < w.offset) {  // a new log
+    if (size.QuadPart < w.offset) {
         w.offset = 0;
         w.partial.clear();
         g_onFoot = false;
@@ -2161,7 +1292,7 @@ void PollGameLog() {
             start = i + 1;
         }
         w.partial.append(buffer.data() + start, read - start);
-        if (w.partial.size() > 65536) w.partial.clear();  // not a log line
+        if (w.partial.size() > 65536) w.partial.clear();
     }
 }
 
@@ -2192,9 +1323,7 @@ void RefreshOverlayState(bool force = false) {
     const int clientWidth = static_cast<int>(gameClient.right - gameClient.left);
     const int clientHeight = static_cast<int>(gameClient.bottom - gameClient.top);
 
-    // Only while the driver sits in the truck (in moving mode the panels stay, so they can be placed).
-    const bool show = g_driverActive.load() && (!g_onFoot.load() || g_dragMode) && !(g_gameWindow && IsIconic(g_gameWindow));
-    // Positions are kept inside the game window; the saved positions themselves are not changed.
+    const bool show = g_telemetry.DriverActive() && (!g_onFoot.load() || g_dragMode) && !(g_gameWindow && IsIconic(g_gameWindow));
     const bool place = show && !g_dragMode && hasClient;
     int mainX = g_position.saved ? g_position.x : left + static_cast<int>(clientWidth * 0.3125f);
     int mainY = g_position.saved ? g_position.y : top + static_cast<int>(clientHeight * 0.56f);
@@ -2205,21 +1334,14 @@ void RefreshOverlayState(bool force = false) {
     PlaceWindow(window, g_mainSurface, mainX, mainY, place, show, left, top, clientWidth, clientHeight);
     g_overlayVisible = show;
 
-    // Detached cards: by default above the main panel, the route card at its left end and the G-meter
-    // at its right end, or right next to the route card when both are detached (so they never overlap).
     const int cardY = mainY - kPanelHeight - kCardGap;
-    const int routeX = g_routePosition.saved ? g_routePosition.x : mainX;
-    const int routeY = g_routePosition.saved ? g_routePosition.y : cardY;
-    const int gDefaultX = RouteCardShown() && !g_routePosition.saved ? routeX + g_routeSurface.width + kCardGap
-        : mainX + g_mainSurface.width - kGCardWidth;
-    PlaceWindow(g_routeWindow, g_routeSurface, routeX, routeY, place, show && RouteCardShown(), left, top, clientWidth, clientHeight);
     PlaceWindow(g_gWindow, g_gSurface,
-        g_gPosition.saved ? g_gPosition.x : gDefaultX,
+        g_gPosition.saved ? g_gPosition.x : mainX + g_mainSurface.width - kGCardWidth,
         g_gPosition.saved ? g_gPosition.y : cardY, place, show && GMeterCardShown(), left, top, clientWidth, clientHeight);
 }
 
 void SetWindowMovable(bool movable) {
-    for (HWND window : {g_window.load(), g_gWindow, g_routeWindow}) {
+    for (HWND window : {g_window.load(), g_gWindow}) {
         if (!window) continue;
         LONG_PTR ex = GetWindowLongPtrW(window, GWL_EXSTYLE);
         if (movable) ex &= ~static_cast<LONG_PTR>(WS_EX_TRANSPARENT);
@@ -2228,38 +1350,27 @@ void SetWindowMovable(bool movable) {
         SetWindowPos(window, nullptr, 0, 0, 0, 0,
             SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
     }
-    PresentAll();  // shows or removes the accent rim of moving mode
+    PresentAll();
     if (!movable) SaveAllPositions();
 }
 
-// Applies a changed choice of shown / detached elements: resizes the panels and shows / hides the cards.
 void ApplyLayout() {
     BuildSurface(g_mainSurface, MainPanelWidth(), kPanelHeight);
-    BuildSurface(g_routeSurface, RouteCardWidth(), kPanelHeight);
-    g_routeBase.clear();
     RefreshOverlayState(true);
     PresentAll();
 }
 
-// Switches the background theme of every panel (0 = dark carbon, 1 = light).
 void ApplyTheme(bool light) {
     g_pal = light ? kLightPalette : kDarkPalette;
     g_background = BuildBackground(kPanelWidth);
-    g_routeBackground = BuildBackground(kRouteCardWidth);
     g_panelBase.clear();
-    g_routeBase.clear();
     PresentAll();
 }
 
-// ---------------------------------------------------------------------------
-// Settings window (Ctrl+F12): minimalist yellow / black, drawn entirely by the plugin.
-// Left column: transparency, background, language and units. Right column: which elements are
-// shown, which are separate cards, and a live preview of the speed and distance in the chosen units.
-// ---------------------------------------------------------------------------
-constexpr Rgb kMenuGround{20, 20, 20};     // window
-constexpr Rgb kMenuField{14, 14, 14};      // drop-downs, tiles
-constexpr Rgb kMenuLine{42, 42, 42};       // separators, tile frames
-constexpr Rgb kMenuBorder{58, 58, 58};     // drop-down frame, slider track
+constexpr Rgb kMenuGround{20, 20, 20};
+constexpr Rgb kMenuField{14, 14, 14};
+constexpr Rgb kMenuLine{42, 42, 42};
+constexpr Rgb kMenuBorder{58, 58, 58};
 constexpr Rgb kMenuHover{34, 34, 34};
 constexpr Rgb kMenuYellow{255, 212, 0};
 constexpr Rgb kMenuYellowHot{255, 226, 77};
@@ -2274,15 +1385,27 @@ constexpr int kMenuFooterTop = 548;
 constexpr int kMenuOptionStep = 42;
 
 enum MenuFieldId { kFieldTheme, kFieldLanguage, kFieldUnits, kFieldCount };
-enum MenuCheckId { kCheckShowG, kCheckShowFromTo, kCheckShowEta, kCheckSeparateG, kCheckSeparateRoute, kCheckCount };
+enum MenuCheckId { kCheckShowG, kCheckSeparateG, kCheckCount };
+constexpr int kMenuCheckTop = 114;
+constexpr int kMenuCheckStep = 44;
+constexpr int kMenuSectionGap = 16;
+constexpr int kMenuLabelLead = 26;
+constexpr int kMenuShowLabelY = 88;
+constexpr int kMenuShowRows = kCheckSeparateG - kCheckShowG;
+constexpr int kMenuSeparateLabelY = kMenuCheckTop + kMenuShowRows * kMenuCheckStep + kMenuSectionGap;
+constexpr int kMenuSeparateTop = kMenuSeparateLabelY + kMenuLabelLead;
+constexpr int kMenuSeparateRows = kCheckCount - kCheckSeparateG;
+constexpr int kMenuPreviewLabelY = kMenuSeparateTop + kMenuSeparateRows * kMenuCheckStep + kMenuSectionGap;
+constexpr int kMenuTileTop = kMenuPreviewLabelY + 28;
+constexpr int kMenuTileBottom = kMenuTileTop + 96;
 constexpr int kHitNone = -1, kHitClose = 0, kHitSlider = 1, kHitDone = 2, kHitList = 3;
 constexpr int kHitField = 10, kHitCheck = 20, kHitOption = 100;
 
 Canvas g_menuCanvas;
-int g_menuOpen = -1;         // open drop-down (MenuFieldId) or -1
-int g_menuHot = kHitNone;    // element under the mouse
-bool g_menuSliding = false;  // the transparency slider is being dragged
-bool g_menuTracking = false; // TrackMouseEvent is armed
+int g_menuOpen = -1;
+int g_menuHot = kHitNone;
+bool g_menuSliding = false;
+bool g_menuTracking = false;
 
 bool InRect(const RECT& r, int x, int y) { return x >= r.left && x < r.right && y >= r.top && y < r.bottom; }
 RECT MenuCloseRect() { return {kOpacityMenuWidth - 64, 14, kOpacityMenuWidth - 20, 58}; }
@@ -2290,8 +1413,9 @@ RECT MenuBadgeRect() { return {kOpacityMenuWidth - 76 - 96, 24, kOpacityMenuWidt
 RECT MenuSliderRect() { return {kMenuPad, 116, kMenuPad + kMenuColumnWidth, 148}; }
 RECT MenuFieldRect(int f) { const int top = 190 + 92 * f; return {kMenuPad, top, kMenuPad + kMenuColumnWidth, top + 48}; }
 RECT MenuCheckRect(int c) {
-    const int top = c < kCheckSeparateG ? 114 + 44 * c : 288 + 44 * (c - kCheckSeparateG);
-    return {kMenuRightX, top, kMenuRightX + kMenuColumnWidth, top + 44};
+    const int top = c < kCheckSeparateG ? kMenuCheckTop + kMenuCheckStep * (c - kCheckShowG)
+        : kMenuSeparateTop + kMenuCheckStep * (c - kCheckSeparateG);
+    return {kMenuRightX, top, kMenuRightX + kMenuColumnWidth, top + kMenuCheckStep};
 }
 RECT MenuDoneRect() { return {kOpacityMenuWidth - kMenuPad - 120, kMenuFooterTop + 14, kOpacityMenuWidth - kMenuPad, kMenuFooterTop + 58}; }
 int MenuOptionCount(int f) { return f == kFieldLanguage ? kLanguageCount : 2; }
@@ -2318,19 +1442,13 @@ int MenuSelected(int f) {
 bool* MenuCheckFlag(int c) {
     switch (c) {
     case kCheckShowG: return &g_showGMeter;
-    case kCheckShowFromTo: return &g_showFromTo;
-    case kCheckShowEta: return &g_showEta;
-    case kCheckSeparateG: return &g_gmeterSeparate;
-    default: return &g_routeSeparate;
+    default: return &g_gmeterSeparate;
     }
 }
 const wchar_t* MenuCheckText(int c) {
     switch (c) {
     case kCheckShowG: return g_txt->showGMeter;
-    case kCheckShowFromTo: return g_txt->showFromTo;
-    case kCheckShowEta: return g_txt->showEta;
-    case kCheckSeparateG: return g_txt->gMeterSeparate;
-    default: return g_txt->routeSeparate;
+    default: return g_txt->gMeterSeparate;
     }
 }
 
@@ -2350,7 +1468,6 @@ int MenuHitTest(int x, int y) {
     return kHitNone;
 }
 
-// Capital letters with the casing rules of the chosen language (e.g. Turkish dotted İ).
 std::wstring MenuUpper(const wchar_t* text) {
     const wchar_t* locale = kLanguageCodes[g_language];
     constexpr DWORD flags = LCMAP_UPPERCASE | LCMAP_LINGUISTIC_CASING;
@@ -2390,20 +1507,18 @@ void MenuLabel(HDC dc, const wchar_t* text, RECT r) {
     SetTextCharacterExtra(dc, previous);
 }
 
-// Renders the whole settings window into g_menuCanvas.
-void RenderMenu() {
+void RenderMenu(const TelemetrySnapshot& snapshot) {
     constexpr int W = kOpacityMenuWidth, H = kOpacityMenuHeight;
     if (!CreateCanvas(g_menuCanvas, W, H)) return;
     TargetScope scope(g_menuCanvas.pixels, W, H);
     HDC dc = g_menuCanvas.dc;
     std::fill(g_menuCanvas.pixels, g_menuCanvas.pixels + static_cast<size_t>(W) * H, Pack(kMenuGround));
 
-    // --- shapes ---
     MenuFill(0, 0, W, 1, 0, kMenuLine);
     MenuFill(0, H - 1, W, H, 0, kMenuLine);
     MenuFill(0, 0, 1, H, 0, kMenuLine);
     MenuFill(W - 1, 0, W, H, 0, kMenuLine);
-    MenuFill(kMenuPad, 22, kMenuPad + 8, 50, 2, kMenuYellow);  // accent bar next to the title
+    MenuFill(kMenuPad, 22, kMenuPad + 8, 50, 2, kMenuYellow);
     MenuFill(0, kMenuHeaderHeight - 1, W, kMenuHeaderHeight, 0, kMenuLine);
     const RECT badge = MenuBadgeRect();
     MenuBox(badge, 6, kMenuYellow, kMenuGround);
@@ -2415,7 +1530,6 @@ void RenderMenu() {
         MenuStroke(cx + 7, cy - 7, cx - 7, cy + 7, 2.0, kMenuText);
     }
 
-    // Transparency slider.
     const RECT slider = MenuSliderRect();
     const double trackL = slider.left + 10.0, trackR = slider.right - 10.0;
     const double trackY = (slider.top + slider.bottom) / 2.0;
@@ -2428,7 +1542,6 @@ void RenderMenu() {
     FillShape(thumbX - 4, trackY - 4, thumbX + 4, trackY + 4,
         [=](double px, double py) { return SdCircle(px, py, thumbX, trackY, 3.0); }, Solid(kMenuInk));
 
-    // Drop-downs.
     for (int f = 0; f < kFieldCount; ++f) {
         const RECT box = MenuFieldRect(f);
         const bool open = g_menuOpen == f;
@@ -2436,7 +1549,6 @@ void RenderMenu() {
         MenuChevron(box.right - 22, (box.top + box.bottom) / 2.0, open, kMenuYellow);
     }
 
-    // Checkboxes.
     for (int c = 0; c < kCheckCount; ++c) {
         const RECT row = MenuCheckRect(c);
         const int top = (row.top + row.bottom) / 2 - 10;
@@ -2449,24 +1561,17 @@ void RenderMenu() {
         }
     }
 
-    // Preview tiles: speed limit, speed and distance left in the chosen units.
-    constexpr int tileTop = 420, tileBottom = 516, tileGap = 8;
-    constexpr int tileW = (kMenuColumnWidth - 2 * tileGap) / 3;
-    for (int k = 0; k < 3; ++k) {
-        const int l = kMenuRightX + k * (tileW + tileGap);
-        MenuBox(RECT{l, tileTop, l + tileW, tileBottom}, 10, kMenuLine, kMenuField);
-    }
-    const double ringX = kMenuRightX + tileW / 2.0, ringY = tileTop + 38.0;
+    constexpr int tileW = kMenuColumnWidth;
+    MenuBox(RECT{kMenuRightX, kMenuTileTop, kMenuRightX + tileW, kMenuTileBottom}, 10, kMenuLine, kMenuField);
+    const double ringX = kMenuRightX + tileW / 2.0, ringY = kMenuTileTop + 38.0;
     FillShape(ringX - 26, ringY - 26, ringX + 26, ringY + 26,
         [=](double px, double py) { return std::abs(SdCircle(px, py, ringX, ringY, 21.0)) - 2.5; }, Solid(kMenuYellow));
 
-    // Footer.
     MenuFill(0, kMenuFooterTop, W, kMenuFooterTop + 1, 0, kMenuLine);
     const RECT done = MenuDoneRect();
     MenuFill(done, 10, g_menuHot == kHitDone ? kMenuYellowHot : kMenuYellow);
     GdiFlush();
 
-    // --- text ---
     DrawTextIn(dc, g_fonts.menuTitle, Ref(kMenuText), MenuUpper(g_txt->settingsTitle).c_str(),
         RECT{kMenuPad + 22, 14, badge.left - 12, 38}, DT_LEFT | DT_END_ELLIPSIS);
     DrawTextIn(dc, g_fonts.menuHint, Ref(kMenuMuted), kVersionTitle, RECT{kMenuPad + 22, 38, badge.left - 12, 58}, DT_LEFT | DT_END_ELLIPSIS);
@@ -2484,33 +1589,22 @@ void RenderMenu() {
             RECT{box.left + 16, box.top, box.right - 40, box.bottom}, DT_LEFT | DT_END_ELLIPSIS);
     }
 
-    MenuLabel(dc, g_txt->showTitle, RECT{kMenuRightX, 88, kMenuRightX + kMenuColumnWidth, 112});
-    MenuLabel(dc, g_txt->separateTitle, RECT{kMenuRightX, 262, kMenuRightX + kMenuColumnWidth, 286});
-    MenuLabel(dc, g_txt->preview, RECT{kMenuRightX, 392, kMenuRightX + kMenuColumnWidth, 414});
+    MenuLabel(dc, g_txt->showTitle, RECT{kMenuRightX, kMenuShowLabelY, kMenuRightX + kMenuColumnWidth, kMenuShowLabelY + 24});
+    MenuLabel(dc, g_txt->separateTitle, RECT{kMenuRightX, kMenuSeparateLabelY, kMenuRightX + kMenuColumnWidth, kMenuSeparateLabelY + 24});
+    MenuLabel(dc, g_txt->preview, RECT{kMenuRightX, kMenuPreviewLabelY, kMenuRightX + kMenuColumnWidth, kMenuPreviewLabelY + 22});
     for (int c = 0; c < kCheckCount; ++c) {
         const RECT row = MenuCheckRect(c);
         DrawTextIn(dc, g_fonts.menuLabel, Ref(kMenuText), MenuCheckText(c), RECT{row.left + 32, row.top, row.right, row.bottom},
             DT_LEFT | DT_END_ELLIPSIS);
     }
 
-    // Live preview values (the game's current values, or "--").
-    wchar_t limitText[16] = L"--", speedText[16] = L"--", distanceText[16] = L"--";
-    const long limit = g_hasSpeedLimit.load() ? std::lround(SpeedInUnits(g_speedLimitMps.load())) : 0;
-    if (limit > 0) _snwprintf_s(limitText, _countof(limitText), _TRUNCATE, L"%ld", limit);
-    if (g_running.load())
-        _snwprintf_s(speedText, _countof(speedText), _TRUNCATE, L"%ld", std::lround(SpeedInUnits(std::abs(g_speedMps.load()))));
-    if (g_hasDistance.load() && g_hasRoute.load())
-        _snwprintf_s(distanceText, _countof(distanceText), _TRUNCATE, L"%.0f", DistanceInUnits(g_distanceMeters.load()));
+    wchar_t limitText[16] = L"--";
+    const bool hasLimit = snapshot.speedLimitMps.has_value();
+    const long limit = hasLimit ? std::lround(SpeedInUnits(static_cast<double>(*snapshot.speedLimitMps))) : 0;
+    if (hasLimit) _snwprintf_s(limitText, _countof(limitText), _TRUNCATE, L"%ld", limit);
     const int ix = static_cast<int>(ringX), iy = static_cast<int>(ringY);
     DrawTextIn(dc, limit >= 100 ? g_fonts.limitWide : g_fonts.limit, Ref(kMenuText), limitText, RECT{ix - 20, iy - 13, ix + 20, iy + 14}, DT_CENTER);
-    const wchar_t* values[3] = {nullptr, speedText, distanceText};
-    const wchar_t* unitTexts[3] = {SpeedUnitText(), SpeedUnitText(), DistanceUnitText()};
-    for (int k = 0; k < 3; ++k) {
-        const int l = kMenuRightX + k * (tileW + tileGap);
-        if (values[k])
-            DrawTextIn(dc, g_fonts.menuBig, Ref(k == 1 ? kMenuYellow : kMenuText), values[k], RECT{l, tileTop + 14, l + tileW, tileTop + 62}, DT_CENTER);
-        DrawTextIn(dc, g_fonts.menuHint, Ref(kMenuMuted), unitTexts[k], RECT{l, tileTop + 66, l + tileW, tileTop + 88}, DT_CENTER);
-    }
+    DrawTextIn(dc, g_fonts.menuHint, Ref(kMenuMuted), SpeedUnitText(), RECT{kMenuRightX, kMenuTileTop + 66, kMenuRightX + tileW, kMenuTileTop + 88}, DT_CENTER);
 
     DrawTextIn(dc, g_fonts.menuHint, Ref(kMenuMuted), g_txt->moveHint, RECT{kMenuPad, kMenuFooterTop + 14, done.left - 16, kMenuFooterTop + 58},
         DT_LEFT | DT_END_ELLIPSIS);
@@ -2520,7 +1614,6 @@ void RenderMenu() {
         SetTextCharacterExtra(dc, previous);
     }
 
-    // --- the open drop-down list, above everything ---
     if (g_menuOpen >= 0) {
         GdiFlush();
         const RECT list = MenuListRect(g_menuOpen);
@@ -2548,7 +1641,6 @@ void RenderMenu() {
     GdiFlush();
 }
 
-// Switches the user interface language: panels, cards and this settings window.
 void ApplyLanguage(int language) {
     g_language = std::clamp(language, 0, kLanguageCount - 1);
     g_txt = &kTexts[g_language];
@@ -2557,7 +1649,6 @@ void ApplyLanguage(int language) {
         InvalidateRect(g_opacityMenu, nullptr, FALSE);
     }
     g_panelBase.clear();
-    g_routeBase.clear();
     PresentAll();
 }
 
@@ -2567,12 +1658,11 @@ void MenuChoose(int field, int option) {
         SaveTheme();
     } else if (field == kFieldLanguage) {
         ApplyLanguage(option);
-        SaveTheme();  // also saves the language
+        SaveTheme();
     } else {
         g_useMph = option == 1;
         SaveUnits();
         g_panelBase.clear();
-        g_routeBase.clear();
         PresentAll();
     }
 }
@@ -2600,7 +1690,6 @@ LRESULT CALLBACK OpacityMenuProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
         if (hit != HTCLIENT) return hit;
         POINT p{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
         ScreenToClient(hwnd, &p);
-        // The header (except the close button) moves the window.
         if (p.y < kMenuHeaderHeight && g_menuOpen < 0 && !InRect(MenuCloseRect(), p.x, p.y)) return HTCAPTION;
         return HTCLIENT;
     }
@@ -2629,7 +1718,6 @@ LRESULT CALLBACK OpacityMenuProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
         const int x = GET_X_LPARAM(lParam), y = GET_Y_LPARAM(lParam);
         const int hit = MenuHitTest(x, y);
         if (g_menuOpen >= 0) {
-            // A click while a list is open picks an option or closes the list.
             const int open = g_menuOpen;
             if (hit == kHitList) return 0;
             g_menuOpen = -1;
@@ -2651,14 +1739,14 @@ LRESULT CALLBACK OpacityMenuProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
             *flag = !*flag;
             SaveLayout();
             ApplyLayout();
-            SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);  // above newly shown cards
+            SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         }
         InvalidateRect(hwnd, nullptr, FALSE);
         return 0;
     }
     case WM_LBUTTONUP:
         if (g_menuSliding) {
-            ReleaseCapture();  // WM_CAPTURECHANGED ends the slide
+            ReleaseCapture();
             MenuEndSlide();
             InvalidateRect(hwnd, nullptr, FALSE);
         }
@@ -2685,7 +1773,7 @@ LRESULT CALLBACK OpacityMenuProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
     case WM_PAINT: {
         PAINTSTRUCT ps{};
         HDC dc = BeginPaint(hwnd, &ps);
-        RenderMenu();
+        RenderMenu(g_telemetry.Read());
         if (g_menuCanvas.dc) BitBlt(dc, 0, 0, kOpacityMenuWidth, kOpacityMenuHeight, g_menuCanvas.dc, 0, 0, SRCCOPY);
         EndPaint(hwnd, &ps);
         return 0;
@@ -2713,7 +1801,6 @@ void ToggleOpacityMenu() {
         target.right = GetSystemMetrics(SM_CXSCREEN);
         target.bottom = GetSystemMetrics(SM_CYSCREEN);
     }
-    // Centred on the game window, but never above or left of it.
     const int x = std::max(static_cast<int>(target.left), static_cast<int>(target.left + ((target.right - target.left) - kOpacityMenuWidth) / 2));
     const int y = std::max(static_cast<int>(target.top), static_cast<int>(target.top + ((target.bottom - target.top) - kOpacityMenuHeight) / 2));
     g_menuOpen = -1;
@@ -2723,10 +1810,6 @@ void ToggleOpacityMenu() {
     InvalidateRect(g_opacityMenu, nullptr, FALSE);
 }
 
-// ---------------------------------------------------------------------------
-// Panel window and the detached cards
-// ---------------------------------------------------------------------------
-// Detached cards: only drawn with UpdateLayeredWindow; draggable in moving mode.
 LRESULT CALLBACK CardProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     switch (msg) {
     case WM_NCHITTEST:
@@ -2746,11 +1829,10 @@ LRESULT CALLBACK CardProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     switch (msg) {
     case WM_CREATE: {
-        int failures = 0;
-        if (!RegisterHotKey(hwnd, kMoveHotkeyId, MOD_CONTROL | MOD_NOREPEAT, VK_F11)) failures |= kHotkeyMoveFailed;
-        if (!RegisterHotKey(hwnd, kOpacityHotkeyId, MOD_CONTROL | MOD_NOREPEAT, VK_F12)) failures |= kHotkeyOpacityFailed;
-        g_hotkeyFailures = failures;
-        if (failures) g_hotkeyWarningPending = true;
+        if (!RegisterHotKey(hwnd, kMoveHotkeyId, MOD_CONTROL | MOD_NOREPEAT, VK_F11))
+            LogWarning("HaulETA: Ctrl+F11 is already used by another program; panel moving is unavailable.");
+        if (!RegisterHotKey(hwnd, kOpacityHotkeyId, MOD_CONTROL | MOD_NOREPEAT, VK_F12))
+            LogWarning("HaulETA: Ctrl+F12 is already used by another program; the transparency slider is unavailable.");
         SetTimer(hwnd, kTimerId, 250, nullptr);
         SetTimer(hwnd, kGMeterTimerId, kGMeterIntervalMs, nullptr);
         return 0;
@@ -2771,19 +1853,15 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             return 0;
         }
         if (wParam == kGMeterTimerId) {
-            // G-meter: about 20 updates a second, reusing the cached panel (the glow animation,
-            // when running, already presents more often and picks up the new values).
             if (!g_overlayVisible && !g_dragMode) return 0;
-            UpdateGMeter();
+            UpdateGMeter(g_telemetry.Read());
             if (!g_showGMeter) return 0;
             if (!g_glowTimerRunning) PresentAll(false, g_gmeterSeparate);
             return 0;
         }
         RefreshOverlayState();
-        // Safety net: if a lamp change was missed, the glow animation catches up here.
         if (!g_glowTimerRunning && !GlowSettled()) StartGlowAnimation(hwnd);
         PresentAll();
-        // The settings window shows live preview values and stays above the panels.
         if (g_opacityMenu && IsWindowVisible(g_opacityMenu)) {
             SetWindowPos(g_opacityMenu, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
             InvalidateRect(g_opacityMenu, nullptr, FALSE);
@@ -2793,7 +1871,7 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         StartGlowAnimation(hwnd);
         return 0;
     case WM_ERASEBKGND:
-        return 1; // the panel is drawn with UpdateLayeredWindow, never painted
+        return 1;
     case WM_PAINT: {
         PAINTSTRUCT ps{};
         BeginPaint(hwnd, &ps);
@@ -2807,8 +1885,6 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         g_glowTimerRunning = false;
         UnregisterHotKey(hwnd, kMoveHotkeyId);
         UnregisterHotKey(hwnd, kOpacityHotkeyId);
-        // Only positions the user is moving right now are saved; otherwise the stored ones are kept
-        // (a window may have been shifted temporarily to keep it inside the game window).
         if (g_dragMode) SaveAllPositions();
         g_window = nullptr;
         PostQuitMessage(0);
@@ -2853,13 +1929,12 @@ void WindowMain() {
     const std::wstring panelTitle = std::wstring(kVersionTitle) + L" - Kombinált panel";
     const std::wstring menuTitle = std::wstring(kVersionTitle) + L" - " + g_txt->settingsTitle;
     if (menuClassRegistered) {
-        // Borderless: the plugin draws the whole window, including its header (drag) and close button.
         g_opacityMenu = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
             menuClass.lpszClassName, menuTitle.c_str(),
             WS_POPUP, CW_USEDEFAULT, CW_USEDEFAULT,
             kOpacityMenuWidth, kOpacityMenuHeight, nullptr, nullptr, g_module, nullptr);
         if (g_opacityMenu) {
-            const DWORD roundCorners = 2;  // DWMWA_WINDOW_CORNER_PREFERENCE = DWMWCP_ROUND (Windows 11)
+            const DWORD roundCorners = 2;
             DwmSetWindowAttribute(g_opacityMenu, 33, &roundCorners, sizeof(roundCorners));
         }
     }
@@ -2867,12 +1942,8 @@ void WindowMain() {
     constexpr DWORD kLayeredStyle = WS_EX_TOPMOST | WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
     if (cardClassRegistered) {
         const std::wstring gTitle = std::wstring(kVersionTitle) + L" - G-méter";
-        const std::wstring routeTitle = std::wstring(kVersionTitle) + L" - Útvonal";
         g_gWindow = CreateWindowExW(kLayeredStyle, cardClass.lpszClassName, gTitle.c_str(), WS_POPUP,
             g_gPosition.x - kGlowMargin, g_gPosition.y - kGlowMargin, g_gSurface.windowWidth, g_gSurface.windowHeight,
-            nullptr, nullptr, g_module, nullptr);
-        g_routeWindow = CreateWindowExW(kLayeredStyle, cardClass.lpszClassName, routeTitle.c_str(), WS_POPUP,
-            g_routePosition.x - kGlowMargin, g_routePosition.y - kGlowMargin, g_routeSurface.windowWidth, g_routeSurface.windowHeight,
             nullptr, nullptr, g_module, nullptr);
     }
 
@@ -2893,10 +1964,8 @@ void WindowMain() {
         if (HWND remaining = g_window.load()) DestroyWindow(remaining);
     }
 
-    for (HWND* card : {&g_gWindow, &g_routeWindow}) {
-        if (*card) DestroyWindow(*card);
-        *card = nullptr;
-    }
+    if (g_gWindow) DestroyWindow(g_gWindow);
+    g_gWindow = nullptr;
     if (g_opacityMenu) {
         DestroyWindow(g_opacityMenu);
         g_opacityMenu = nullptr;
@@ -2908,7 +1977,6 @@ void WindowMain() {
     CloseGameLog();
     DestroyFonts();
     g_panelBase.clear();
-    g_routeBase.clear();
     g_overlayVisible = false;
     g_dragMode = false;
     g_glowLeft = 0.0;
@@ -2923,7 +1991,56 @@ void StopWindow() {
     if (HWND window = g_window.load()) PostMessageW(window, WM_CLOSE, 0, 0);
     if (g_windowThread.joinable()) g_windowThread.join();
 }
-} // namespace
+}
+
+bool Telemetry::Register(const ScsApi& api) {
+    if (!api.registerForChannel || !api.registerForEvent) return false;
+    bool registered = true;
+    for (const ChannelRegistration& channel : kTelemetryChannels) {
+        if (api.registerForChannel(channel.name, channel.index, channel.type, channel.flags,
+                channel.callback, nullptr) != SCS_RESULT_ok) {
+            registered = false;
+            if (api.log) api.log(SCS_LOG_TYPE_warning, channel.failureMessage);
+        }
+    }
+    if (api.registerForEvent(SCS_TELEMETRY_EVENT_started, StoreDrivingState, nullptr) != SCS_RESULT_ok ||
+        api.registerForEvent(SCS_TELEMETRY_EVENT_paused, StoreDrivingState, nullptr) != SCS_RESULT_ok) {
+        if (api.log)
+            api.log(SCS_LOG_TYPE_warning, "HaulETA: driving-state events are unavailable; the overlay will remain hidden until gameplay starts.");
+    }
+    return registered;
+}
+
+TelemetrySnapshot Telemetry::Read() const {
+    std::lock_guard<std::mutex> lock(mutex);
+    return snapshot;
+}
+
+bool Telemetry::DriverActive() const {
+    return driverActive.load();
+}
+
+void Telemetry::SetDriverActive(bool active) {
+    driverActive = active;
+}
+
+void Telemetry::PublishSpeedLimit(std::optional<float> speedLimitMps) {
+    std::lock_guard<std::mutex> lock(mutex);
+    snapshot.speedLimitMps = speedLimitMps;
+}
+
+void Telemetry::PublishAcceleration(std::optional<Vec2> acceleration) {
+    std::lock_guard<std::mutex> lock(mutex);
+    snapshot.acceleration = acceleration;
+}
+
+void Telemetry::Reset() {
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        snapshot = TelemetrySnapshot{};
+    }
+    driverActive = false;
+}
 
 BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID) {
     if (reason == DLL_PROCESS_ATTACH) {
@@ -2940,68 +2057,24 @@ extern "C" __declspec(dllexport) SCSAPI_RESULT scs_telemetry_init(
     if (!params) return SCS_RESULT_invalid_parameter;
     const auto* p = static_cast<const scs_telemetry_init_params_v101_t*>(params);
     g_log = p->common.log;
-    auto warn = [](const char* message) { if (g_log) g_log(SCS_LOG_TYPE_warning, message); };
 
-    const auto startedResult = p->register_for_event(SCS_TELEMETRY_EVENT_started, OnTelemetryEvent, nullptr);
-    const auto pausedResult = p->register_for_event(SCS_TELEMETRY_EVENT_paused, OnTelemetryEvent, nullptr);
-    const auto configurationResult = p->register_for_event(SCS_TELEMETRY_EVENT_configuration, OnTelemetryEvent, nullptr);
-    if (startedResult != SCS_RESULT_ok || pausedResult != SCS_RESULT_ok)
-        warn("HaulETA: driving-state events are unavailable; the overlay will remain hidden until gameplay starts.");
-    if (configurationResult != SCS_RESULT_ok)
-        warn("HaulETA: truck configuration is unavailable; the fuel gauge may not show a level.");
+    g_telemetry.Register({p->register_for_channel, p->register_for_event, p->common.log});
 
-    struct ChannelRegistration {
-        const char* name;
-        scs_value_type_t type;
-        scs_u32_t flags;
-        scs_telemetry_channel_callback_t callback;
-        const char* failureMessage;
-    };
-    const ChannelRegistration channels[] = {
-        {SCS_TELEMETRY_TRUCK_CHANNEL_navigation_distance, SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_no_value,
-            StoreDistance, "HaulETA: GPS route distance channel is unavailable."},
-        {SCS_TELEMETRY_TRUCK_CHANNEL_speed, SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_none,
-            StoreSpeed, "HaulETA: truck speed channel is unavailable; trip timing starts when route movement is observed."},
-        {SCS_TELEMETRY_TRUCK_CHANNEL_navigation_time, SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_no_value,
-            StoreNavigationTime, "HaulETA: navigation time channel is unavailable."},
-        {SCS_TELEMETRY_CHANNEL_local_scale, SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_no_value,
-            StoreLocalScale, "HaulETA: local time scale channel is unavailable."},
-        {SCS_TELEMETRY_TRUCK_CHANNEL_navigation_speed_limit, SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_no_value,
-            StoreSpeedLimit, "HaulETA: navigation speed limit channel is unavailable."},
-        {SCS_TELEMETRY_TRUCK_CHANNEL_fuel, SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_no_value,
-            StoreFuel, "HaulETA: fuel amount channel is unavailable."},
-        {SCS_TELEMETRY_CHANNEL_next_rest_stop, SCS_VALUE_TYPE_s32, SCS_TELEMETRY_CHANNEL_FLAG_no_value,
-            StoreRestStop, "HaulETA: rest-state channel is unavailable; the fatigue figure will show only its outline."},
-        {SCS_TELEMETRY_CHANNEL_game_time, SCS_VALUE_TYPE_u32, SCS_TELEMETRY_CHANNEL_FLAG_no_value,
-            StoreGameTime, "HaulETA: in-game clock color channel is unavailable; the clock will stay blue."},
-    };
-    for (const auto& channel : channels) {
-        if (p->register_for_channel(channel.name, SCS_U32_NIL, channel.type, channel.flags,
-                channel.callback, nullptr) != SCS_RESULT_ok)
-            warn(channel.failureMessage);
-    }
-    // Blinker lamps for the amber edge glow; the context tells the shared callback which side it is.
     static int rightSide = 1;
     if (p->register_for_channel(SCS_TELEMETRY_TRUCK_CHANNEL_light_lblinker, SCS_U32_NIL, SCS_VALUE_TYPE_bool,
             SCS_TELEMETRY_CHANNEL_FLAG_none, StoreBlinker, nullptr) != SCS_RESULT_ok ||
         p->register_for_channel(SCS_TELEMETRY_TRUCK_CHANNEL_light_rblinker, SCS_U32_NIL, SCS_VALUE_TYPE_bool,
             SCS_TELEMETRY_CHANNEL_FLAG_none, StoreBlinker, &rightSide) != SCS_RESULT_ok)
-        warn("HaulETA: blinker lamp channels are unavailable; the panel edge will not light up with the indicators.");
-    // Head lamps for the white / blue frame glow; the context points at the flag each one sets.
+        LogWarning("HaulETA: blinker lamp channels are unavailable; the panel edge will not light up with the indicators.");
     if (p->register_for_channel(SCS_TELEMETRY_TRUCK_CHANNEL_light_parking, SCS_U32_NIL, SCS_VALUE_TYPE_bool,
             SCS_TELEMETRY_CHANNEL_FLAG_none, StoreLamp, &g_parkingLights) != SCS_RESULT_ok ||
         p->register_for_channel(SCS_TELEMETRY_TRUCK_CHANNEL_light_low_beam, SCS_U32_NIL, SCS_VALUE_TYPE_bool,
             SCS_TELEMETRY_CHANNEL_FLAG_none, StoreLamp, &g_lowBeam) != SCS_RESULT_ok ||
         p->register_for_channel(SCS_TELEMETRY_TRUCK_CHANNEL_light_high_beam, SCS_U32_NIL, SCS_VALUE_TYPE_bool,
             SCS_TELEMETRY_CHANNEL_FLAG_none, StoreLamp, &g_highBeam) != SCS_RESULT_ok)
-        warn("HaulETA: head lamp channels are unavailable; the frame will not light up with the headlights.");
-    // Vehicle acceleration for the G-meter.
-    if (p->register_for_channel(SCS_TELEMETRY_TRUCK_CHANNEL_local_linear_acceleration, SCS_U32_NIL, SCS_VALUE_TYPE_fvector,
-            SCS_TELEMETRY_CHANNEL_FLAG_no_value, StoreAcceleration, nullptr) != SCS_RESULT_ok)
-        warn("HaulETA: acceleration channel is unavailable; the G-meter will show no values.");
+        LogWarning("HaulETA: head lamp channels are unavailable; the frame will not light up with the headlights.");
 
     g_running = true;
-    g_driverActive = false;
     if (!g_windowThread.joinable()) g_windowThread = std::thread(WindowMain);
     return SCS_RESULT_ok;
 }
@@ -3009,28 +2082,11 @@ extern "C" __declspec(dllexport) SCSAPI_RESULT scs_telemetry_init(
 extern "C" __declspec(dllexport) SCSAPI_VOID scs_telemetry_shutdown(void) {
     StopWindow();
     g_log = nullptr;
-    g_hasRoute = false;
-    g_hasDistance = false;
-    g_hasNavigationTime = false;
-    g_hasLocalScale = false;
-    g_hasSpeedLimit = false;
-    g_hasFuel = false;
-    g_hasRestStop = false;
-    g_restStopMaxMinutes = 0;
-    g_fuelCapacityLiters = 0.0f;
-    g_hasGameTime = false;
-    g_driverActive = false;
     g_onFoot = false;
-    g_tripStarted = false;
-    g_tripCompleted = false;
-    g_hotkeyFailures = 0;
-    g_hotkeyWarningPending = false;
     g_leftBlinkerLit = false;
     g_rightBlinkerLit = false;
     g_parkingLights = false;
     g_lowBeam = false;
     g_highBeam = false;
-    g_hasAccel = false;
-    std::lock_guard<std::mutex> lock(g_jobMutex);
-    g_job = JobInfo{};
+    g_telemetry.Reset();
 }

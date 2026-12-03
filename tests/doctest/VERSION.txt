@@ -1,0 +1,4 @@
+doctest v2.5.3
+https://github.com/doctest/doctest/blob/v2.5.3/doctest/doctest.h
+MIT license, see LICENSE.txt beside this file
+doctest.h sha256 cfd518a3ef90f67e1f3ba514df23fb3627437de1a2feeba78cf5062a40021421
