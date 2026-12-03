@@ -2223,32 +2223,32 @@ void Telemetry::PublishSpeedLimit(std::optional<float> speedLimitMps) {
 }
 
 void Telemetry::BeginMotionFrame(scs_timestamp_t physicsMicroseconds, bool timerRestart) {
+    std::lock_guard<std::mutex> lock(mutex);
     pendingFrame = MotionFrame{};
     pendingFrame.physicsMicroseconds = physicsMicroseconds;
     pendingFrame.timerRestart = timerRestart;
 }
 
 void Telemetry::SetBodyVelocity(std::optional<Vec3> bodyVelocity) {
+    std::lock_guard<std::mutex> lock(mutex);
     pendingFrame.bodyVelocity = bodyVelocity;
 }
 
 void Telemetry::SetOrientation(std::optional<Orientation> orientation) {
+    std::lock_guard<std::mutex> lock(mutex);
     pendingFrame.orientation = orientation;
 }
 
 void Telemetry::EndMotionFrame() {
+    std::lock_guard<std::mutex> lock(mutex);
     const MotionFrame frame = pendingFrame;
     pendingFrame = MotionFrame{};
-    const std::optional<Vec2> acceleration = vehicleBodyAcceleration.Step(frame);
-    std::lock_guard<std::mutex> lock(mutex);
-    snapshot.acceleration = acceleration;
+    snapshot.acceleration = vehicleBodyAcceleration.Step(frame);
 }
 
 void Telemetry::Reset() {
-    {
-        std::lock_guard<std::mutex> lock(mutex);
-        snapshot = TelemetrySnapshot{};
-    }
+    std::lock_guard<std::mutex> lock(mutex);
+    snapshot = TelemetrySnapshot{};
     vehicleBodyAcceleration.Reset();
     pendingFrame = MotionFrame{};
     driverActive = false;
