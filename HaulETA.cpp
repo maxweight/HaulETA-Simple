@@ -172,7 +172,6 @@ public:
     void Reset();
     void SetDriverActive(bool active);
     void PublishSpeedLimit(std::optional<float> speedLimitMps);
-    void PublishAcceleration(std::optional<Vec2> acceleration);
     void BeginMotionFrame(scs_timestamp_t physicsMicroseconds, bool timerRestart);
     void SetBodyVelocity(std::optional<Vec3> bodyVelocity);
     void SetOrientation(std::optional<Orientation> orientation);
@@ -510,11 +509,6 @@ void SCSAPIFUNC StoreSpeedLimit(const scs_string_t, const scs_u32_t, const scs_v
         [](const scs_value_t& reading) { return reading.value_float.value; }));
 }
 
-void SCSAPIFUNC StoreAcceleration(const scs_string_t, const scs_u32_t, const scs_value_t* value, const scs_context_t) {
-    g_telemetry.PublishAcceleration(ReadOptional<Vec2>(value, SCS_VALUE_TYPE_fvector,
-        [](const scs_value_t& reading) { return Vec2{reading.value_fvector.x, reading.value_fvector.z}; }));
-}
-
 void SCSAPIFUNC StoreDrivingState(const scs_event_t event, const void*, const scs_context_t) {
     if (event == SCS_TELEMETRY_EVENT_started) g_telemetry.SetDriverActive(true);
     else if (event == SCS_TELEMETRY_EVENT_paused) g_telemetry.SetDriverActive(false);
@@ -552,8 +546,6 @@ void SCSAPIFUNC StoreFrameEnd(const scs_event_t, const void*, const scs_context_
 const ChannelRegistration kTelemetryChannels[] = {
     {SCS_TELEMETRY_TRUCK_CHANNEL_navigation_speed_limit, SCS_U32_NIL, SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_no_value,
         StoreSpeedLimit, "HaulETA: navigation speed limit channel is unavailable."},
-    {SCS_TELEMETRY_TRUCK_CHANNEL_local_linear_acceleration, SCS_U32_NIL, SCS_VALUE_TYPE_fvector, SCS_TELEMETRY_CHANNEL_FLAG_no_value,
-        StoreAcceleration, "HaulETA: acceleration channel is unavailable; the G-meter will show no values."},
     {SCS_TELEMETRY_TRUCK_CHANNEL_local_linear_velocity, SCS_U32_NIL, SCS_VALUE_TYPE_fvector,
         SCS_TELEMETRY_CHANNEL_FLAG_each_frame | SCS_TELEMETRY_CHANNEL_FLAG_no_value,
         StoreMotionVelocity, "HaulETA: body velocity channel is unavailable; the G-meter will show no values."},
@@ -1053,11 +1045,11 @@ Rgb GComfortColor(double g) {
     return g < kGComfortGood ? kGood : (g < kGComfortCaution ? kCaution : kWarning);
 }
 
-void UpdateGMeter(const TelemetrySnapshot& snapshot) {
+void UpdateGMeter(std::optional<Vec2> acceleration) {
     const long long now = SteadyMillis();
     const double dt = g_gmeterLastMs ? (now - g_gmeterLastMs) / 1000.0 : 0.0;
     g_gmeterLastMs = now;
-    g_gmeter.Advance(snapshot.acceleration, dt);
+    g_gmeter.Advance(acceleration, dt);
 }
 
 void GDialPoint(double right, double forward, double& x, double& y) {
@@ -1981,7 +1973,7 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         }
         if (wParam == kGMeterTimerId) {
             if (!g_overlayVisible && !g_dragMode) return 0;
-            UpdateGMeter(g_telemetry.Read());
+            UpdateGMeter(g_telemetry.Read().acceleration);
             if (!g_showGMeter) return 0;
             if (!g_glowTimerRunning) PresentAll(false, g_gmeterSeparate);
             return 0;
@@ -2228,11 +2220,6 @@ void Telemetry::SetDriverActive(bool active) {
 void Telemetry::PublishSpeedLimit(std::optional<float> speedLimitMps) {
     std::lock_guard<std::mutex> lock(mutex);
     snapshot.speedLimitMps = speedLimitMps;
-}
-
-void Telemetry::PublishAcceleration(std::optional<Vec2> acceleration) {
-    std::lock_guard<std::mutex> lock(mutex);
-    snapshot.acceleration = acceleration;
 }
 
 void Telemetry::BeginMotionFrame(scs_timestamp_t physicsMicroseconds, bool timerRestart) {

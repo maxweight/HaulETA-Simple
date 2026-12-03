@@ -80,15 +80,6 @@ scs_value_t FloatValue(float value) {
     return result;
 }
 
-scs_value_t VectorValue(float x, float z) {
-    scs_value_t result{};
-    result.type = SCS_VALUE_TYPE_fvector;
-    result.value_fvector.x = x;
-    result.value_fvector.y = 0.0f;
-    result.value_fvector.z = z;
-    return result;
-}
-
 scs_value_t U32Value(scs_u32_t value) {
     scs_value_t result{};
     result.type = SCS_VALUE_TYPE_u32;
@@ -123,6 +114,7 @@ struct MotionStep {
     scs_timestamp_t physicsMicroseconds = 0;
     bool timerRestart = false;
     bool hasVelocity = true;
+    bool mistypedVelocity = false;
     Vec3 velocity{0.0f, 0.0f, 0.0f};
     bool hasOrientation = true;
     Orientation orientation{0.0f, 0.0f, 0.0f};
@@ -163,6 +155,11 @@ struct MotionStep {
         copy.hasOrientation = false;
         return copy;
     }
+    MotionStep Mistyped() const {
+        MotionStep copy = *this;
+        copy.mistypedVelocity = true;
+        return copy;
+    }
 };
 
 scs_value_t FVectorValue(const Vec3& vector) {
@@ -200,7 +197,7 @@ void DriveFrame(FakeScsApi& fake, const MotionStep& step) {
     const ChannelCall* velocity = fake.FindChannel("truck.local.velocity.linear");
     const ChannelCall* placement = fake.FindChannel("truck.world.placement");
     if (velocity) {
-        const scs_value_t value = FVectorValue(step.velocity);
+        const scs_value_t value = step.mistypedVelocity ? U32Value(70) : FVectorValue(step.velocity);
         Publish(*velocity, step.hasVelocity ? &value : nullptr);
     }
     if (placement) {
@@ -221,27 +218,22 @@ TEST_CASE("registration") {
     g_fakeApi = &fake;
     g_telemetry.Reset();
     REQUIRE(g_telemetry.Register(fake.Value()));
-    REQUIRE(fake.channels.size() == 4);
+    REQUIRE(fake.channels.size() == 3);
 
     CHECK(fake.channels[0].name == "truck.navigation.speed.limit");
     CHECK(fake.channels[0].index == SCS_U32_NIL);
     CHECK(fake.channels[0].type == SCS_VALUE_TYPE_float);
     CHECK(fake.channels[0].flags == SCS_TELEMETRY_CHANNEL_FLAG_no_value);
 
-    CHECK(fake.channels[1].name == "truck.local.acceleration.linear");
+    CHECK(fake.channels[1].name == "truck.local.velocity.linear");
     CHECK(fake.channels[1].index == SCS_U32_NIL);
     CHECK(fake.channels[1].type == SCS_VALUE_TYPE_fvector);
-    CHECK(fake.channels[1].flags == SCS_TELEMETRY_CHANNEL_FLAG_no_value);
+    CHECK(fake.channels[1].flags == (SCS_TELEMETRY_CHANNEL_FLAG_each_frame | SCS_TELEMETRY_CHANNEL_FLAG_no_value));
 
-    CHECK(fake.channels[2].name == "truck.local.velocity.linear");
+    CHECK(fake.channels[2].name == "truck.world.placement");
     CHECK(fake.channels[2].index == SCS_U32_NIL);
-    CHECK(fake.channels[2].type == SCS_VALUE_TYPE_fvector);
+    CHECK(fake.channels[2].type == SCS_VALUE_TYPE_dplacement);
     CHECK(fake.channels[2].flags == (SCS_TELEMETRY_CHANNEL_FLAG_each_frame | SCS_TELEMETRY_CHANNEL_FLAG_no_value));
-
-    CHECK(fake.channels[3].name == "truck.world.placement");
-    CHECK(fake.channels[3].index == SCS_U32_NIL);
-    CHECK(fake.channels[3].type == SCS_VALUE_TYPE_dplacement);
-    CHECK(fake.channels[3].flags == (SCS_TELEMETRY_CHANNEL_FLAG_each_frame | SCS_TELEMETRY_CHANNEL_FLAG_no_value));
 
     CHECK(fake.FindEvent(SCS_TELEMETRY_EVENT_started) != nullptr);
     CHECK(fake.FindEvent(SCS_TELEMETRY_EVENT_paused) != nullptr);
@@ -263,14 +255,13 @@ TEST_CASE("speed limit value") {
 
 TEST_CASE("acceleration value") {
     FakeScsApi fake;
-    const ChannelCall* channel = ArrangeChannel(fake, "truck.local.acceleration.linear");
-    REQUIRE(channel != nullptr);
-    const scs_value_t value = VectorValue(-1.5f, 2.25f);
-    Publish(*channel, &value);
+    REQUIRE(ArrangeMotion(fake));
+    DriveFrame(fake, MotionStep{}.At(1000000).Moving(-3.0f, 0.0f, -4.0f));
+    DriveFrame(fake, MotionStep{}.At(1100000).Moving(-4.5f, 0.0f, -1.75f));
     const TelemetrySnapshot snapshot = g_telemetry.Read();
     REQUIRE(snapshot.acceleration.has_value());
-    CHECK(snapshot.acceleration->x == doctest::Approx(-1.5f));
-    CHECK(snapshot.acceleration->z == doctest::Approx(2.25f));
+    CHECK(snapshot.acceleration->x == doctest::Approx(-15.0f));
+    CHECK(snapshot.acceleration->z == doctest::Approx(22.5f));
     CHECK_FALSE(snapshot.speedLimitMps.has_value());
 }
 
@@ -278,13 +269,12 @@ TEST_CASE("absent value") {
     FakeScsApi fake;
     const ChannelCall* speedLimit = ArrangeChannel(fake, "truck.navigation.speed.limit");
     REQUIRE(speedLimit != nullptr);
-    const ChannelCall* acceleration = fake.FindChannel("truck.local.acceleration.linear");
-    REQUIRE(acceleration != nullptr);
     const scs_value_t wrongType = U32Value(70);
 
     SUBCASE("null value") {
         Publish(*speedLimit, nullptr);
-        Publish(*acceleration, nullptr);
+        DriveFrame(fake, MotionStep{}.At(1000000).WithoutVelocity());
+        DriveFrame(fake, MotionStep{}.At(1100000));
         const TelemetrySnapshot snapshot = g_telemetry.Read();
         CHECK_FALSE(snapshot.speedLimitMps.has_value());
         CHECK_FALSE(snapshot.acceleration.has_value());
@@ -292,7 +282,8 @@ TEST_CASE("absent value") {
 
     SUBCASE("wrongly typed value") {
         Publish(*speedLimit, &wrongType);
-        Publish(*acceleration, &wrongType);
+        DriveFrame(fake, MotionStep{}.At(1000000));
+        DriveFrame(fake, MotionStep{}.At(1100000).Mistyped());
         const TelemetrySnapshot snapshot = g_telemetry.Read();
         CHECK_FALSE(snapshot.speedLimitMps.has_value());
         CHECK_FALSE(snapshot.acceleration.has_value());
@@ -303,19 +294,17 @@ TEST_CASE("value then absence") {
     FakeScsApi fake;
     const ChannelCall* speedLimit = ArrangeChannel(fake, "truck.navigation.speed.limit");
     REQUIRE(speedLimit != nullptr);
-    const ChannelCall* acceleration = fake.FindChannel("truck.local.acceleration.linear");
-    REQUIRE(acceleration != nullptr);
 
     const scs_value_t limit = FloatValue(30.0f);
-    const scs_value_t vector = VectorValue(0.5f, -0.25f);
     Publish(*speedLimit, &limit);
-    Publish(*acceleration, &vector);
+    DriveFrame(fake, MotionStep{}.At(1000000));
+    DriveFrame(fake, MotionStep{}.At(1100000).Moving(0.5f, 0.0f, -0.25f));
     TelemetrySnapshot snapshot = g_telemetry.Read();
     REQUIRE(snapshot.speedLimitMps.has_value());
     REQUIRE(snapshot.acceleration.has_value());
 
     Publish(*speedLimit, nullptr);
-    Publish(*acceleration, nullptr);
+    DriveFrame(fake, MotionStep{}.At(1200000).WithoutOrientation());
     snapshot = g_telemetry.Read();
     CHECK_FALSE(snapshot.speedLimitMps.has_value());
     CHECK_FALSE(snapshot.acceleration.has_value());
@@ -325,15 +314,14 @@ TEST_CASE("reset") {
     FakeScsApi fake;
     const ChannelCall* speedLimit = ArrangeChannel(fake, "truck.navigation.speed.limit");
     REQUIRE(speedLimit != nullptr);
-    const ChannelCall* acceleration = fake.FindChannel("truck.local.acceleration.linear");
-    REQUIRE(acceleration != nullptr);
 
     const scs_value_t limit = FloatValue(20.0f);
-    const scs_value_t vector = VectorValue(0.1f, 0.2f);
     Publish(*speedLimit, &limit);
-    Publish(*acceleration, &vector);
+    DriveFrame(fake, MotionStep{}.At(1000000).Moving(0.1f, 0.0f, 0.2f));
+    DriveFrame(fake, MotionStep{}.At(1100000).Moving(0.2f, 0.0f, 0.4f));
     PublishEvent(fake, SCS_TELEMETRY_EVENT_started);
     REQUIRE(g_telemetry.Read().speedLimitMps.has_value());
+    REQUIRE(g_telemetry.Read().acceleration.has_value());
     REQUIRE(g_telemetry.DriverActive());
 
     g_telemetry.Reset();
@@ -342,6 +330,14 @@ TEST_CASE("reset") {
     CHECK_FALSE(snapshot.speedLimitMps.has_value());
     CHECK_FALSE(snapshot.acceleration.has_value());
     CHECK_FALSE(g_telemetry.DriverActive());
+
+    DriveFrame(fake, MotionStep{}.At(1200000).Moving(0.3f, 0.0f, 0.6f));
+    CHECK_FALSE(g_telemetry.Read().acceleration.has_value());
+
+    DriveFrame(fake, MotionStep{}.At(1300000).Moving(0.4f, 0.0f, 0.8f));
+    const TelemetrySnapshot resumed = g_telemetry.Read();
+    REQUIRE(resumed.acceleration.has_value());
+    CHECK(resumed.acceleration->x == doctest::Approx(1.0f));
 }
 
 TEST_CASE("driver active") {
@@ -363,7 +359,7 @@ TEST_CASE("registration failure") {
     g_fakeApi = &fake;
     g_telemetry.Reset();
     CHECK_FALSE(g_telemetry.Register(fake.Value()));
-    CHECK(fake.logLines.size() == 4);
+    CHECK(fake.logLines.size() == 3);
     for (const std::string& line : fake.logLines) CHECK(line.find("unavailable") != std::string::npos);
 }
 
