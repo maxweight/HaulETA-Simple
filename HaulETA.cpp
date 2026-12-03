@@ -65,19 +65,13 @@ constexpr int kPanelHeight = 104;
 constexpr double kPanelRadius = 18.0;
 constexpr int kDividerTop = 12;
 constexpr int kDividerBottom = kPanelHeight - 12;
-constexpr double kProgressY = 67.5;
 constexpr int kDividerSpeed = 72;
-constexpr int kDividerRoute = 368;
 constexpr int kDividerFuel = 454;
 constexpr int kDividerFatigue = 536;
 
 constexpr int kSpeedSignX = 12;
 constexpr int kSpeedSignY = 16;
 constexpr int kSpeedSignSize = 48;
-
-constexpr int kRouteLeft = 82;
-constexpr int kRouteRight = 364;
-constexpr int kArrivalLeft = 206;
 
 constexpr int kClockX = 544;
 constexpr int kClockY = 36;
@@ -257,9 +251,7 @@ const UiText* g_txt = &kTexts[0];
 
 bool g_useMph = false;
 double SpeedInUnits(double metresPerSecond) { return metresPerSecond * (g_useMph ? 2.2369362921 : 3.6); }
-double DistanceInUnits(double metres) { return metres / (g_useMph ? 1609.344 : 1000.0); }
 const wchar_t* SpeedUnitText() { return g_useMph ? g_txt->mph : g_txt->kmh; }
-const wchar_t* DistanceUnitText() { return g_useMph ? L"mi" : L"km"; }
 constexpr Rgb kGood{88, 214, 140};
 constexpr Rgb kCaution{255, 184, 64};
 constexpr Rgb kWarning{255, 84, 84};
@@ -276,10 +268,6 @@ constexpr double kPi = 3.14159265358979323846;
 constexpr int kHotkeyMoveFailed = 1;
 constexpr int kHotkeyOpacityFailed = 2;
 
-std::atomic<std::optional<float>> g_distanceMeters;
-std::atomic<float> g_speedMps{0.0f};
-std::atomic<std::optional<float>> g_navigationTimeSeconds;
-std::atomic<std::optional<float>> g_localScale;
 std::atomic<std::optional<scs_u32_t>> g_gameTimeMinutes;
 std::atomic<bool> g_leftBlinkerLit{false};
 std::atomic<bool> g_rightBlinkerLit{false};
@@ -289,14 +277,6 @@ std::atomic<bool> g_highBeam{false};
 
 std::atomic<bool> g_running{false};
 std::atomic<bool> g_onFoot{false};
-std::atomic<double> g_initialDistance{0.0};
-std::atomic<long long> g_routeStartedMs{0};
-std::atomic<long long> g_routeStartedEpoch{0};
-std::atomic<std::optional<double>> g_routeMeters;
-std::atomic<bool> g_tripStarted{false};
-std::atomic<bool> g_tripCompleted{false};
-std::atomic<long long> g_tripCompletedEpoch{0};
-std::atomic<double> g_tripElapsedAtCompletion{0.0};
 
 std::atomic<int> g_hotkeyFailures{0};
 std::atomic<bool> g_hotkeyWarningPending{false};
@@ -316,7 +296,6 @@ WindowPosition g_position{0, 0, false};
 WindowPosition g_gPosition{0, 0, false};
 bool g_gmeterSeparate = false;
 bool g_showGMeter = true;
-bool g_showEta = true;
 HWND g_gWindow = nullptr;
 
 bool GMeterInPanel() { return g_showGMeter && !g_gmeterSeparate; }
@@ -324,7 +303,6 @@ bool GMeterCardShown() { return g_showGMeter && g_gmeterSeparate; }
 
 struct Fonts {
     HFONT label = nullptr;
-    HFONT value = nullptr;
     HFONT footer = nullptr;
     HFONT smallLabel = nullptr;
     HFONT unit = nullptr;
@@ -337,7 +315,6 @@ struct Fonts {
     HFONT menuValue = nullptr;
     HFONT menuSmall = nullptr;
     HFONT menuHint = nullptr;
-    HFONT menuBig = nullptr;
 } g_fonts;
 
 long long SteadyMillis() {
@@ -374,7 +351,6 @@ void LoadSettings() {
     g_gPosition = readPosition(L"gmeter");
     g_gmeterSeparate = GetPrivateProfileIntW(L"layout", L"gmeter_separate", 0, file) != 0;
     g_showGMeter = GetPrivateProfileIntW(L"layout", L"show_gmeter", 1, file) != 0;
-    g_showEta = GetPrivateProfileIntW(L"layout", L"show_eta", 1, file) != 0;
     wchar_t units[16]{};
     GetPrivateProfileStringW(L"appearance", L"units", L"kmh", units, _countof(units), file);
     g_useMph = _wcsicmp(units, L"mph") == 0;
@@ -412,7 +388,6 @@ void SaveLayout() {
     if (path.empty()) return;
     WritePrivateProfileStringW(L"layout", L"gmeter_separate", g_gmeterSeparate ? L"1" : L"0", path.c_str());
     WritePrivateProfileStringW(L"layout", L"show_gmeter", g_showGMeter ? L"1" : L"0", path.c_str());
-    WritePrivateProfileStringW(L"layout", L"show_eta", g_showEta ? L"1" : L"0", path.c_str());
 }
 
 void SaveUnits() {
@@ -449,23 +424,6 @@ void FlushPendingWarnings() {
         g_log(SCS_LOG_TYPE_warning, "HaulETA: Ctrl+F11 is already used by another program; panel moving is unavailable.");
     if (failures & kHotkeyOpacityFailed)
         g_log(SCS_LOG_TYPE_warning, "HaulETA: Ctrl+F12 is already used by another program; the transparency slider is unavailable.");
-}
-
-void StartTripIfMoving(float speed) {
-    if (speed <= 1.0f || !g_routeMeters.load() || g_tripStarted.load()) return;
-    const auto epoch = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
-    g_initialDistance = g_distanceMeters.load().value_or(0.0f);
-    g_routeStartedMs = SteadyMillis();
-    g_routeStartedEpoch = static_cast<long long>(epoch);
-    g_tripStarted = true;
-}
-
-void StoreSpeed(const scs_string_t, const scs_u32_t, const scs_value_t* value, const scs_context_t) {
-    FlushPendingWarnings();
-    if (!value || value->type != SCS_VALUE_TYPE_float) return;
-    const float speed = value->value_float.value;
-    g_speedMps = speed;
-    StartTripIfMoving(std::abs(speed));
 }
 
 struct ChannelRegistration {
@@ -510,22 +468,6 @@ const ChannelRegistration kTelemetryChannels[] = {
         StoreAcceleration, "HaulETA: acceleration channel is unavailable; the G-meter will show no values."},
 };
 
-void StoreNavigationTime(const scs_string_t, const scs_u32_t, const scs_value_t* value, const scs_context_t) {
-    if (!value || value->type != SCS_VALUE_TYPE_float) {
-        g_navigationTimeSeconds = std::nullopt;
-        return;
-    }
-    g_navigationTimeSeconds = std::optional<float>{value->value_float.value};
-}
-
-void StoreLocalScale(const scs_string_t, const scs_u32_t, const scs_value_t* value, const scs_context_t) {
-    if (!value || value->type != SCS_VALUE_TYPE_float) {
-        g_localScale = std::nullopt;
-        return;
-    }
-    g_localScale = std::optional<float>{value->value_float.value};
-}
-
 void StoreGameTime(const scs_string_t, const scs_u32_t, const scs_value_t* value, const scs_context_t) {
     if (!value || value->type != SCS_VALUE_TYPE_u32) {
         g_gameTimeMinutes = std::nullopt;
@@ -547,69 +489,6 @@ void StoreBlinker(const scs_string_t, const scs_u32_t, const scs_value_t* value,
     auto& state = context ? g_rightBlinkerLit : g_leftBlinkerLit;
     if (state.exchange(lit) == lit) return;
     if (HWND window = g_window.load()) PostMessageW(window, kGlowMessage, 0, 0);
-}
-
-void StoreDistance(const scs_string_t, const scs_u32_t, const scs_value_t* value, const scs_context_t) {
-    if (!value || value->type != SCS_VALUE_TYPE_float) {
-        g_distanceMeters = std::nullopt;
-        g_routeMeters = std::nullopt;
-        return;
-    }
-    const double distance = std::max(0.0, static_cast<double>(value->value_float.value));
-    const std::optional<double> route = g_routeMeters.load();
-    const double previous = route.value_or(0.0);
-    const bool newRoute = !route || g_tripCompleted.load() ||
-        distance > previous + std::max(3000.0, previous * 0.10);
-    if (distance <= 5.0) {
-        if (route && g_tripStarted.load()) {
-            const long long started = g_routeStartedMs.load();
-            g_tripElapsedAtCompletion = std::max<long long>(0, SteadyMillis() - started) / 1000.0;
-            g_tripCompletedEpoch = static_cast<long long>(
-                std::chrono::system_clock::to_time_t(std::chrono::system_clock::now()));
-            g_tripCompleted = true;
-        }
-        g_routeMeters = std::nullopt;
-        g_distanceMeters = std::optional<float>{static_cast<float>(distance)};
-        return;
-    }
-    if (newRoute) {
-        g_initialDistance = distance;
-        g_routeStartedMs = 0;
-        g_routeStartedEpoch = 0;
-        g_tripStarted = false;
-        g_tripCompleted = false;
-        g_tripCompletedEpoch = 0;
-        g_tripElapsedAtCompletion = 0.0;
-    }
-    g_routeMeters = std::optional<double>{distance};
-    g_distanceMeters = std::optional<float>{static_cast<float>(distance)};
-    StartTripIfMoving(std::abs(g_speedMps.load()));
-}
-
-double EstimateRemainingRealSeconds() {
-    const std::optional<float> distance = g_distanceMeters.load();
-    if (!distance || !g_routeMeters.load() || *distance <= 5.0f) return -1.0;
-
-    const std::optional<float> navigationTime = g_navigationTimeSeconds.load();
-    const std::optional<float> localScale = g_localScale.load();
-    if (navigationTime && localScale && *navigationTime > 0.0f && *localScale > 0.0f) {
-        return std::clamp(static_cast<double>(*navigationTime) / static_cast<double>(*localScale),
-            0.0, 7.0 * 24.0 * 60.0 * 60.0);
-    }
-
-    if (g_tripStarted.load()) {
-        const long long elapsedMs = std::max<long long>(0, SteadyMillis() - g_routeStartedMs.load());
-        const double travelled = std::max(0.0, g_initialDistance.load() - *distance);
-        if (elapsedMs >= 10000 && travelled >= 120.0) {
-            const double observedMetresPerSecond = travelled / (static_cast<double>(elapsedMs) / 1000.0);
-            return *distance / std::clamp(observedMetresPerSecond, 0.5, 80.0);
-        }
-    }
-
-    const double speed = std::abs(static_cast<double>(g_speedMps.load()));
-    if (localScale && *localScale > 0.0f && speed > 1.0)
-        return *distance / (speed * *localScale);
-    return -1.0;
 }
 
 bool FontInstalled(const wchar_t* face) {
@@ -646,7 +525,6 @@ HFONT MakeFont(int height, bool semibold) {
 
 void CreateFonts() {
     g_fonts.label = MakeFont(14, true);
-    g_fonts.value = MakeFont(36, true);
     g_fonts.footer = MakeFont(16, false);
     g_fonts.smallLabel = MakeFont(13, true);
     g_fonts.unit = MakeFont(14, true);
@@ -659,14 +537,13 @@ void CreateFonts() {
     g_fonts.menuValue = MakeFont(16, true);
     g_fonts.menuSmall = MakeFont(13, true);
     g_fonts.menuHint = MakeFont(14, false);
-    g_fonts.menuBig = MakeFont(30, true);
 }
 
 void DestroyFonts() {
-    HFONT* all[] = {&g_fonts.label, &g_fonts.value, &g_fonts.footer, &g_fonts.smallLabel,
+    HFONT* all[] = {&g_fonts.label, &g_fonts.footer, &g_fonts.smallLabel,
         &g_fonts.unit, &g_fonts.limit, &g_fonts.limitWide, &g_fonts.restTime,
         &g_fonts.clock, &g_fonts.menuTitle, &g_fonts.menuLabel, &g_fonts.menuValue,
-        &g_fonts.menuSmall, &g_fonts.menuHint, &g_fonts.menuBig};
+        &g_fonts.menuSmall, &g_fonts.menuHint};
     for (HFONT* font : all) {
         if (*font) DeleteObject(*font);
         *font = nullptr;
@@ -966,8 +843,7 @@ void BuildSurface(Surface& s, int width, int height) {
 }
 
 int MainPanelWidth() {
-    const int right = GMeterInPanel() ? kPanelWidth : kDividerClock;
-    return g_showEta ? right : kDividerSpeed + (right - kDividerRoute);
+    return GMeterInPanel() ? kPanelWidth : kDividerClock;
 }
 
 void LoadPanelAssets() {
@@ -1074,21 +950,6 @@ void DrawHeading(HDC dc, HFONT font, const wchar_t* text, RECT rect, UINT format
 POINT PointOnCircle(int cx, int cy, double radius, double angle) {
     return POINT{static_cast<LONG>(std::lround(cx + std::cos(angle) * radius)),
         static_cast<LONG>(std::lround(cy + std::sin(angle) * radius))};
-}
-
-std::wstring ClockTimeText(std::time_t time) {
-    std::tm local{};
-    localtime_s(&local, &time);
-    wchar_t text[16]{};
-    std::wcsftime(text, _countof(text), L"%H:%M", &local);
-    return text;
-}
-
-std::wstring DurationText(double seconds) {
-    const long long minutes = std::max<long long>(0, static_cast<long long>(seconds / 60.0));
-    wchar_t text[24]{};
-    _snwprintf_s(text, _countof(text), _TRUNCATE, L"%02lld:%02lld", minutes / 60, minutes % 60);
-    return text;
 }
 
 void DrawSoftShadow(double left, double top, double right, double bottom, double radius) {
@@ -1298,89 +1159,20 @@ void DrawDividerAt(int x) {
 }
 
 void DrawDividers() {
-    for (int x : {kDividerSpeed, kDividerRoute, kDividerFuel, kDividerFatigue, kDividerClock}) DrawDividerAt(x);
-}
-
-void DrawProgressBar(double left, double right, double cy, double fraction) {
-    FillShape(left - 3, cy - 4, right + 3, cy + 4,
-        [=](double px, double py) { return SdSegment(px, py, left, cy, right, cy, 2.0); },
-        Solid(g_pal.track), g_pal.trackAlpha);
-    if (fraction <= 0.0) return;
-    const double end = left + (right - left) * std::clamp(fraction, 0.0, 1.0);
-    FillShape(left - 3, cy - 4, end + 3, cy + 4,
-        [=](double px, double py) { return SdSegment(px, py, left, cy, end, cy, 2.0); },
-        [=](double px, double) { return Mix(g_pal.accentDeep, g_pal.accent, (px - left) / (right - left)); });
-}
-
-std::wstring IdleFooterText() {
-    const int failures = g_hotkeyFailures.load();
-    if ((failures & kHotkeyMoveFailed) && (failures & kHotkeyOpacityFailed))
-        return g_txt->hotkeysBothBusy;
-    if (failures & kHotkeyMoveFailed) return g_txt->hotkeyMoveBusy;
-    if (failures & kHotkeyOpacityFailed) return g_txt->hotkeySettingsBusy;
-    return g_txt->waitingForRoute;
-}
-
-struct RouteValues {
-    std::wstring departure = L"--:--";
-    std::wstring arrival = L"--:--";
-    std::wstring remaining = L"--:--";
-    std::wstring distance = L"-- km";
-    double progress = 0.0;
-    bool active = false;
-    bool completed = false;
-};
-
-RouteValues ComputeRouteValues() {
-    RouteValues v;
-    v.active = g_distanceMeters.load().has_value() && g_routeMeters.load().has_value();
-    v.completed = g_tripCompleted.load();
-    if (g_tripStarted.load() || v.completed)
-        v.departure = ClockTimeText(static_cast<std::time_t>(g_routeStartedEpoch.load()));
-    wchar_t distanceText[32]{};
-    _snwprintf_s(distanceText, _countof(distanceText), _TRUNCATE, L"-- %s", DistanceUnitText());
-    if (v.completed) {
-        v.arrival = ClockTimeText(static_cast<std::time_t>(g_tripCompletedEpoch.load()));
-        v.remaining = L"00:00";
-        _snwprintf_s(distanceText, _countof(distanceText), _TRUNCATE, L"0.0 %s", DistanceUnitText());
-        v.progress = 1.0;
-    } else if (v.active) {
-        const double eta = EstimateRemainingRealSeconds();
-        if (eta >= 0.0) {
-            v.arrival = ClockTimeText(std::chrono::system_clock::to_time_t(
-                std::chrono::system_clock::now() + std::chrono::seconds(static_cast<long long>(std::ceil(eta)))));
-            v.remaining = DurationText(eta);
-        }
-        const double distance = g_distanceMeters.load().value_or(0.0f);
-        _snwprintf_s(distanceText, _countof(distanceText), _TRUNCATE, L"%.1f %s", DistanceInUnits(distance), DistanceUnitText());
-        const double initial = g_initialDistance.load();
-        if (initial > 0.0) v.progress = std::clamp(1.0 - distance / initial, 0.0, 1.0);
-    }
-    v.distance = distanceText;
-    return v;
+    for (int x : {kDividerSpeed, kDividerFuel, kDividerFatigue, kDividerClock}) DrawDividerAt(x);
 }
 
 void RenderPanel(const TelemetrySnapshot& snapshot) {
     TargetScope scope(g_canvas.pixels, kPanelWidth, kPanelHeight);
     HDC dc = g_canvas.dc;
     std::copy(g_background.begin(), g_background.end(), g_canvas.pixels);
-    const RouteValues route = ComputeRouteValues();
 
     DrawDividers();
-    DrawProgressBar(kRouteLeft + 1.5, kRouteRight - 1.5, kProgressY, route.progress);
     DrawSpeedLimitSign(dc, kSpeedSignX, kSpeedSignY, kSpeedSignSize, snapshot);
     DrawClock(dc, kClockX, kClockY);
     DrawGMeterDial(dc);
 
     DrawTextIn(dc, g_fonts.unit, Ref(g_pal.textLabel), SpeedUnitText(), RECT{4, 68, kDividerSpeed - 4, 90}, DT_CENTER);
-
-    DrawHeading(dc, g_fonts.label, g_txt->departure, RECT{kRouteLeft, 6, kArrivalLeft - 6, 24}, DT_LEFT);
-    DrawHeading(dc, g_fonts.label, g_txt->estimatedArrival, RECT{kArrivalLeft, 6, kRouteRight, 24}, DT_LEFT);
-    DrawTextIn(dc, g_fonts.value, Ref(g_pal.textValue), route.departure.c_str(), RECT{kRouteLeft, 22, kArrivalLeft - 6, 62}, DT_LEFT);
-    DrawTextIn(dc, g_fonts.value, Ref(g_pal.accent), route.arrival.c_str(), RECT{kArrivalLeft, 22, kRouteRight, 62}, DT_LEFT);
-    std::wstring footer = route.active || route.completed ?
-        std::wstring(g_txt->timeLeftPrefix) + route.remaining + L"  ·  " + route.distance : IdleFooterText();
-    DrawTextIn(dc, g_fonts.footer, Ref(g_pal.textSoft), footer.c_str(), RECT{kRouteLeft, 72, kRouteRight, 96}, DT_LEFT | DT_END_ELLIPSIS);
 
     DrawHeading(dc, g_fonts.label, g_txt->localTime, RECT{kDividerFatigue + 2, 6, kDividerClock - 6, 24}, DT_CENTER);
     GdiFlush();
@@ -1397,12 +1189,7 @@ void CopyColumns(Surface& s, int x0, int x1, int to) {
 
 void AssembleMainPanel() {
     const int right = GMeterInPanel() ? kPanelWidth : kDividerClock;
-    if (!g_showEta) {
-        CopyColumns(g_mainSurface, 0, kDividerSpeed, 0);
-        CopyColumns(g_mainSurface, kDividerRoute, right, kDividerSpeed);
-    } else {
-        CopyColumns(g_mainSurface, 0, right, 0);
-    }
+    CopyColumns(g_mainSurface, 0, right, 0);
 }
 
 void FinishSurface(Surface& s) {
@@ -1733,7 +1520,7 @@ constexpr int kMenuFooterTop = 548;
 constexpr int kMenuOptionStep = 42;
 
 enum MenuFieldId { kFieldTheme, kFieldLanguage, kFieldUnits, kFieldCount };
-enum MenuCheckId { kCheckShowG, kCheckShowEta, kCheckSeparateG, kCheckCount };
+enum MenuCheckId { kCheckShowG, kCheckSeparateG, kCheckCount };
 constexpr int kMenuCheckTop = 114;
 constexpr int kMenuCheckStep = 44;
 constexpr int kMenuSectionGap = 16;
@@ -1790,14 +1577,12 @@ int MenuSelected(int f) {
 bool* MenuCheckFlag(int c) {
     switch (c) {
     case kCheckShowG: return &g_showGMeter;
-    case kCheckShowEta: return &g_showEta;
     default: return &g_gmeterSeparate;
     }
 }
 const wchar_t* MenuCheckText(int c) {
     switch (c) {
     case kCheckShowG: return g_txt->showGMeter;
-    case kCheckShowEta: return g_txt->showEta;
     default: return g_txt->gMeterSeparate;
     }
 }
@@ -1911,12 +1696,8 @@ void RenderMenu(const TelemetrySnapshot& snapshot) {
         }
     }
 
-    constexpr int tileGap = 8;
-    constexpr int tileW = (kMenuColumnWidth - 2 * tileGap) / 3;
-    for (int k = 0; k < 3; ++k) {
-        const int l = kMenuRightX + k * (tileW + tileGap);
-        MenuBox(RECT{l, kMenuTileTop, l + tileW, kMenuTileBottom}, 10, kMenuLine, kMenuField);
-    }
+    constexpr int tileW = kMenuColumnWidth;
+    MenuBox(RECT{kMenuRightX, kMenuTileTop, kMenuRightX + tileW, kMenuTileBottom}, 10, kMenuLine, kMenuField);
     const double ringX = kMenuRightX + tileW / 2.0, ringY = kMenuTileTop + 38.0;
     FillShape(ringX - 26, ringY - 26, ringX + 26, ringY + 26,
         [=](double px, double py) { return std::abs(SdCircle(px, py, ringX, ringY, 21.0)) - 2.5; }, Solid(kMenuYellow));
@@ -1952,24 +1733,12 @@ void RenderMenu(const TelemetrySnapshot& snapshot) {
             DT_LEFT | DT_END_ELLIPSIS);
     }
 
-    wchar_t limitText[16] = L"--", speedText[16] = L"--", distanceText[16] = L"--";
+    wchar_t limitText[16] = L"--";
     const long limit = snapshot.speedLimitMps ? std::lround(SpeedInUnits(static_cast<double>(*snapshot.speedLimitMps))) : 0;
     if (limit > 0) _snwprintf_s(limitText, _countof(limitText), _TRUNCATE, L"%ld", limit);
-    if (g_running.load())
-        _snwprintf_s(speedText, _countof(speedText), _TRUNCATE, L"%ld", std::lround(SpeedInUnits(std::abs(g_speedMps.load()))));
-    const std::optional<float> distance = g_distanceMeters.load();
-    if (distance.has_value() && g_routeMeters.load().has_value())
-        _snwprintf_s(distanceText, _countof(distanceText), _TRUNCATE, L"%.0f", DistanceInUnits(*distance));
     const int ix = static_cast<int>(ringX), iy = static_cast<int>(ringY);
     DrawTextIn(dc, limit >= 100 ? g_fonts.limitWide : g_fonts.limit, Ref(kMenuText), limitText, RECT{ix - 20, iy - 13, ix + 20, iy + 14}, DT_CENTER);
-    const wchar_t* values[3] = {nullptr, speedText, distanceText};
-    const wchar_t* unitTexts[3] = {SpeedUnitText(), SpeedUnitText(), DistanceUnitText()};
-    for (int k = 0; k < 3; ++k) {
-        const int l = kMenuRightX + k * (tileW + tileGap);
-        if (values[k])
-            DrawTextIn(dc, g_fonts.menuBig, Ref(k == 1 ? kMenuYellow : kMenuText), values[k], RECT{l, kMenuTileTop + 14, l + tileW, kMenuTileTop + 62}, DT_CENTER);
-        DrawTextIn(dc, g_fonts.menuHint, Ref(kMenuMuted), unitTexts[k], RECT{l, kMenuTileTop + 66, l + tileW, kMenuTileTop + 88}, DT_CENTER);
-    }
+    DrawTextIn(dc, g_fonts.menuHint, Ref(kMenuMuted), SpeedUnitText(), RECT{kMenuRightX, kMenuTileTop + 66, kMenuRightX + tileW, kMenuTileTop + 88}, DT_CENTER);
 
     DrawTextIn(dc, g_fonts.menuHint, Ref(kMenuMuted), g_txt->moveHint, RECT{kMenuPad, kMenuFooterTop + 14, done.left - 16, kMenuFooterTop + 58},
         DT_LEFT | DT_END_ELLIPSIS);
@@ -2416,14 +2185,6 @@ extern "C" __declspec(dllexport) SCSAPI_RESULT scs_telemetry_init(
     g_telemetry.Register({p->register_for_channel, p->register_for_event, p->common.log});
 
     const ChannelRegistration channels[] = {
-        {SCS_TELEMETRY_TRUCK_CHANNEL_navigation_distance, SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_no_value,
-            StoreDistance, "HaulETA: GPS route distance channel is unavailable."},
-        {SCS_TELEMETRY_TRUCK_CHANNEL_speed, SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_none,
-            StoreSpeed, "HaulETA: truck speed channel is unavailable; trip timing starts when route movement is observed."},
-        {SCS_TELEMETRY_TRUCK_CHANNEL_navigation_time, SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_no_value,
-            StoreNavigationTime, "HaulETA: navigation time channel is unavailable."},
-        {SCS_TELEMETRY_CHANNEL_local_scale, SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_no_value,
-            StoreLocalScale, "HaulETA: local time scale channel is unavailable."},
         {SCS_TELEMETRY_CHANNEL_game_time, SCS_VALUE_TYPE_u32, SCS_TELEMETRY_CHANNEL_FLAG_no_value,
             StoreGameTime, "HaulETA: in-game clock color channel is unavailable; the clock will stay blue."},
     };
@@ -2454,14 +2215,8 @@ extern "C" __declspec(dllexport) SCSAPI_RESULT scs_telemetry_init(
 extern "C" __declspec(dllexport) SCSAPI_VOID scs_telemetry_shutdown(void) {
     StopWindow();
     g_log = nullptr;
-    g_distanceMeters = std::nullopt;
-    g_routeMeters = std::nullopt;
-    g_navigationTimeSeconds = std::nullopt;
-    g_localScale = std::nullopt;
     g_gameTimeMinutes = std::nullopt;
     g_onFoot = false;
-    g_tripStarted = false;
-    g_tripCompleted = false;
     g_hotkeyFailures = 0;
     g_hotkeyWarningPending = false;
     g_leftBlinkerLit = false;

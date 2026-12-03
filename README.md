@@ -4,7 +4,7 @@
 
 **Version 0.1.10** · see [CHANGELOG.md](CHANGELOG.md) (from 0.1.8 on the plugin uses the same 0.x.y numbers; earlier builds were shown as 1.x, e.g. "HaulETA Simple 1.7" = 0.1.7)
 
-HaulETA Simple shows the information you need on the road in one compact, modern panel: when you will arrive, how far you have come, the speed limit, the local time and the G-forces your cargo (or your passengers) feel. It reacts to your headlights and indicators with a back-lit edge glow, comes with a dark and a light theme, lets you pull parts of the panel out as separate elements, and speaks six languages.
+HaulETA Simple shows the information you need on the road in one compact, modern panel: the speed limit, the local time and the G-forces your cargo (or your passengers) feel. It reacts to your headlights and indicators with a back-lit edge glow, comes with a dark and a light theme, lets you pull parts of the panel out as separate elements, and speaks six languages.
 
 > Built with **Claude (Anthropic)** — the plugin's code, design, textures pipeline and documentation were created in a collaboration with Claude.
 
@@ -16,7 +16,6 @@ HaulETA Simple shows the information you need on the road in one compact, modern
 
 | | |
 |---|---|
-| **Route & ETA** | Departure time, estimated real-world arrival time, time and distance left, and a route progress bar. |
 | **Speed limit** | Current speed limit from the GPS as a road-sign style badge. |
 | **Local time** | Large digits, blue by day and green in the in-game evening. |
 | **G-meter** | Round dial with the force felt by the driver and passengers (sideways and forward/back), a short trail, the current value and a held peak, coloured by passenger comfort — made with the Coaches DLC in mind. |
@@ -24,8 +23,8 @@ HaulETA Simple shows the information you need on the road in one compact, modern
 | **Indicator glow** | The left or right side of the panel pulses amber in step with your blinker (both sides for hazard lights). |
 | **Themes** | *Dark (carbon)*: carbon fibre and brushed metal. *Light*: white paper card with soft shadow, violet accents and a black clock pill. |
 | **Detachable elements** | Show the G-meter and/or a route card (from → to, company names, time left) as separate panels anywhere on screen; the main panel gets shorter. |
-| **Show / hide** | Switch the G-meter, the "from → to" part and the time left / ETA on and off one by one; the panel and the route card adapt. |
-| **km/h or mph** | Speed limit and distance left in kilometres or miles. |
+| **Show / hide** | Switch the G-meter on and off; the panel adapts. |
+| **km/h or mph** | Speed limit in kilometres or miles. |
 | **Languages** | English (default), Magyar, Русский, Türkçe, Deutsch, Polski. |
 | **TM Real Walk aware** | With the TM Real Walk plugin the panels hide while you walk outside the truck and come back when you sit in it again. |
 | **Smooth & light** | Anti-aliased drawing with per-pixel transparency, animations only while something changes. |
@@ -65,10 +64,10 @@ A minimalist yellow-and-black window, drawn entirely by the plugin. Drag it by i
 - **Transparency** of all panels
 - **Background** – Dark (carbon) or Light
 - **Language** – English, Magyar, Русский, Türkçe, Deutsch, Polski (a new install starts in English)
-- **Units** – Kilometres per hour · km/h, or Miles per hour · mph (speed limit and distance left)
-- **Show** – G-meter; from → to (route card); time left and ETA – each can be switched off
+- **Units** – Kilometres per hour · km/h, or Miles per hour · mph (speed limit)
+- **Show** – G-meter – can be switched off
 - **Separate elements** – G-meter as a separate element; route card (from → to, time left) as a separate element
-- **Preview** – the speed limit, speed and distance left in the chosen units, live
+- **Preview** – the speed limit in the chosen units, live
 
 With the route card separate, it adapts to what is shown: from → to with the time left, only from → to, only the time left / ETA, or no card at all.
 
@@ -95,7 +94,6 @@ gmeter_separate=0
 route_separate=0
 show_gmeter=1
 show_fromto=1
-show_eta=1
 ```
 
 Keep comments on their own lines – a comment after a value would become part of the value.
@@ -106,7 +104,6 @@ HaulETA Simple is a native plugin for the official **SCS Telemetry SDK**. It onl
 
 | Telemetry | Used for |
 |---|---|
-| `truck.navigation.distance`, `truck.navigation.time`, `local.scale` | ETA, time and distance left, route progress |
 | `truck.navigation.speed.limit` | speed limit badge |
 | `game.time` | day / evening clock colour |
 | `truck.local.acceleration.linear` | G-meter |
