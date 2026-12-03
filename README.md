@@ -4,7 +4,7 @@
 
 **Version 0.1.10** · see [CHANGELOG.md](CHANGELOG.md) (from 0.1.8 on the plugin uses the same 0.x.y numbers; earlier builds were shown as 1.x, e.g. "HaulETA Simple 1.7" = 0.1.7)
 
-HaulETA Simple shows the information you need on the road in one compact, modern panel: the speed limit and the G-forces your cargo (or your passengers) feel. It reacts to your headlights and indicators with a back-lit edge glow, comes with a dark and a light theme, lets you pull parts of the panel out as separate elements, and speaks six languages.
+HaulETA Simple shows the information you need on the road in one compact, modern panel: the speed limit and the G-forces your cargo (or your passengers) feel. It reacts to your headlights and indicators with a back-lit edge glow, comes with a dark and a light theme, lets you pull the G-meter out as a separate card, and speaks six languages.
 
 > Built with **Claude (Anthropic)** — the plugin's code, design, textures pipeline and documentation were created in a collaboration with Claude.
 
@@ -21,7 +21,7 @@ HaulETA Simple shows the information you need on the road in one compact, modern
 | **Headlight glow** | The panel edge glows faint white with parking lights, brighter white with low beam and blue with high beam. |
 | **Indicator glow** | The left or right side of the panel pulses amber in step with your blinker (both sides for hazard lights). |
 | **Themes** | *Dark (carbon)*: carbon fibre and brushed metal. *Light*: white paper card with soft shadow, violet accents and a violet frame around the G-meter face. |
-| **Detachable elements** | Show the G-meter and/or a route card (from → to, company names, time left) as separate panels anywhere on screen; the main panel gets shorter. |
+| **Detachable elements** | Show the G-meter as a separate card anywhere on screen; the main panel gets shorter. |
 | **Show / hide** | Switch the G-meter on and off; the panel adapts. |
 | **km/h or mph** | Speed limit in kilometres or miles. |
 | **Languages** | English (default), Magyar, Русский, Türkçe, Deutsch, Polski. |
@@ -65,10 +65,8 @@ A minimalist yellow-and-black window, drawn entirely by the plugin. Drag it by i
 - **Language** – English, Magyar, Русский, Türkçe, Deutsch, Polski (a new install starts in English)
 - **Units** – Kilometres per hour · km/h, or Miles per hour · mph (speed limit)
 - **Show** – G-meter – can be switched off
-- **Separate elements** – G-meter as a separate element; route card (from → to, time left) as a separate element
+- **Separate elements** – G-meter as a separate element
 - **Preview** – the speed limit in the chosen units, live
-
-With the route card separate, it adapts to what is shown: from → to with the time left, only from → to, only the time left / ETA, or no card at all.
 
 Every panel is always kept inside the game window. Settings are stored in
 `%LOCALAPPDATA%\HaulETA-Simple\settings.ini`:
@@ -90,16 +88,14 @@ units=kmh
 ; separate: 1 = shown as a separate element / show: 0 = hidden
 [layout]
 gmeter_separate=0
-route_separate=0
 show_gmeter=1
-show_fromto=1
 ```
 
 Keep comments on their own lines – a comment after a value would become part of the value.
 
 ## How it works
 
-HaulETA Simple is a native plugin for the official **SCS Telemetry SDK**. It only reads telemetry and never changes the truck or game state. It uses, among others:
+HaulETA Simple is a native plugin for the official **SCS Telemetry SDK**. It only reads telemetry and never changes the truck or game state. It subscribes to these channels:
 
 | Telemetry | Used for |
 |---|---|
@@ -107,7 +103,6 @@ HaulETA Simple is a native plugin for the official **SCS Telemetry SDK**. It onl
 | `truck.local.acceleration.linear` | G-meter |
 | `truck.light.parking`, `truck.light.beam.low`, `truck.light.beam.high` | headlight glow |
 | `truck.light.lblinker`, `truck.light.rblinker` | indicator glow |
-| job configuration `source.city`, `source.company`, `destination.city`, `destination.company` | route card |
 
 The overlay is a set of layered Windows windows drawn with GDI into 32-bit bitmaps (anti-aliased signed-distance shapes, per-pixel alpha via `UpdateLayeredWindow`).
 
@@ -121,6 +116,14 @@ Requirements: **Visual Studio** with the *Desktop development with C++* workload
 
 The result is `build\HaulETA.dll`. `Build.ps1` compiles the textures in `assets\` into the DLL as resources.
 
+Run the test target with:
+
+```powershell
+.\Test.ps1
+```
+
+`Test.ps1` compiles `tests\HaulETA.tests.cpp` against the same source and runs the doctest cases; a non-zero exit code means a failure. The doctest header is vendored in `tests\doctest\`.
+
 Only if you change the textures or their sizes, regenerate the assets first:
 
 ```powershell
@@ -131,6 +134,7 @@ Only if you change the textures or their sizes, regenerate the assets first:
 |---|---|
 | `HaulETA.cpp` | the whole plugin |
 | `HaulETA.rc` | texture resources |
+| `tests\` | doctest target and the vendored doctest header |
 | `assets\` | textures at their exact on-screen sizes |
 | `textures_src\` | original texture maps |
 | `scs_sdk_include\` | SCS Telemetry SDK headers |
