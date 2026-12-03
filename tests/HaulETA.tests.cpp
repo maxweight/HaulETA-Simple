@@ -417,6 +417,20 @@ TEST_CASE("g meter holds the peak for its window and then decays") {
     CHECK(meter.Read().peak == doctest::Approx(0.90));
 }
 
+TEST_CASE("g meter measures the peak window on the wall clock across one long interval") {
+    GMeter meter;
+    const double target = 9.80665;
+    meter.Advance(Vec2{0.0f, static_cast<float>(target)}, 0.0);
+    REQUIRE(meter.Read().peak == doctest::Approx(1.0));
+
+    meter.Advance(Vec2{0.0f, 0.0f}, 0.6);
+    CHECK(meter.Read().peak == doctest::Approx(1.0));
+
+    meter.Advance(Vec2{0.0f, 0.0f}, 4.5);
+    CHECK(meter.Read().peak == doctest::Approx(0.95));
+    CHECK(meter.Read().peak >= meter.Read().magnitude);
+}
+
 TEST_CASE("g meter trail reads oldest to newest and drops the oldest at capacity") {
     GMeter meter;
     for (int step = 1; step <= 24; ++step) meter.Advance(Vec2{step * 9.80665f, 0.0f}, 0.0);

@@ -63,23 +63,23 @@ private:
     double bodyGx = 0.0;
     double bodyGz = 0.0;
     double peak = 0.0;
-    double peakSeconds = 0.0;
-    double clockSeconds = 0.0;
+    double peakWallSeconds = 0.0;
+    double wallClockSeconds = 0.0;
     std::vector<Vec2> trail;
 };
 
 void GMeter::Advance(std::optional<Vec2> vehicleBodyAcceleration, double wallSeconds) {
-    const double elapsed = std::max(wallSeconds, 0.0);
-    clockSeconds += elapsed;
+    const double wallStep = std::max(wallSeconds, 0.0);
+    wallClockSeconds += wallStep;
     if (!vehicleBodyAcceleration) {
         Clear();
         return;
     }
-    const double dt = std::min(elapsed, 0.5);
+    const double step = std::min(wallStep, 0.5);
     available = true;
     const double bodyGx = vehicleBodyAcceleration->x / kGravity;
     const double bodyGz = vehicleBodyAcceleration->z / kGravity;
-    const double k = dt > 0.0 ? 1.0 - std::exp(-dt / kGSmoothingSeconds) : 1.0;
+    const double k = step > 0.0 ? 1.0 - std::exp(-step / kGSmoothingSeconds) : 1.0;
     this->bodyGx += (bodyGx - this->bodyGx) * k;
     this->bodyGz += (bodyGz - this->bodyGz) * k;
 
@@ -89,9 +89,9 @@ void GMeter::Advance(std::optional<Vec2> vehicleBodyAcceleration, double wallSec
 
     if (magnitude >= peak) {
         peak = magnitude;
-        peakSeconds = clockSeconds;
-    } else if (clockSeconds - peakSeconds > kGPeakHoldSeconds) {
-        peak = std::max(magnitude, peak - dt * 0.1);
+        peakWallSeconds = wallClockSeconds;
+    } else if (wallClockSeconds - peakWallSeconds > kGPeakHoldSeconds) {
+        peak = std::max(magnitude, peak - step * 0.1);
     }
 }
 
@@ -111,7 +111,7 @@ void GMeter::Clear() {
     bodyGx = 0.0;
     bodyGz = 0.0;
     peak = 0.0;
-    peakSeconds = 0.0;
+    peakWallSeconds = 0.0;
     trail.clear();
 }
 
