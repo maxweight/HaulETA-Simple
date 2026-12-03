@@ -30,8 +30,7 @@
 
 namespace {
 constexpr double kTurnRadians = 6.28318530717958647692;
-constexpr double kMotionTimeoutSeconds = 0.25;
-}
+constexpr double kMotionTimeoutSeconds = 0.25;}
 
 struct Vec2 {
     float x = 0.0f;
@@ -62,6 +61,25 @@ struct TelemetrySnapshot {
     std::optional<Vec2> acceleration;
 };
 
+class VehicleBodyAcceleration {
+public:
+    std::optional<Vec2> Step(const MotionFrame& frame);
+    void Reset();
+
+private:
+    struct Mat3 {
+        double m[3][3];
+    };
+
+    static double WrapTurns(double turns);
+    static Mat3 Multiply(const Mat3& left, const Mat3& right);
+    static Mat3 Transpose(const Mat3& value);
+    static Mat3 OrientationMatrix(const Orientation& orientation);
+    static Vec3 Rotate(const Mat3& matrix, const Vec3& vector);
+
+    std::optional<MotionFrame> previous;
+};
+
 struct ScsApi {
     scs_telemetry_register_for_channel_t registerForChannel = nullptr;
     scs_telemetry_register_for_event_t registerForEvent = nullptr;
@@ -86,6 +104,7 @@ private:
     mutable std::mutex mutex;
     TelemetrySnapshot snapshot;
     std::atomic<bool> driverActive{false};
+    VehicleBodyAcceleration vehicleBodyAcceleration;
     MotionFrame pendingFrame;
 };
 
@@ -2057,6 +2076,78 @@ void StopWindow() {
 }
 }
 
+double VehicleBodyAcceleration::WrapTurns(double turns) { return turns - std::floor(turns); }
+
+VehicleBodyAcceleration::Mat3 VehicleBodyAcceleration::Multiply(const Mat3& left, const Mat3& right) {
+    Mat3 result{};
+    for (int row = 0; row < 3; ++row)
+        for (int column = 0; column < 3; ++column) {
+            double sum = 0.0;
+            for (int k = 0; k < 3; ++k) sum += left.m[row][k] * right.m[k][column];
+            result.m[row][column] = sum;
+        }
+    return result;
+}
+
+VehicleBodyAcceleration::Mat3 VehicleBodyAcceleration::Transpose(const Mat3& value) {
+    Mat3 result{};
+    for (int row = 0; row < 3; ++row)
+        for (int column = 0; column < 3; ++column) result.m[row][column] = value.m[column][row];
+    return result;
+}
+
+VehicleBodyAcceleration::Mat3 VehicleBodyAcceleration::OrientationMatrix(const Orientation& orientation) {
+    const double heading = kTurnRadians * WrapTurns(static_cast<double>(orientation.heading));
+    const double pitch = kTurnRadians * static_cast<double>(orientation.pitch);
+    const double roll = kTurnRadians * static_cast<double>(orientation.roll);
+    const double ch = std::cos(heading), sh = std::sin(heading);
+    const double cp = std::cos(pitch), sp = std::sin(pitch);
+    const double cr = std::cos(roll), sr = std::sin(roll);
+    const Mat3 yaw{ {{ch, 0.0, sh}, {0.0, 1.0, 0.0}, {-sh, 0.0, ch}} };
+    const Mat3 pitchRotation{ {{1.0, 0.0, 0.0}, {0.0, cp, -sp}, {0.0, sp, cp}} };
+    const Mat3 rollRotation{ {{cr, -sr, 0.0}, {sr, cr, 0.0}, {0.0, 0.0, 1.0}} };
+    return Multiply(Multiply(yaw, pitchRotation), rollRotation);
+}
+
+Vec3 VehicleBodyAcceleration::Rotate(const Mat3& matrix, const Vec3& vector) {
+    const double components[3] = {vector.x, vector.y, vector.z};
+    double result[3] = {0.0, 0.0, 0.0};
+    for (int row = 0; row < 3; ++row)
+        for (int column = 0; column < 3; ++column) result[row] += matrix.m[row][column] * components[column];
+    return Vec3{static_cast<float>(result[0]), static_cast<float>(result[1]), static_cast<float>(result[2])};
+}
+
+std::optional<Vec2> VehicleBodyAcceleration::Step(const MotionFrame& frame) {
+    if (!frame.bodyVelocity || !frame.orientation) return std::nullopt;
+    if (frame.timerRestart) {
+        previous.reset();
+        return std::nullopt;
+    }
+    if (previous && frame.physicsMicroseconds <= previous->physicsMicroseconds) {
+        previous.reset();
+        return std::nullopt;
+    }
+    std::optional<Vec2> reading;
+    if (previous) {
+        const double interval = (frame.physicsMicroseconds - previous->physicsMicroseconds) / 1000000.0;
+        if (interval > kMotionTimeoutSeconds) {
+            previous.reset();
+            return std::nullopt;
+        }
+        const Mat3 rotation = Multiply(Transpose(OrientationMatrix(*frame.orientation)),
+            OrientationMatrix(*previous->orientation));
+        const Vec3 earlier = Rotate(rotation, *previous->bodyVelocity);
+        reading = Vec2{static_cast<float>((frame.bodyVelocity->x - earlier.x) / interval),
+            static_cast<float>((frame.bodyVelocity->z - earlier.z) / interval)};
+    }
+    previous = frame;
+    return reading;
+}
+
+void VehicleBodyAcceleration::Reset() {
+    previous.reset();
+}
+
 bool Telemetry::Register(const ScsApi& api) {
     if (!api.registerForChannel || !api.registerForEvent) return false;
     bool registered = true;
@@ -2118,7 +2209,12 @@ void Telemetry::SetOrientation(std::optional<Orientation> orientation) {
 }
 
 void Telemetry::EndMotionFrame() {
+    const MotionFrame frame = pendingFrame;
     pendingFrame = MotionFrame{};
+    const std::optional<Vec2> acceleration = vehicleBodyAcceleration.Step(frame);
+    if (!acceleration) return;
+    std::lock_guard<std::mutex> lock(mutex);
+    snapshot.acceleration = acceleration;
 }
 
 void Telemetry::Reset() {
@@ -2126,6 +2222,7 @@ void Telemetry::Reset() {
         std::lock_guard<std::mutex> lock(mutex);
         snapshot = TelemetrySnapshot{};
     }
+    vehicleBodyAcceleration.Reset();
     pendingFrame = MotionFrame{};
     driverActive = false;
 }

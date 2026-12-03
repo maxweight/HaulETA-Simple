@@ -16,6 +16,7 @@ struct ChannelCall {
 struct EventCall {
     scs_event_t event = 0;
     scs_telemetry_event_callback_t callback = nullptr;
+    scs_context_t context = nullptr;
 };
 
 struct FakeScsApi;
@@ -62,9 +63,9 @@ SCSAPI_RESULT SCSAPIFUNC FakeRegisterForChannel(const scs_string_t name, const s
 }
 
 SCSAPI_RESULT SCSAPIFUNC FakeRegisterForEvent(const scs_event_t event,
-    const scs_telemetry_event_callback_t callback, const scs_context_t) {
+    const scs_telemetry_event_callback_t callback, const scs_context_t context) {
     if (!g_fakeApi) return SCS_RESULT_generic_error;
-    g_fakeApi->events.push_back(EventCall{event, callback});
+    g_fakeApi->events.push_back(EventCall{event, callback, context});
     return g_fakeApi->rejectEvents ? SCS_RESULT_not_found : SCS_RESULT_ok;
 }
 
@@ -102,7 +103,7 @@ void Publish(const ChannelCall& channel, const scs_value_t* value) {
 void PublishEvent(const FakeScsApi& fake, scs_event_t event) {
     const EventCall* entry = fake.FindEvent(event);
     if (!entry || !entry->callback) return;
-    entry->callback(entry->event, nullptr, nullptr);
+    entry->callback(entry->event, nullptr, entry->context);
 }
 
 const ChannelCall* ArrangeChannel(FakeScsApi& fake, const std::string& name) {
@@ -110,6 +111,103 @@ const ChannelCall* ArrangeChannel(FakeScsApi& fake, const std::string& name) {
     g_telemetry.Reset();
     if (!g_telemetry.Register(fake.Value())) return nullptr;
     return fake.FindChannel(name);
+}
+
+bool ArrangeMotion(FakeScsApi& fake) {
+    g_fakeApi = &fake;
+    g_telemetry.Reset();
+    return g_telemetry.Register(fake.Value());
+}
+
+struct MotionStep {
+    scs_timestamp_t physicsMicroseconds = 0;
+    bool timerRestart = false;
+    bool hasVelocity = true;
+    Vec3 velocity{0.0f, 0.0f, 0.0f};
+    bool hasOrientation = true;
+    Orientation orientation{0.0f, 0.0f, 0.0f};
+
+    MotionStep At(scs_timestamp_t microseconds) const {
+        MotionStep copy = *this;
+        copy.physicsMicroseconds = microseconds;
+        return copy;
+    }
+    MotionStep Moving(float x, float y, float z) const {
+        MotionStep copy = *this;
+        copy.velocity = Vec3{x, y, z};
+        return copy;
+    }
+    MotionStep Turned(float heading) const {
+        MotionStep copy = *this;
+        copy.orientation.heading = heading;
+        return copy;
+    }
+    MotionStep Rolled(float pitch, float roll) const {
+        MotionStep copy = *this;
+        copy.orientation.pitch = pitch;
+        copy.orientation.roll = roll;
+        return copy;
+    }
+    MotionStep Restarted() const {
+        MotionStep copy = *this;
+        copy.timerRestart = true;
+        return copy;
+    }
+    MotionStep WithoutVelocity() const {
+        MotionStep copy = *this;
+        copy.hasVelocity = false;
+        return copy;
+    }
+    MotionStep WithoutOrientation() const {
+        MotionStep copy = *this;
+        copy.hasOrientation = false;
+        return copy;
+    }
+};
+
+scs_value_t FVectorValue(const Vec3& vector) {
+    scs_value_t result{};
+    result.type = SCS_VALUE_TYPE_fvector;
+    result.value_fvector.x = vector.x;
+    result.value_fvector.y = vector.y;
+    result.value_fvector.z = vector.z;
+    return result;
+}
+
+scs_value_t DPlacementValue(const Orientation& orientation) {
+    scs_value_t result{};
+    result.type = SCS_VALUE_TYPE_dplacement;
+    result.value_dplacement.position.x = 0.0;
+    result.value_dplacement.position.y = 0.0;
+    result.value_dplacement.position.z = 0.0;
+    result.value_dplacement.orientation.heading = orientation.heading;
+    result.value_dplacement.orientation.pitch = orientation.pitch;
+    result.value_dplacement.orientation.roll = orientation.roll;
+    return result;
+}
+
+void PublishEvent(const FakeScsApi& fake, scs_event_t event, const void* eventInfo) {
+    const EventCall* entry = fake.FindEvent(event);
+    if (!entry || !entry->callback) return;
+    entry->callback(entry->event, eventInfo, entry->context);
+}
+
+void DriveFrame(FakeScsApi& fake, const MotionStep& step) {
+    scs_telemetry_frame_start_t start{};
+    start.flags = step.timerRestart ? SCS_TELEMETRY_FRAME_START_FLAG_timer_restart : 0;
+    start.paused_simulation_time = step.physicsMicroseconds;
+    PublishEvent(fake, SCS_TELEMETRY_EVENT_frame_start, &start);
+    const ChannelCall* velocity = fake.FindChannel("truck.local.velocity.linear");
+    const ChannelCall* placement = fake.FindChannel("truck.world.placement");
+    if (velocity) {
+        const scs_value_t value = FVectorValue(step.velocity);
+        Publish(*velocity, step.hasVelocity ? &value : nullptr);
+    }
+    if (placement) {
+        const scs_value_t value = DPlacementValue(step.orientation);
+        Publish(*placement, step.hasOrientation ? &value : nullptr);
+    }
+    PublishEvent(fake, SCS_TELEMETRY_EVENT_frame_end);
 }
 
 }
@@ -267,4 +365,19 @@ TEST_CASE("registration failure") {
     CHECK_FALSE(g_telemetry.Register(fake.Value()));
     CHECK(fake.logLines.size() == 4);
     for (const std::string& line : fake.logLines) CHECK(line.find("unavailable") != std::string::npos);
+}
+
+TEST_CASE("first motion frame has no acceleration") {
+    FakeScsApi fake;
+    REQUIRE(ArrangeMotion(fake));
+    DriveFrame(fake, MotionStep{}.At(1000));
+    CHECK_FALSE(g_telemetry.Read().acceleration.has_value());
+}
+
+TEST_CASE("second complete motion frame has acceleration") {
+    FakeScsApi fake;
+    REQUIRE(ArrangeMotion(fake));
+    DriveFrame(fake, MotionStep{}.At(1000));
+    DriveFrame(fake, MotionStep{}.At(2000));
+    CHECK(g_telemetry.Read().acceleration.has_value());
 }
