@@ -280,17 +280,6 @@ std::atomic<bool> g_parkingLights{false};
 std::atomic<bool> g_lowBeam{false};
 std::atomic<bool> g_highBeam{false};
 
-struct JobInfo {
-    bool active = false;
-    std::wstring sourceCity, sourceCompany, destinationCity, destinationCompany;
-};
-std::mutex g_jobMutex;
-JobInfo g_job;
-
-JobInfo ReadJob() {
-    std::lock_guard<std::mutex> lock(g_jobMutex);
-    return g_job;
-}
 std::atomic<bool> g_running{false};
 std::atomic<bool> g_onFoot{false};
 std::atomic<double> g_initialDistance{0.0};
@@ -579,37 +568,6 @@ void StoreDistance(const scs_string_t, const scs_u32_t, const scs_value_t* value
     g_routeMeters = std::optional<double>{distance};
     g_distanceMeters = std::optional<float>{static_cast<float>(distance)};
     StartTripIfMoving(std::abs(g_speedMps.load()));
-}
-
-void SCSAPIFUNC OnTelemetryEvent(const scs_event_t event, const void* eventInfo, const scs_context_t) {
-    FlushPendingWarnings();
-    if (event == SCS_TELEMETRY_EVENT_configuration && eventInfo) {
-        const auto* configuration = static_cast<const scs_telemetry_configuration_t*>(eventInfo);
-        if (configuration->id && std::strcmp(configuration->id, SCS_TELEMETRY_CONFIG_job) == 0) {
-            auto widen = [](const char* text) {
-                std::wstring result;
-                if (!text || !*text) return result;
-                const int length = MultiByteToWideChar(CP_UTF8, 0, text, -1, nullptr, 0);
-                if (length <= 1) return result;
-                result.resize(static_cast<size_t>(length) - 1);
-                MultiByteToWideChar(CP_UTF8, 0, text, -1, result.data(), length);
-                return result;
-            };
-            JobInfo job;
-            for (const scs_named_value_t* attribute = configuration->attributes; attribute && attribute->name; ++attribute) {
-                job.active = true;
-                if (attribute->value.type != SCS_VALUE_TYPE_string) continue;
-                const char* text = attribute->value.value_string.value;
-                if (std::strcmp(attribute->name, SCS_TELEMETRY_CONFIG_ATTRIBUTE_source_city) == 0) job.sourceCity = widen(text);
-                else if (std::strcmp(attribute->name, SCS_TELEMETRY_CONFIG_ATTRIBUTE_source_company) == 0) job.sourceCompany = widen(text);
-                else if (std::strcmp(attribute->name, SCS_TELEMETRY_CONFIG_ATTRIBUTE_destination_city) == 0) job.destinationCity = widen(text);
-                else if (std::strcmp(attribute->name, SCS_TELEMETRY_CONFIG_ATTRIBUTE_destination_company) == 0) job.destinationCompany = widen(text);
-            }
-            std::lock_guard<std::mutex> lock(g_jobMutex);
-            g_job = std::move(job);
-            return;
-        }
-    }
 }
 
 double EstimateRemainingRealSeconds() {
@@ -2376,10 +2334,6 @@ extern "C" __declspec(dllexport) SCSAPI_RESULT scs_telemetry_init(
 
     g_telemetry.Register({p->register_for_channel, p->register_for_event, p->common.log});
 
-    const auto configurationResult = p->register_for_event(SCS_TELEMETRY_EVENT_configuration, OnTelemetryEvent, nullptr);
-    if (configurationResult != SCS_RESULT_ok)
-        warn("HaulETA: truck configuration is unavailable; the fuel gauge may not show a level.");
-
     const ChannelRegistration channels[] = {
         {SCS_TELEMETRY_TRUCK_CHANNEL_navigation_distance, SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_no_value,
             StoreDistance, "HaulETA: GPS route distance channel is unavailable."},
@@ -2432,6 +2386,4 @@ extern "C" __declspec(dllexport) SCSAPI_VOID scs_telemetry_shutdown(void) {
     g_lowBeam = false;
     g_highBeam = false;
     g_telemetry.Reset();
-    std::lock_guard<std::mutex> lock(g_jobMutex);
-    g_job = JobInfo{};
 }
