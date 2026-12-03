@@ -9,3 +9,15 @@ _Avoid_: data layer, telemetry feed
 **TelemetrySnapshot**:
 One consistent set of driving readings taken at one moment, in SI units, where a reading the game has not reported is absent rather than zero.
 _Avoid_: telemetry frame, sample, payload
+
+**VehicleBodyAcceleration**:
+The vehicle's acceleration in body axes, in m/s², including the centripetal term `truck.local.acceleration.linear` omits.
+_Avoid_: g-force, accel, derived value, acceleration channel
+
+**MotionFrame**:
+One physics frame's readings — body velocity in m/s, orientation as Euler angles in SDK unit range, and the frame's physics timestamp — where a reading the game did not report is absent rather than zero.
+_Avoid_: sample, packet
+
+**Physics timestamp**:
+The game's physics clock expressed as a microsecond timestamp: `scs_telemetry_frame_start_t::paused_simulation_time`, carried on every `MotionFrame`; it stops while the simulation is paused.
+_Avoid_: physics time, simulation time, render time, wall clock
