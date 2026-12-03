@@ -49,7 +49,7 @@
 
 - G-meter for the Coaches DLC: a new column at the right end with a round brushed-metal dial. A dot shows the force the passengers feel (sideways and forward/back, 0.5 g at the edge) with a short fading trail; next to it the current value and a peak that is held for 5 s and then sinks slowly.
 - Comfort colours for passengers: green under 0.15 g, amber under 0.30 g, red above.
-- Uses the game's linear acceleration reading, smoothed and updated about 20 times a second; the rest of the panel is reused between updates, so it stays light on the CPU.
+- Uses the truck.local.acceleration.linear telemetry channel, smoothed and updated about 20 times a second; the rest of the panel is reused between updates, so it stays light on the CPU.
 - The panel is now 788 × 104 px (was 672 × 104) and the window 816 × 132 px. The textures were re-sized from the same CC0 sources: carbon background 788 × 104, glow diffuser 816 × 132 and a new 62 × 62 brushed-metal bezel for the G-meter.
 - The panel is always kept inside the game window: a position saved near the right edge for the narrower panel is shifted left on screen instead of being cut off.
 - The panel position is now saved only when you move it (Ctrl+F11), so a temporary on-screen shift never overwrites the saved position.

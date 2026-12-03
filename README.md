@@ -96,7 +96,7 @@ HaulETA Simple is a native plugin for the official **SCS Telemetry SDK**. It onl
 | Telemetry | Used for |
 |---|---|
 | `truck.navigation.speed.limit` | speed limit badge |
-| `truck.local.velocity.linear`, `truck.world.placement` | G-meter |
+| `truck.local.acceleration.linear` | G-meter |
 | `truck.light.parking`, `truck.light.beam.low`, `truck.light.beam.high` | headlight glow |
 | `truck.light.lblinker`, `truck.light.rblinker` | indicator glow |
 
