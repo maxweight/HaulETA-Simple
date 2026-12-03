@@ -4,7 +4,7 @@
 
 **Version 0.1.10** · see [CHANGELOG.md](CHANGELOG.md) (from 0.1.8 on the plugin uses the same 0.x.y numbers; earlier builds were shown as 1.x, e.g. "HaulETA Simple 1.7" = 0.1.7)
 
-HaulETA Simple shows the information you need on the road in one compact, modern panel: when you will arrive, how far you have come, the speed limit, your fuel, when you need to rest, the local time and the G-forces your cargo (or your passengers) feel. It reacts to your headlights and indicators with a back-lit edge glow, comes with a dark and a light theme, lets you pull parts of the panel out as separate elements, and speaks six languages.
+HaulETA Simple shows the information you need on the road in one compact, modern panel: when you will arrive, how far you have come, the speed limit, when you need to rest, the local time and the G-forces your cargo (or your passengers) feel. It reacts to your headlights and indicators with a back-lit edge glow, comes with a dark and a light theme, lets you pull parts of the panel out as separate elements, and speaks six languages.
 
 > Built with **Claude (Anthropic)** — the plugin's code, design, textures pipeline and documentation were created in a collaboration with Claude.
 
@@ -18,7 +18,6 @@ HaulETA Simple shows the information you need on the road in one compact, modern
 |---|---|
 | **Route & ETA** | Departure time, estimated real-world arrival time, time and distance left, and a route progress bar. |
 | **Speed limit** | Current speed limit from the GPS as a road-sign style badge. |
-| **Analog fuel gauge** | E – 1/2 – F dial with a needle; the scale fills up to the current level (accent colour, amber under a quarter, red in the reserve zone). |
 | **Fatigue** | A figure that drains as your next rest approaches (green / amber / red) and a live countdown in in-game hours:minutes. |
 | **Local time** | Large digits, blue by day and green in the in-game evening. |
 | **G-meter** | Round dial with the force felt by the driver and passengers (sideways and forward/back), a short trail, the current value and a held peak, coloured by passenger comfort — made with the Coaches DLC in mind. |
@@ -113,7 +112,6 @@ HaulETA Simple is a native plugin for the official **SCS Telemetry SDK**. It onl
 |---|---|
 | `truck.navigation.distance`, `truck.navigation.time`, `local.scale` | ETA, time and distance left, route progress |
 | `truck.navigation.speed.limit` | speed limit badge |
-| `truck.fuel.amount` + truck configuration `fuel.capacity` | fuel gauge |
 | `rest.stop` | fatigue figure and rest countdown |
 | `game.time` | day / evening clock colour |
 | `truck.local.acceleration.linear` | G-meter |

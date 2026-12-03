@@ -19,7 +19,7 @@ $resource = Join-Path $outDir 'HaulETA.res'
 $object = Join-Path $outDir 'HaulETA.obj'
 $include = Join-Path $root 'scs_sdk_include'
 $output = Join-Path $outDir 'HaulETA.dll'
-foreach ($asset in 'carbon_788x104.bmp', 'metal_76x64.bmp', 'metal_120x42.bmp', 'diffuser_816x132.bmp', 'metal_62x62.bmp', 'paper_788x104.bmp') {
+foreach ($asset in 'carbon_788x104.bmp', 'metal_120x42.bmp', 'diffuser_816x132.bmp', 'metal_62x62.bmp', 'paper_788x104.bmp') {
     if (-not (Test-Path -LiteralPath (Join-Path $root "assets\$asset"))) { throw "Missing assets\$asset - run Prepare-Textures.ps1 first." }
 }
 $rc = 'rc.exe /nologo /fo "{0}" "{1}"' -f $resource, $resourceScript
