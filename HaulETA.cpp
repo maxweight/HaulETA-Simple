@@ -53,7 +53,7 @@ constexpr int kGTrailLength = 24;
 
 class GMeter {
 public:
-    void Advance(std::optional<Vec2> vehicleBodyAcceleration, double wallSeconds);
+    void Advance(std::optional<Vec2> bodyAcceleration, double wallSeconds);
     GForceReading Read() const;
 
 private:
@@ -68,24 +68,24 @@ private:
     std::vector<Vec2> trail;
 };
 
-void GMeter::Advance(std::optional<Vec2> vehicleBodyAcceleration, double wallSeconds) {
+void GMeter::Advance(std::optional<Vec2> bodyAcceleration, double wallSeconds) {
     const double wallStep = std::max(wallSeconds, 0.0);
     wallClockSeconds += wallStep;
-    if (!vehicleBodyAcceleration) {
+    if (!bodyAcceleration) {
         Clear();
         return;
     }
     const double step = std::min(wallStep, 0.5);
     available = true;
-    const double bodyGx = vehicleBodyAcceleration->x / kGravity;
-    const double bodyGz = vehicleBodyAcceleration->z / kGravity;
-    const double k = step > 0.0 ? 1.0 - std::exp(-step / kGSmoothingSeconds) : 1.0;
-    this->bodyGx += (bodyGx - this->bodyGx) * k;
-    this->bodyGz += (bodyGz - this->bodyGz) * k;
+    const double targetX = bodyAcceleration->x / kGravity;
+    const double targetZ = bodyAcceleration->z / kGravity;
+    const double blend = step > 0.0 ? 1.0 - std::exp(-step / kGSmoothingSeconds) : 1.0;
+    bodyGx += (targetX - bodyGx) * blend;
+    bodyGz += (targetZ - bodyGz) * blend;
 
-    const double magnitude = std::hypot(this->bodyGx, this->bodyGz);
+    const double magnitude = std::hypot(bodyGx, bodyGz);
     if (trail.size() == static_cast<size_t>(kGTrailLength)) trail.erase(trail.begin());
-    trail.push_back(Vec2{static_cast<float>(this->bodyGx), static_cast<float>(this->bodyGz)});
+    trail.push_back(Vec2{static_cast<float>(bodyGx), static_cast<float>(bodyGz)});
 
     if (magnitude >= peak) {
         peak = magnitude;
@@ -1052,6 +1052,8 @@ void UpdateGMeter(std::optional<Vec2> acceleration) {
     g_gmeter.Advance(acceleration, dt);
 }
 
+double DialRightAxis(double bodyRight) { return -bodyRight; }
+
 void GDialPoint(double right, double forward, double& x, double& y) {
     const double scale = (kGFaceRadius - 4.0) / kGFullScale;
     double dx = right * scale, dy = -forward * scale;
@@ -1104,17 +1106,17 @@ void DrawGMeterDial(HDC dc) {
 void DrawGMeterDynamic(HDC dc, const GForceReading& reading) {
     const bool available = reading.available;
     if (available) {
-        const int capacity = static_cast<int>(reading.trail.size());
-        for (int index = 0; index < capacity - 1; ++index) {
+        const int sampleCount = static_cast<int>(reading.trail.size());
+        for (int index = 0; index < sampleCount - 1; ++index) {
             const Vec2& sample = reading.trail[static_cast<size_t>(index)];
             double x = 0.0, y = 0.0;
-            GDialPoint(-sample.x, sample.z, x, y);
-            const double age = static_cast<double>(capacity - 1 - index) / kGTrailLength;
+            GDialPoint(DialRightAxis(sample.x), sample.z, x, y);
+            const double age = static_cast<double>(sampleCount - 1 - index) / kGTrailLength;
             FillShape(x - 3, y - 3, x + 3, y + 3, [=](double px, double py) { return SdCircle(px, py, x, y, 1.6); },
                 Solid(g_pal.accent), 0.45 * (1.0 - age));
         }
         double x = 0.0, y = 0.0;
-        GDialPoint(-reading.bodyG.x, reading.bodyG.z, x, y);
+        GDialPoint(DialRightAxis(reading.bodyG.x), reading.bodyG.z, x, y);
         const Rgb color = GComfortColor(reading.magnitude);
         FillShape(x - 9, y - 9, x + 9, y + 9, [=](double px, double py) { return SdCircle(px, py, x, y, 4.5); },
             Solid(color), 0.35, 4.0);
