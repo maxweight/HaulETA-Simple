@@ -2119,11 +2119,7 @@ Vec3 VehicleBodyAcceleration::Rotate(const Mat3& matrix, const Vec3& vector) {
 
 std::optional<Vec2> VehicleBodyAcceleration::Step(const MotionFrame& frame) {
     if (!frame.bodyVelocity || !frame.orientation) return std::nullopt;
-    if (frame.timerRestart) {
-        previous.reset();
-        return std::nullopt;
-    }
-    if (previous && frame.physicsMicroseconds <= previous->physicsMicroseconds) {
+    if (frame.timerRestart || (previous && frame.physicsMicroseconds <= previous->physicsMicroseconds)) {
         previous.reset();
         return std::nullopt;
     }
@@ -2212,7 +2208,6 @@ void Telemetry::EndMotionFrame() {
     const MotionFrame frame = pendingFrame;
     pendingFrame = MotionFrame{};
     const std::optional<Vec2> acceleration = vehicleBodyAcceleration.Step(frame);
-    if (!acceleration) return;
     std::lock_guard<std::mutex> lock(mutex);
     snapshot.acceleration = acceleration;
 }

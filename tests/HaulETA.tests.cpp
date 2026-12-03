@@ -381,3 +381,88 @@ TEST_CASE("second complete motion frame has acceleration") {
     DriveFrame(fake, MotionStep{}.At(2000));
     CHECK(g_telemetry.Read().acceleration.has_value());
 }
+
+TEST_CASE("a motion frame without orientation has no acceleration") {
+    FakeScsApi fake;
+    REQUIRE(ArrangeMotion(fake));
+    DriveFrame(fake, MotionStep{}.At(1000));
+    DriveFrame(fake, MotionStep{}.At(2000).WithoutOrientation());
+    CHECK_FALSE(g_telemetry.Read().acceleration.has_value());
+}
+
+TEST_CASE("a motion frame without body velocity has no acceleration") {
+    FakeScsApi fake;
+    REQUIRE(ArrangeMotion(fake));
+    DriveFrame(fake, MotionStep{}.At(1000));
+    DriveFrame(fake, MotionStep{}.At(2000).WithoutVelocity());
+    CHECK_FALSE(g_telemetry.Read().acceleration.has_value());
+}
+
+TEST_CASE("a gap between complete motion frames widens the measured interval") {
+    FakeScsApi fake;
+    REQUIRE(ArrangeMotion(fake));
+    DriveFrame(fake, MotionStep{}.At(1000000).Moving(0.0f, 0.0f, 0.0f));
+    DriveFrame(fake, MotionStep{}.At(1100000).WithoutOrientation());
+    DriveFrame(fake, MotionStep{}.At(1200000).Moving(4.0f, 0.0f, 0.0f));
+    const TelemetrySnapshot snapshot = g_telemetry.Read();
+    REQUIRE(snapshot.acceleration.has_value());
+    CHECK(snapshot.acceleration->x == doctest::Approx(20.0f));
+    CHECK(snapshot.acceleration->z == doctest::Approx(0.0f));
+}
+
+TEST_CASE("the restart flag yields no acceleration and rebases the pair") {
+    FakeScsApi fake;
+    REQUIRE(ArrangeMotion(fake));
+    DriveFrame(fake, MotionStep{}.At(1000000).Moving(1.0f, 0.0f, 0.0f));
+    DriveFrame(fake, MotionStep{}.At(1100000).Moving(2.0f, 0.0f, 0.0f));
+    REQUIRE(g_telemetry.Read().acceleration.has_value());
+
+    DriveFrame(fake, MotionStep{}.At(1100000).Moving(3.0f, 0.0f, 0.0f).Restarted());
+    CHECK_FALSE(g_telemetry.Read().acceleration.has_value());
+
+    DriveFrame(fake, MotionStep{}.At(1200000).Moving(4.0f, 0.0f, 0.0f));
+    CHECK_FALSE(g_telemetry.Read().acceleration.has_value());
+
+    DriveFrame(fake, MotionStep{}.At(1300000).Moving(5.0f, 0.0f, 0.0f));
+    const TelemetrySnapshot snapshot = g_telemetry.Read();
+    REQUIRE(snapshot.acceleration.has_value());
+    CHECK(snapshot.acceleration->x == doctest::Approx(10.0f));
+}
+
+TEST_CASE("a non-increasing physics timestamp yields no acceleration") {
+    FakeScsApi fake;
+    REQUIRE(ArrangeMotion(fake));
+    DriveFrame(fake, MotionStep{}.At(2000000).Moving(1.0f, 0.0f, 0.0f));
+    DriveFrame(fake, MotionStep{}.At(2000000).Moving(2.0f, 0.0f, 0.0f));
+    CHECK_FALSE(g_telemetry.Read().acceleration.has_value());
+
+    DriveFrame(fake, MotionStep{}.At(1000000).Moving(3.0f, 0.0f, 0.0f));
+    CHECK_FALSE(g_telemetry.Read().acceleration.has_value());
+
+    DriveFrame(fake, MotionStep{}.At(2000000).Moving(4.0f, 0.0f, 0.0f));
+    CHECK_FALSE(g_telemetry.Read().acceleration.has_value());
+
+    DriveFrame(fake, MotionStep{}.At(2100000).Moving(5.0f, 0.0f, 0.0f));
+    CHECK_FALSE(g_telemetry.Read().acceleration.has_value());
+
+    DriveFrame(fake, MotionStep{}.At(2200000).Moving(6.0f, 0.0f, 0.0f));
+    const TelemetrySnapshot snapshot = g_telemetry.Read();
+    REQUIRE(snapshot.acceleration.has_value());
+    CHECK(snapshot.acceleration->x == doctest::Approx(10.0f));
+}
+
+TEST_CASE("an interval above the timeout yields no acceleration") {
+    FakeScsApi fake;
+    REQUIRE(ArrangeMotion(fake));
+    DriveFrame(fake, MotionStep{}.At(1000000).Moving(1.0f, 0.0f, 0.0f));
+    DriveFrame(fake, MotionStep{}.At(1260000).Moving(2.0f, 0.0f, 0.0f));
+    CHECK_FALSE(g_telemetry.Read().acceleration.has_value());
+
+    DriveFrame(fake, MotionStep{}.At(1270000).Moving(3.0f, 0.0f, 0.0f));
+    CHECK_FALSE(g_telemetry.Read().acceleration.has_value());
+
+    DriveFrame(fake, MotionStep{}.At(1370000).Moving(4.0f, 0.0f, 0.0f));
+    const TelemetrySnapshot snapshot = g_telemetry.Read();
+    REQUIRE(snapshot.acceleration.has_value());
+    CHECK(snapshot.acceleration->x == doctest::Approx(10.0f));
+}
