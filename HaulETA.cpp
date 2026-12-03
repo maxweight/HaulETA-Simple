@@ -3,8 +3,6 @@
 #include <windows.h>
 #include <windowsx.h>
 #include <dwmapi.h>
-#include <commctrl.h>
-#include <uxtheme.h>
 #include <shlobj.h>
 
 #include <algorithm>
@@ -13,8 +11,6 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
-#include <cstring>
-#include <ctime>
 #include <cwchar>
 #include <optional>
 #include <string>
@@ -134,33 +130,16 @@ constexpr int kPaperTextureId = 106;
 
 struct UiText {
     const wchar_t* languageName;
-    const wchar_t* departure;
-    const wchar_t* estimatedArrival;
-    const wchar_t* timeLeftPrefix;
-    const wchar_t* fuel;
-    const wchar_t* localTime;
     const wchar_t* gForce;
     const wchar_t* peak;
     const wchar_t* kmh;
-    const wchar_t* waitingForRoute;
-    const wchar_t* hotkeysBothBusy;
-    const wchar_t* hotkeyMoveBusy;
-    const wchar_t* hotkeySettingsBusy;
-    const wchar_t* from;
-    const wchar_t* to;
-    const wchar_t* noJob;
-    const wchar_t* arrivalPrefix;
-    const wchar_t* timeLeft;
-    const wchar_t* hoursMinutes;
     const wchar_t* transparencyTitle;
-    const wchar_t* allPanels;
     const wchar_t* background;
     const wchar_t* language;
     const wchar_t* themeDark;
     const wchar_t* themeLight;
     const wchar_t* separateTitle;
     const wchar_t* gMeterSeparate;
-    const wchar_t* routeSeparate;
     const wchar_t* moveHint;
     const wchar_t* settingsTitle;
     const wchar_t* units;
@@ -169,73 +148,47 @@ struct UiText {
     const wchar_t* mph;
     const wchar_t* showTitle;
     const wchar_t* showGMeter;
-    const wchar_t* showFromTo;
-    const wchar_t* showEta;
     const wchar_t* preview;
     const wchar_t* done;
 };
 
 constexpr UiText kTexts[] = {
     {L"English",
-        L"DEPARTURE", L"EST. ARRIVAL", L"Time left: ", L"FUEL", L"LOCAL TIME",
-        L"G-FORCE", L"MAX", L"km/h", L"Waiting for a GPS route",
-        L"Ctrl+F11 and Ctrl+F12 in use (other program)", L"Ctrl+F11 in use (other program)", L"Ctrl+F12 in use (other program)",
-        L"FROM", L"TO", L"No active job", L"arrival ", L"TIME LEFT", L"HRS:MIN",
-        L"Window transparency", L"All panels", L"Background", L"Language", L"Dark (carbon)", L"Light",
-        L"Separate elements", L"G-meter as a separate element", L"Route separate: from → to, time left",
-        L"Move: Ctrl+F11, then drag with the mouse", L"Settings",
+        L"G-FORCE", L"MAX", L"km/h", L"Window transparency",
+        L"Background", L"Language", L"Dark (carbon)", L"Light",
+        L"Separate elements", L"G-meter as a separate element", L"Move: Ctrl+F11, then drag with the mouse", L"Settings",
         L"Units", L"Kilometres per hour · km/h", L"Miles per hour · mph", L"mph",
-        L"Show", L"G-meter", L"From → to (route card)", L"Time left and ETA", L"Preview", L"Done"},
+        L"Show", L"G-meter", L"Preview", L"Done"},
     {L"Magyar",
-        L"INDULÁS", L"BECSÜLT ÉRKEZÉS", L"Hátralévő idő: ", L"ÜZEMANYAG", L"HELYI IDŐ",
-        L"G-ERŐ", L"MAX", L"km/h", L"Várakozás GPS-útvonalra",
-        L"Ctrl+F11 és Ctrl+F12 foglalt (másik program)", L"Ctrl+F11 foglalt (másik program)", L"Ctrl+F12 foglalt (másik program)",
-        L"HONNAN", L"HOVÁ", L"Nincs aktív fuvar", L"érkezés ", L"HÁTRALÉVŐ", L"ÓRA:PERC",
-        L"Ablak átlátszósága", L"Minden panel", L"Háttér", L"Nyelv", L"Sötét (karbon)", L"Világos",
-        L"Külön elemek", L"G-méter külön elemként", L"Útvonal külön: honnan → hová, hátralévő idő",
-        L"Áthelyezés: Ctrl+F11, majd húzd az egérrel", L"Beállítások",
+        L"G-ERŐ", L"MAX", L"km/h", L"Ablak átlátszósága",
+        L"Háttér", L"Nyelv", L"Sötét (karbon)", L"Világos",
+        L"Külön elemek", L"G-méter külön elemként", L"Áthelyezés: Ctrl+F11, majd húzd az egérrel", L"Beállítások",
         L"Mértékegység", L"Kilométer per óra · km/h", L"Mérföld per óra · mph", L"mph",
-        L"Megjelenítés", L"G-méter", L"Honnan → hová (útvonal-kártya)", L"Hátralévő idő és ETA", L"Előnézet", L"Kész"},
+        L"Megjelenítés", L"G-méter", L"Előnézet", L"Kész"},
     {L"Русский",
-        L"ВЫЕЗД", L"ОЖИД. ПРИБЫТИЕ", L"Осталось: ", L"ТОПЛИВО", L"МЕСТНОЕ ВРЕМЯ",
-        L"ПЕРЕГРУЗКА", L"МАКС", L"км/ч", L"Ожидание GPS-маршрута",
-        L"Ctrl+F11 и Ctrl+F12 заняты (другая программа)", L"Ctrl+F11 занят (другая программа)", L"Ctrl+F12 занят (другая программа)",
-        L"ОТКУДА", L"КУДА", L"Нет активного заказа", L"прибытие ", L"ОСТАЛОСЬ", L"Ч:МИН",
-        L"Прозрачность окна", L"Все панели", L"Фон", L"Язык", L"Тёмный (карбон)", L"Светлый",
-        L"Отдельные элементы", L"G-метр отдельным элементом", L"Маршрут отдельно: откуда → куда, остаток времени",
-        L"Перемещение: Ctrl+F11, затем перетащите мышью", L"Настройки",
+        L"ПЕРЕГРУЗКА", L"МАКС", L"км/ч", L"Прозрачность окна",
+        L"Фон", L"Язык", L"Тёмный (карбон)", L"Светлый",
+        L"Отдельные элементы", L"G-метр отдельным элементом", L"Перемещение: Ctrl+F11, затем перетащите мышью", L"Настройки",
         L"Единицы", L"Километры в час · км/ч", L"Мили в час · миль/ч", L"миль/ч",
-        L"Показывать", L"G-метр", L"Откуда → куда (карточка маршрута)", L"Остаток времени и ETA", L"Предпросмотр", L"Готово"},
+        L"Показывать", L"G-метр", L"Предпросмотр", L"Готово"},
     {L"Türkçe",
-        L"KALKIŞ", L"TAHMİNİ VARIŞ", L"Kalan süre: ", L"YAKIT", L"YEREL SAAT",
-        L"G-KUVVETİ", L"MAKS", L"km/s", L"GPS rotası bekleniyor",
-        L"Ctrl+F11 ve Ctrl+F12 kullanımda (başka program)", L"Ctrl+F11 kullanımda (başka program)", L"Ctrl+F12 kullanımda (başka program)",
-        L"NEREDEN", L"NEREYE", L"Aktif iş yok", L"varış ", L"KALAN", L"SA:DK",
-        L"Pencere saydamlığı", L"Tüm paneller", L"Arka plan", L"Dil", L"Koyu (karbon)", L"Açık",
-        L"Ayrı öğeler", L"G-metre ayrı öğe olarak", L"Rota ayrı: nereden → nereye, kalan süre",
-        L"Taşıma: Ctrl+F11, ardından fareyle sürükleyin", L"Ayarlar",
+        L"G-KUVVETİ", L"MAKS", L"km/s", L"Pencere saydamlığı",
+        L"Arka plan", L"Dil", L"Koyu (karbon)", L"Açık",
+        L"Ayrı öğeler", L"G-metre ayrı öğe olarak", L"Taşıma: Ctrl+F11, ardından fareyle sürükleyin", L"Ayarlar",
         L"Birimler", L"Kilometre/saat · km/s", L"Mil/saat · mph", L"mph",
-        L"Göster", L"G-metre", L"Nereden → nereye (rota kartı)", L"Kalan süre ve ETA", L"Önizleme", L"Tamam"},
+        L"Göster", L"G-metre", L"Önizleme", L"Tamam"},
     {L"Deutsch",
-        L"ABFAHRT", L"ANKUNFT (CA.)", L"Restzeit: ", L"KRAFTSTOFF", L"ORTSZEIT",
-        L"G-KRAFT", L"MAX", L"km/h", L"Warte auf GPS-Route",
-        L"Strg+F11 und Strg+F12 belegt (anderes Programm)", L"Strg+F11 belegt (anderes Programm)", L"Strg+F12 belegt (anderes Programm)",
-        L"VON", L"NACH", L"Kein aktiver Auftrag", L"Ankunft ", L"RESTZEIT", L"STD:MIN",
-        L"Fenstertransparenz", L"Alle Panels", L"Hintergrund", L"Sprache", L"Dunkel (Carbon)", L"Hell",
-        L"Separate Elemente", L"G-Meter als separates Element", L"Route separat: von → nach, Restzeit",
-        L"Verschieben: Strg+F11, dann mit der Maus ziehen", L"Einstellungen",
+        L"G-KRAFT", L"MAX", L"km/h", L"Fenstertransparenz",
+        L"Hintergrund", L"Sprache", L"Dunkel (Carbon)", L"Hell",
+        L"Separate Elemente", L"G-Meter als separates Element", L"Verschieben: Strg+F11, dann mit der Maus ziehen", L"Einstellungen",
         L"Einheiten", L"Kilometer pro Stunde · km/h", L"Meilen pro Stunde · mph", L"mph",
-        L"Anzeigen", L"G-Meter", L"Von → nach (Routenkarte)", L"Restzeit und ETA", L"Vorschau", L"Fertig"},
+        L"Anzeigen", L"G-Meter", L"Vorschau", L"Fertig"},
     {L"Polski",
-        L"WYJAZD", L"SZAC. PRZYJAZD", L"Pozostały czas: ", L"PALIWO", L"CZAS LOKALNY",
-        L"SIŁA G", L"MAKS", L"km/h", L"Oczekiwanie na trasę GPS",
-        L"Ctrl+F11 i Ctrl+F12 zajęte (inny program)", L"Ctrl+F11 zajęty (inny program)", L"Ctrl+F12 zajęty (inny program)",
-        L"SKĄD", L"DOKĄD", L"Brak aktywnego zlecenia", L"przyjazd ", L"POZOSTAŁO", L"GODZ:MIN",
-        L"Przezroczystość okna", L"Wszystkie panele", L"Tło", L"Język", L"Ciemny (karbon)", L"Jasny",
-        L"Osobne elementy", L"G-metr jako osobny element", L"Trasa osobno: skąd → dokąd, pozostały czas",
-        L"Przenoszenie: Ctrl+F11, potem przeciągnij myszą", L"Ustawienia",
+        L"SIŁA G", L"MAKS", L"km/h", L"Przezroczystość okna",
+        L"Tło", L"Język", L"Ciemny (karbon)", L"Jasny",
+        L"Osobne elementy", L"G-metr jako osobny element", L"Przenoszenie: Ctrl+F11, potem przeciągnij myszą", L"Ustawienia",
         L"Jednostki", L"Kilometry na godzinę · km/h", L"Mile na godzinę · mph", L"mph",
-        L"Pokaż", L"G-metr", L"Skąd → dokąd (karta trasy)", L"Pozostały czas i ETA", L"Podgląd", L"Gotowe"},
+        L"Pokaż", L"G-metr", L"Podgląd", L"Gotowe"},
 };
 constexpr int kLanguageCount = static_cast<int>(sizeof(kTexts) / sizeof(kTexts[0]));
 constexpr const wchar_t* kLanguageCodes[] = {L"en", L"hu", L"ru", L"tr", L"de", L"pl"};
@@ -407,15 +360,6 @@ void PresentAll(bool rebuild = true, bool gMeterOnly = false);
 
 void ApplyWindowTransparency() {
     PresentAll();
-}
-
-void FlushPendingWarnings() {
-    if (!g_log || !g_hotkeyWarningPending.exchange(false)) return;
-    const int failures = g_hotkeyFailures.load();
-    if (failures & kHotkeyMoveFailed)
-        g_log(SCS_LOG_TYPE_warning, "HaulETA: Ctrl+F11 is already used by another program; panel moving is unavailable.");
-    if (failures & kHotkeyOpacityFailed)
-        g_log(SCS_LOG_TYPE_warning, "HaulETA: Ctrl+F12 is already used by another program; the transparency slider is unavailable.");
 }
 
 struct ChannelRegistration {
