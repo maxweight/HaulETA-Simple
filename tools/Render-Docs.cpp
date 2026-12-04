@@ -101,15 +101,11 @@ void SeedDemoGMeter(GMeter& meter) {
 }
 
 void RenderSurfaceSample(const TelemetrySnapshot& snapshot, const GMeter& meter, bool light,
-    bool separate, double lightWhite, double lightBlue, double glowLeft, double glowRight,
+    bool separate, const GlowLevels& glow,
     std::vector<uint32_t>& out, int outW, int outH, int x, int y) {
     g_pal = light ? kLightPalette : kDarkPalette;
     g_gmeterSeparate = separate;
     g_showGMeter = true;
-    g_lightWhite = lightWhite;
-    g_lightBlue = lightBlue;
-    g_glowLeft = glowLeft;
-    g_glowRight = glowRight;
     g_background = BuildBackground(kPanelWidth);
     g_mainSurface = Surface{};
     g_gSurface = Surface{};
@@ -121,13 +117,13 @@ void RenderSurfaceSample(const TelemetrySnapshot& snapshot, const GMeter& meter,
         DrawGMeterDynamic(g_canvas.dc, meter.Read());
     }
     AssembleMainPanel();
-    FinishSurface(g_mainSurface);
+    FinishSurface(g_mainSurface, glow);
     ComposeSurface(g_mainSurface);
     BlitPremultiplied(out, outW, outH, g_mainSurface.frame.pixels,
         g_mainSurface.windowWidth, g_mainSurface.windowHeight, x, y);
     if (separate) {
         CopyColumns(g_gSurface, kGCardLeft, kPanelWidth, 0);
-        FinishSurface(g_gSurface);
+        FinishSurface(g_gSurface, glow);
         ComposeSurface(g_gSurface);
         const int gx = x + g_mainSurface.width + kCardGap;
         BlitPremultiplied(out, outW, outH, g_gSurface.frame.pixels,
@@ -161,14 +157,14 @@ int wmain(int argc, wchar_t** argv) {
     std::vector<uint32_t> preview;
     FillCheckerboard(preview, kPreviewW, kPreviewH);
 
-    RenderSurfaceSample(snapshot, demoMeter, false, false, kLowBeamGlow, 0.0, 0.0, 0.0,
+    RenderSurfaceSample(snapshot, demoMeter, false, false, GlowLevels{kLowBeamGlow, 0.0, 0.0, 0.0},
         preview, kPreviewW, kPreviewH, 18, 12);
-    RenderSurfaceSample(snapshot, demoMeter, true, false, 0.0, 0.0, 0.0, 0.0,
+    RenderSurfaceSample(snapshot, demoMeter, true, false, GlowLevels{},
         preview, kPreviewW, kPreviewH, 18, 148);
 
-    RenderSurfaceSample(snapshot, demoMeter, false, true, 0.0, kHighBeamGlow, 0.0, 0.85,
+    RenderSurfaceSample(snapshot, demoMeter, false, true, GlowLevels{0.0, kHighBeamGlow, 0.0, 0.85},
         preview, kPreviewW, kPreviewH, 250, 12);
-    RenderSurfaceSample(snapshot, demoMeter, true, true, 0.0, 0.0, 0.0, 0.0,
+    RenderSurfaceSample(snapshot, demoMeter, true, true, GlowLevels{},
         preview, kPreviewW, kPreviewH, 250, 148);
 
     const bool previewOk = SavePng(argv[1], kPreviewW, kPreviewH, preview);
