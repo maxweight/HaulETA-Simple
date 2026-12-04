@@ -1,5 +1,14 @@
 # HaulETA Simple changelog
 
+## 0.2.0-beta.1
+
+- Independent customized fork of `Sosan992/HaulETA-Simple` maintained at `maxweight/HaulETA-Simple`, without following upstream releases.
+- Focused the overlay on the speed-limit badge and G-meter (188 × 104 px combined panel, or 72 × 104 px when the G-meter is detached or hidden), removing the route/ETA column, detachable route card, fuel gauge, fatigue figure, and local clock.
+- Replaced `truck.local.acceleration.linear` with `VehicleBodyAcceleration` computed inside `Telemetry` from consecutive `MotionFrame` samples (`truck.local.velocity.linear`, `truck.world.placement` orientation, and `frame_start` / `frame_end` physics timestamps) so centripetal acceleration during turns is included.
+- Added a dedicated `GMeter` model driven by the 50 ms wall-clock timer for smoothing, fading trail, and peak hold.
+- Updated the `Ctrl+F12` settings window to a single speed-limit preview tile and G-meter layout controls, and renamed the `[transparency]` key in `settings.ini` to `slider`.
+- Added unit tests via vendored doctest v2.5.3 (`Test.ps1`), comment enforcement (`Check-Comments.ps1`), and an off-screen documentation screenshot renderer (`Render-Docs.ps1`).
+
 ## 0.1.10
 
 - New settings window (Ctrl+F12) in a minimalist yellow-and-black look, drawn entirely by the plugin: black window with a yellow accent bar, capital grey labels, yellow slider, custom drop-downs (the open list marks the chosen entry in yellow with a tick), yellow checkboxes and a yellow "Done" button. Two columns; drag it by its header, close it with ×, Done or Esc. It stays above the panels while open.
