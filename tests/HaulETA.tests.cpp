@@ -259,7 +259,8 @@ struct PlacementFlagsScope {
 }
 
 TEST_CASE("speed in display units") {
-    CHECK(SpeedInUnits(10.0) == doctest::Approx(36.0));
+    CHECK(SpeedInUnits(10.0, false) == doctest::Approx(36.0));
+    CHECK(SpeedInUnits(10.0, true) == doctest::Approx(22.369362921));
 }
 
 TEST_CASE("registration") {
