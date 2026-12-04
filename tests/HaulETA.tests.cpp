@@ -246,20 +246,11 @@ void DriveFrame(FakeScsApi& fake, const MotionStep& step) {
     PublishEvent(fake, SCS_TELEMETRY_EVENT_frame_end);
 }
 
-struct PlacementFlagsScope {
-    bool showGMeter = g_showGMeter;
-    bool separate = g_gmeterSeparate;
-
-    ~PlacementFlagsScope() {
-        g_showGMeter = showGMeter;
-        g_gmeterSeparate = separate;
-    }
-};
-
 }
 
 TEST_CASE("speed in display units") {
-    CHECK(SpeedInUnits(10.0) == doctest::Approx(36.0));
+    CHECK(SpeedInUnits(10.0, false) == doctest::Approx(36.0));
+    CHECK(SpeedInUnits(10.0, true) == doctest::Approx(22.369362921));
 }
 
 TEST_CASE("registration") {
@@ -1049,23 +1040,544 @@ TEST_CASE("a sustained turn sampled in body axes reports a steady reading") {
     }
 }
 
-TEST_CASE("the panel is as wide as the readings it holds") {
-    const bool showGMeterBefore = g_showGMeter;
-    const bool separateBefore = g_gmeterSeparate;
-    {
-        const PlacementFlagsScope guard;
+namespace {
 
-        g_showGMeter = true;
-        g_gmeterSeparate = false;
-        CHECK(MainPanelWidth() == 188);
+void StepGlow(GlowState& state, const TelemetrySnapshot& snapshot, int steps) {
+    for (int step = 0; step < steps; ++step) state.Advance(snapshot, 0.1);
+}
 
-        g_gmeterSeparate = true;
-        CHECK(MainPanelWidth() == 72);
+}
 
-        g_gmeterSeparate = false;
-        g_showGMeter = false;
-        CHECK(MainPanelWidth() == 72);
+TEST_CASE("glow state lights only the strongest headlamp") {
+    TelemetrySnapshot snapshot;
+    snapshot.parkingLights = true;
+    GlowState state;
+    StepGlow(state, snapshot, 4);
+    CHECK(state.Levels().white == doctest::Approx(0.32));
+    CHECK(state.Levels().blue == doctest::Approx(0.0));
+
+    snapshot.lowBeam = true;
+    StepGlow(state, snapshot, 4);
+    CHECK(state.Levels().white == doctest::Approx(0.78));
+    CHECK(state.Levels().blue == doctest::Approx(0.0));
+
+    snapshot.highBeam = true;
+    StepGlow(state, snapshot, 4);
+    CHECK(state.Levels().white == doctest::Approx(0.0));
+    CHECK(state.Levels().blue == doctest::Approx(0.9));
+}
+
+TEST_CASE("glow state drives each blinker toward its own target") {
+    TelemetrySnapshot snapshot;
+    snapshot.leftBlinker = true;
+    GlowState state;
+    StepGlow(state, snapshot, 3);
+    CHECK(state.Levels().left == doctest::Approx(1.0));
+    CHECK(state.Levels().right == doctest::Approx(0.0));
+    CHECK(state.Settled(snapshot));
+
+    snapshot.leftBlinker = false;
+    snapshot.rightBlinker = true;
+    state.Advance(snapshot, 0.1);
+    CHECK(state.Levels().left > 0.0);
+    CHECK(state.Levels().left < 1.0);
+    CHECK(state.Levels().right == doctest::Approx(1.0));
+    CHECK_FALSE(state.Settled(snapshot));
+
+    StepGlow(state, snapshot, 3);
+    CHECK(state.Levels().left == doctest::Approx(0.0));
+    CHECK(state.Settled(snapshot));
+}
+
+TEST_CASE("glow state rises and falls in monotonic steps") {
+    TelemetrySnapshot lit;
+    lit.leftBlinker = true;
+    GlowState state;
+
+    state.Advance(lit, 0.02);
+    CHECK(state.Levels().left == doctest::Approx(0.33333333));
+
+    double previous = state.Levels().left;
+    for (int step = 0; step < 2; ++step) {
+        state.Advance(lit, 0.02);
+        CHECK(state.Levels().left > previous);
+        CHECK(state.Levels().left <= 1.0);
+        previous = state.Levels().left;
     }
-    CHECK(g_showGMeter == showGMeterBefore);
-    CHECK(g_gmeterSeparate == separateBefore);
+    CHECK(previous == doctest::Approx(1.0));
+
+    const TelemetrySnapshot dark;
+    state.Advance(dark, 0.02);
+    CHECK(state.Levels().left == doctest::Approx(0.90909091));
+
+    previous = state.Levels().left;
+    for (int step = 0; step < 4; ++step) {
+        state.Advance(dark, 0.02);
+        CHECK(state.Levels().left < previous);
+        CHECK(state.Levels().left >= 0.0);
+        previous = state.Levels().left;
+    }
+    CHECK(previous > 0.0);
+
+    StepGlow(state, dark, 3);
+    CHECK(state.Levels().left == doctest::Approx(0.0));
+}
+
+TEST_CASE("glow state clamps a frame to a tenth of a second") {
+    TelemetrySnapshot lowBeam;
+    lowBeam.lowBeam = true;
+    GlowState state;
+
+    state.Advance(lowBeam, 5.0);
+    CHECK(state.Levels().white == doctest::Approx(0.55555556));
+    CHECK_FALSE(state.Settled(lowBeam));
+
+    state.Advance(lowBeam, 5.0);
+    CHECK(state.Levels().white == doctest::Approx(0.78));
+
+    state.Advance(TelemetrySnapshot{}, -2.0);
+    CHECK(state.Levels().white == doctest::Approx(0.78));
+    CHECK_FALSE(state.Settled(TelemetrySnapshot{}));
+}
+
+TEST_CASE("glow state reports settled only when every channel is on target") {
+    GlowState state;
+    const TelemetrySnapshot dark;
+    CHECK(state.Settled(dark));
+
+    TelemetrySnapshot lit;
+    lit.leftBlinker = true;
+    lit.rightBlinker = true;
+    lit.highBeam = true;
+    state.Advance(lit, 0.1);
+    CHECK_FALSE(state.Settled(lit));
+
+    StepGlow(state, lit, 5);
+    CHECK(state.Settled(lit));
+    CHECK_FALSE(state.Settled(dark));
+
+    TelemetrySnapshot parking;
+    parking.parkingLights = true;
+    StepGlow(state, parking, 6);
+    CHECK(state.Settled(parking));
+    CHECK_FALSE(state.Settled(lit));
+}
+
+TEST_CASE("glow state resets every channel") {
+    TelemetrySnapshot lit;
+    lit.leftBlinker = true;
+    lit.rightBlinker = true;
+    lit.highBeam = true;
+    GlowState state;
+    StepGlow(state, lit, 6);
+    REQUIRE(state.Settled(lit));
+    REQUIRE(state.Levels().Active());
+
+    state.Reset();
+
+    const GlowLevels levels = state.Levels();
+    CHECK(levels.white == doctest::Approx(0.0));
+    CHECK(levels.blue == doctest::Approx(0.0));
+    CHECK(levels.left == doctest::Approx(0.0));
+    CHECK(levels.right == doctest::Approx(0.0));
+    CHECK_FALSE(levels.Active());
+    CHECK_FALSE(state.Settled(lit));
+    CHECK(state.Settled(TelemetrySnapshot{}));
+}
+
+TEST_CASE("a shape draws only into the target it is given") {
+    std::vector<uint32_t> first(6 * 5, 0);
+    std::vector<uint32_t> second(6 * 5, 0);
+    const PixelTarget firstTarget{first.data(), 6, 5};
+    const PixelTarget secondTarget{second.data(), 6, 5};
+
+    BlendPixel(firstTarget, 1, 1, Rgb{255, 0, 0}, 1.0);
+    CHECK(first[1 * 6 + 1] == Pack(Rgb{255, 0, 0}));
+    CHECK(std::count(second.begin(), second.end(), 0u) == static_cast<long>(second.size()));
+
+    FillShape(firstTarget, 3.0, 3.0, 5.0, 5.0,
+        [](double, double) { return -1.0; }, Solid(Rgb{0, 0, 255}));
+    CHECK(first[3 * 6 + 3] == Pack(Rgb{0, 0, 255}));
+    CHECK(std::count(second.begin(), second.end(), 0u) == static_cast<long>(second.size()));
+
+    FillShape(secondTarget, 0.0, 0.0, 2.0, 2.0,
+        [](double, double) { return -1.0; }, Solid(Rgb{0, 255, 0}));
+    CHECK(second[0] == Pack(Rgb{0, 255, 0}));
+    CHECK(first[0] == 0u);
+}
+
+TEST_CASE("a shape clips against the size of its target") {
+    std::vector<uint32_t> wide(3 * 41, 0xA5A5A5A5u);
+    const PixelTarget wideTarget{wide.data(), 3, 2};
+    FillShape(wideTarget, 0.0, 0.0, 40.0, 1.0,
+        [](double, double) { return -1.0; }, Solid(Rgb{0, 0, 255}));
+    CHECK(wide[0] == Pack(Rgb{0, 0, 255}));
+    CHECK(wide[2] == Pack(Rgb{0, 0, 255}));
+    CHECK(wide[3] == 0xA5A5A5A5u);
+    CHECK(wide[6] == 0xA5A5A5A5u);
+
+    std::vector<uint32_t> tall(3 * 41, 0xA5A5A5A5u);
+    const PixelTarget tallTarget{tall.data(), 3, 2};
+    FillShape(tallTarget, 0.0, 0.0, 1.0, 40.0,
+        [](double, double) { return -1.0; }, Solid(Rgb{0, 0, 255}));
+    CHECK(tall[0] == Pack(Rgb{0, 0, 255}));
+    CHECK(tall[3] == Pack(Rgb{0, 0, 255}));
+    CHECK(tall[1] == 0xA5A5A5A5u);
+    CHECK(tall[6] == 0xA5A5A5A5u);
+}
+
+TEST_CASE("the layout sizes the main panel and the g meter card") {
+    const MainPanelLayout combined(true, false);
+    CHECK(combined.MainWidth() == 188);
+    CHECK(combined.MainHeight() == 104);
+    CHECK(combined.MainWindowWidth() == 216);
+    CHECK(combined.MainWindowHeight() == 132);
+    CHECK(combined.CardWidth() == 114);
+    CHECK(combined.CardWindowWidth() == 142);
+    CHECK(combined.CardGap() == 24);
+    CHECK(combined.CardOffset() == 74);
+    CHECK(combined.GlowMargin() == 14);
+    CHECK_FALSE(combined.CardShown());
+
+    const MainPanelLayout separated(true, true);
+    CHECK(separated.MainWidth() == 72);
+    CHECK(separated.MainWindowWidth() == 100);
+    CHECK(separated.CardWidth() == 114);
+    CHECK(separated.CardShown());
+
+    const MainPanelLayout hidden(false, false);
+    CHECK(hidden.MainWidth() == 72);
+    CHECK_FALSE(hidden.CardShown());
+
+    const MainPanelLayout hiddenSeparated(false, true);
+    CHECK(hiddenSeparated.MainWidth() == 72);
+    CHECK_FALSE(hiddenSeparated.CardShown());
+}
+
+TEST_CASE("the compositor reports the frames it presents") {
+    MainPanelCompositor compositor;
+    MainPanelRequest request;
+
+    const PanelFrames combined = compositor.Render(request);
+    CHECK(combined.main.Active());
+    CHECK_FALSE(combined.gCard.Active());
+    CHECK(combined.main.PanelWidth() == 188);
+    CHECK(combined.main.PanelHeight() == 104);
+    CHECK(combined.main.WindowWidth() == 216);
+    CHECK(combined.main.WindowHeight() == 132);
+    CHECK(combined.main.Pixels() != nullptr);
+    CHECK(combined.main.Dc() != nullptr);
+    CHECK_FALSE(combined.gCard.Updated());
+
+    request.gMeterSeparate = true;
+    const PanelFrames separated = compositor.Render(request);
+    CHECK(separated.main.Active());
+    CHECK(separated.main.PanelWidth() == 72);
+    CHECK(separated.gCard.Active());
+    CHECK(separated.gCard.PanelWidth() == 114);
+    CHECK(separated.gCard.PanelHeight() == 104);
+    CHECK(separated.gCard.WindowWidth() == 142);
+    CHECK(separated.gCard.WindowHeight() == 132);
+    CHECK(separated.gCard.Pixels() != nullptr);
+    CHECK(separated.gCard.Dc() != nullptr);
+
+    request.gMeterSeparate = false;
+    request.showGMeter = false;
+    const PanelFrames hidden = compositor.Render(request);
+    CHECK(hidden.main.Active());
+    CHECK(hidden.main.PanelWidth() == 72);
+    CHECK_FALSE(hidden.gCard.Active());
+    CHECK_FALSE(hidden.gCard.Updated());
+}
+
+namespace {
+
+bool IsPremultiplied(const SurfaceFrame& frame) {
+    if (!frame.Pixels()) return false;
+    for (int y = 0; y < frame.WindowHeight(); ++y) {
+        for (int x = 0; x < frame.WindowWidth(); ++x) {
+            const uint32_t p = frame.Pixels()[static_cast<size_t>(y) * frame.WindowWidth() + x];
+            const uint32_t a = p >> 24;
+            if (((p >> 16) & 255) > a || ((p >> 8) & 255) > a || (p & 255) > a) return false;
+        }
+    }
+    return true;
+}
+
+uint32_t WindowPixel(const SurfaceFrame& frame, int x, int y) {
+    return frame.Pixels()[static_cast<size_t>(y) * frame.WindowWidth() + x];
+}
+
+struct MarginCounts {
+    int visible = 0;
+    int tinted = 0;
+};
+
+MarginCounts CountMarginPixels(const SurfaceFrame& frame, int margin) {
+    MarginCounts counts;
+    for (int y = 0; y < frame.WindowHeight(); ++y) {
+        for (int x = 0; x < frame.WindowWidth(); ++x) {
+            const bool outside = x < margin || y < margin ||
+                x >= margin + frame.PanelWidth() || y >= margin + frame.PanelHeight();
+            if (!outside) continue;
+            const uint32_t p = WindowPixel(frame, x, y);
+            const int alpha = static_cast<int>(p >> 24);
+            if (alpha > 0) ++counts.visible;
+            if (alpha > 0 && static_cast<int>((p >> 16) & 255) > static_cast<int>(p & 255) + 20) ++counts.tinted;
+        }
+    }
+    return counts;
+}
+
+int RegionVisiblePixels(const SurfaceFrame& frame, int left, int top, int right, int bottom, int& widest) {
+    int visible = 0;
+    for (int y = top; y < bottom; ++y) {
+        for (int x = left; x < right; ++x) {
+            const int alpha = static_cast<int>(WindowPixel(frame, x, y) >> 24);
+            if (alpha > 0) ++visible;
+            widest = std::max(widest, alpha);
+        }
+    }
+    return visible;
+}
+
+}
+
+TEST_CASE("every composited pixel stays premultiplied") {
+    MainPanelCompositor compositor;
+    MainPanelRequest request;
+
+    const PanelFrames combined = compositor.Render(request);
+    CHECK(IsPremultiplied(combined.main));
+    CHECK((WindowPixel(combined.main, 14 + 94, 14 + 52) >> 24) == 255u);
+
+    request.lightTheme = true;
+    const PanelFrames light = compositor.Render(request);
+    CHECK(IsPremultiplied(light.main));
+    CHECK((WindowPixel(light.main, 14 + 94, 14 + 52) >> 24) == 255u);
+
+    request.lightTheme = false;
+    request.gMeterSeparate = true;
+    request.gForce.available = true;
+    request.gForce.bodyG = Vec2{-0.4f, 0.2f};
+    request.gForce.magnitude = 0.45;
+    request.gForce.peak = 0.6;
+    request.gForce.trail = {Vec2{0.0f, 0.0f}, Vec2{-0.4f, 0.2f}};
+    const PanelFrames separated = compositor.Render(request);
+    CHECK(IsPremultiplied(separated.main));
+    CHECK(IsPremultiplied(separated.gCard));
+    CHECK((WindowPixel(separated.main, 14 + 36, 14 + 52) >> 24) == 255u);
+    CHECK((WindowPixel(separated.gCard, 14 + 57, 14 + 52) >> 24) == 255u);
+
+    request.showGMeter = false;
+    const PanelFrames hidden = compositor.Render(request);
+    CHECK(IsPremultiplied(hidden.main));
+    CHECK((WindowPixel(hidden.main, 14 + 36, 14 + 52) >> 24) == 255u);
+}
+
+TEST_CASE("repeated composition does not compound premultiplication") {
+    MainPanelCompositor compositor;
+    MainPanelRequest request;
+    request.gForce.available = true;
+    request.gForce.bodyG = Vec2{0.3f, -0.2f};
+    request.gForce.magnitude = 0.36;
+    request.gForce.peak = 0.5;
+    request.gForce.trail = {Vec2{0.0f, 0.0f}, Vec2{0.3f, -0.2f}};
+    request.glow = GlowLevels{0.4, 0.0, 0.0, 0.6};
+
+    const PanelFrames first = compositor.Render(request);
+    std::vector<uint32_t> before(first.main.Pixels(),
+        first.main.Pixels() + static_cast<size_t>(first.main.WindowWidth()) * first.main.WindowHeight());
+    const PanelFrames second = compositor.Render(request);
+    CHECK(std::equal(before.begin(), before.end(), second.main.Pixels()));
+    CHECK(IsPremultiplied(second.main));
+
+    request.gMeterSeparate = true;
+    const PanelFrames third = compositor.Render(request);
+    std::vector<uint32_t> cardBefore(third.gCard.Pixels(),
+        third.gCard.Pixels() + static_cast<size_t>(third.gCard.WindowWidth()) * third.gCard.WindowHeight());
+    const PanelFrames fourth = compositor.Render(request);
+    CHECK(std::equal(cardBefore.begin(), cardBefore.end(), fourth.gCard.Pixels()));
+    CHECK(IsPremultiplied(fourth.gCard));
+}
+
+TEST_CASE("the panel glow tints the outer margin only while it is lit") {
+    MainPanelCompositor compositor;
+    MainPanelRequest request;
+    const PanelFrames dark = compositor.Render(request);
+    CHECK(CountMarginPixels(dark.main, 14).visible == 0);
+
+    request.glow = GlowLevels{0.0, 0.0, 1.0, 0.0};
+    const PanelFrames lit = compositor.Render(request);
+    const MarginCounts margins = CountMarginPixels(lit.main, 14);
+    CHECK(margins.visible > 0);
+    CHECK(margins.tinted > 0);
+
+    request.glow = GlowLevels{};
+    const PanelFrames unlit = compositor.Render(request);
+    CHECK(CountMarginPixels(unlit.main, 14).visible == 0);
+}
+
+TEST_CASE("drag mode marks the panel rim with the accent colour") {
+    MainPanelCompositor compositor;
+    MainPanelRequest request;
+    const PanelFrames still = compositor.Render(request);
+    const uint32_t stillTop = WindowPixel(still.main, 14 + 94, 14);
+    const uint32_t stillRight = WindowPixel(still.main, 14 + 187, 14 + 52);
+    request.dragMode = true;
+    const PanelFrames dragging = compositor.Render(request);
+
+    const uint32_t dragTop = WindowPixel(dragging.main, 14 + 94, 14);
+    const uint32_t dragRight = WindowPixel(dragging.main, 14 + 187, 14 + 52);
+    const int stillTopBlue = static_cast<int>(stillTop & 255);
+    const int stillTopRed = static_cast<int>((stillTop >> 16) & 255);
+    const int dragTopBlue = static_cast<int>(dragTop & 255);
+    const int dragTopRed = static_cast<int>((dragTop >> 16) & 255);
+    CHECK(dragTopBlue - dragTopRed > stillTopBlue - stillTopRed + 60);
+
+    const int stillRightBlue = static_cast<int>(stillRight & 255);
+    const int stillRightRed = static_cast<int>((stillRight >> 16) & 255);
+    const int dragRightBlue = static_cast<int>(dragRight & 255);
+    const int dragRightRed = static_cast<int>((dragRight >> 16) & 255);
+    CHECK(dragRightBlue - dragRightRed > stillRightBlue - stillRightRed + 40);
+}
+
+TEST_CASE("a light theme panel casts a shadow below the panel") {
+    MainPanelCompositor compositor;
+    MainPanelRequest request;
+    request.lightTheme = true;
+    const PanelFrames light = compositor.Render(request);
+    int widest = 0;
+    const int shaded = RegionVisiblePixels(light.main, 0, 14 + 104, light.main.WindowWidth(), 14 + 104 + 14, widest);
+    CHECK(shaded > 0);
+    CHECK(widest < 255);
+
+    request.lightTheme = false;
+    const PanelFrames dark = compositor.Render(request);
+    int darkWidest = 0;
+    const int unshaded = RegionVisiblePixels(dark.main, 0, 14 + 104, dark.main.WindowWidth(), 14 + 104 + 14, darkWidest);
+    CHECK(unshaded == 0);
+}
+
+TEST_CASE("the separated card updates only for a new g force reading") {
+    MainPanelCompositor compositor;
+    MainPanelRequest request;
+    request.gMeterSeparate = true;
+    request.gForce.available = true;
+    request.gForce.magnitude = 0.2;
+    request.gForce.peak = 0.3;
+    request.gForce.trail = {Vec2{0.1f, 0.0f}};
+
+    const PanelFrames first = compositor.Render(request);
+    CHECK(first.main.Updated());
+    CHECK(first.gCard.Updated());
+
+    const PanelFrames repeat = compositor.Render(request);
+    CHECK_FALSE(repeat.main.Updated());
+    CHECK_FALSE(repeat.gCard.Updated());
+
+    request.gForce.magnitude = 0.35;
+    request.gForce.trail.push_back(Vec2{0.2f, 0.1f});
+    const PanelFrames reading = compositor.Render(request);
+    CHECK_FALSE(reading.main.Updated());
+    CHECK(reading.gCard.Updated());
+
+    request.useMph = true;
+    const PanelFrames units = compositor.Render(request);
+    CHECK(units.main.Updated());
+    CHECK(units.gCard.Updated());
+
+    const PanelFrames settled = compositor.Render(request);
+    CHECK_FALSE(settled.main.Updated());
+    CHECK_FALSE(settled.gCard.Updated());
+
+    request.glow = GlowLevels{0.0, 0.0, 0.4, 0.0};
+    const PanelFrames glow = compositor.Render(request);
+    CHECK(glow.main.Updated());
+    CHECK(glow.gCard.Updated());
+    CHECK(glow.main.Active());
+    CHECK(glow.gCard.Active());
+
+    request.glow = GlowLevels{};
+    const PanelFrames unlit = compositor.Render(request);
+    CHECK(unlit.main.Updated());
+    CHECK(unlit.gCard.Updated());
+    CHECK(unlit.main.Active());
+    CHECK(unlit.gCard.Active());
+
+    request.glow = GlowLevels{0.0, 0.0, 0.4, 0.0};
+    const PanelFrames relit = compositor.Render(request);
+    CHECK(relit.main.Updated());
+    CHECK(relit.gCard.Updated());
+    CHECK(relit.main.Active());
+    CHECK(relit.gCard.Active());
+
+    request.speedLimitMps = 25.0f;
+    const PanelFrames limit = compositor.Render(request);
+    CHECK(limit.main.Updated());
+    CHECK(limit.gCard.Updated());
+
+    request.lightTheme = true;
+    const PanelFrames theme = compositor.Render(request);
+    CHECK(theme.main.Updated());
+    CHECK(theme.gCard.Updated());
+}
+
+TEST_CASE("a separated reading change leaves the main panel frame untouched") {
+    MainPanelCompositor compositor;
+    MainPanelRequest request;
+    request.gMeterSeparate = true;
+    request.gForce.available = true;
+    request.gForce.bodyG = Vec2{-0.3f, 0.1f};
+    request.gForce.magnitude = 0.32;
+    request.gForce.peak = 0.4;
+    request.gForce.trail = {Vec2{0.0f, 0.0f}, Vec2{-0.3f, 0.1f}};
+
+    const PanelFrames first = compositor.Render(request);
+    CHECK(first.main.Updated());
+    CHECK(first.gCard.Updated());
+    const std::vector<uint32_t> mainPixels(first.main.Pixels(),
+        first.main.Pixels() + static_cast<size_t>(first.main.WindowWidth()) * first.main.WindowHeight());
+
+    request.gForce.magnitude = 0.41;
+    request.gForce.trail.push_back(Vec2{-0.35f, 0.12f});
+    const PanelFrames reading = compositor.Render(request);
+    CHECK_FALSE(reading.main.Updated());
+    CHECK(reading.gCard.Updated());
+    CHECK(std::equal(mainPixels.begin(), mainPixels.end(), reading.main.Pixels()));
+
+    const PanelFrames replay = compositor.Render(request);
+    CHECK_FALSE(replay.main.Updated());
+    CHECK_FALSE(replay.gCard.Updated());
+    CHECK(std::equal(mainPixels.begin(), mainPixels.end(), replay.main.Pixels()));
+}
+
+TEST_CASE("the combined panel updates for a new g force reading") {
+    MainPanelCompositor compositor;
+    MainPanelRequest request;
+    request.gForce.available = true;
+    request.gForce.magnitude = 0.1;
+    request.gForce.peak = 0.2;
+
+    const PanelFrames first = compositor.Render(request);
+    CHECK(first.main.Updated());
+    CHECK_FALSE(first.gCard.Updated());
+
+    const PanelFrames repeat = compositor.Render(request);
+    CHECK_FALSE(repeat.main.Updated());
+
+    request.gForce.bodyG = Vec2{-0.3f, 0.1f};
+    request.gForce.magnitude = 0.32;
+    request.gForce.trail = {Vec2{0.0f, 0.0f}, Vec2{-0.3f, 0.1f}};
+    const PanelFrames reading = compositor.Render(request);
+    CHECK(reading.main.Updated());
+    CHECK_FALSE(reading.gCard.Updated());
+
+    request.showGMeter = false;
+    const PanelFrames hidden = compositor.Render(request);
+    CHECK(hidden.main.Updated());
+    CHECK_FALSE(hidden.gCard.Updated());
+
+    const PanelFrames hiddenRepeat = compositor.Render(request);
+    CHECK_FALSE(hiddenRepeat.main.Updated());
 }

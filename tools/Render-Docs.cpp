@@ -100,39 +100,29 @@ void SeedDemoGMeter(GMeter& meter) {
     }
 }
 
-void RenderSurfaceSample(const TelemetrySnapshot& snapshot, const GMeter& meter, bool light,
-    bool separate, double lightWhite, double lightBlue, double glowLeft, double glowRight,
+bool RenderSurfaceSample(const TelemetrySnapshot& snapshot, const GMeter& meter, bool light,
+    bool separate, const GlowLevels& glow, MainPanelCompositor& compositor,
     std::vector<uint32_t>& out, int outW, int outH, int x, int y) {
-    g_pal = light ? kLightPalette : kDarkPalette;
-    g_gmeterSeparate = separate;
-    g_showGMeter = true;
-    g_lightWhite = lightWhite;
-    g_lightBlue = lightBlue;
-    g_glowLeft = glowLeft;
-    g_glowRight = glowRight;
-    g_background = BuildBackground(kPanelWidth);
-    g_mainSurface = Surface{};
-    g_gSurface = Surface{};
-    BuildSurface(g_mainSurface, MainPanelWidth(), kPanelHeight);
-    BuildSurface(g_gSurface, kGCardWidth, kPanelHeight);
-    RenderPanel(snapshot);
-    {
-        TargetScope scope(g_canvas.pixels, kPanelWidth, kPanelHeight);
-        DrawGMeterDynamic(g_canvas.dc, meter.Read());
+    MainPanelRequest request;
+    request.lightTheme = light;
+    request.showGMeter = true;
+    request.gMeterSeparate = separate;
+    request.speedLimitMps = snapshot.speedLimitMps;
+    request.gForce = meter.Read();
+    request.glow = glow;
+
+    const PanelFrames frames = compositor.Render(request);
+    if (!frames.main.Pixels()) return false;
+    BlitPremultiplied(out, outW, outH, frames.main.Pixels(),
+        frames.main.WindowWidth(), frames.main.WindowHeight(), x, y);
+    if (frames.gCard.Active()) {
+        if (!frames.gCard.Pixels()) return false;
+        const MainPanelLayout layout(request.showGMeter, request.gMeterSeparate);
+        const int gx = x + frames.main.PanelWidth() + layout.CardGap();
+        BlitPremultiplied(out, outW, outH, frames.gCard.Pixels(),
+            frames.gCard.WindowWidth(), frames.gCard.WindowHeight(), gx, y);
     }
-    AssembleMainPanel();
-    FinishSurface(g_mainSurface);
-    ComposeSurface(g_mainSurface);
-    BlitPremultiplied(out, outW, outH, g_mainSurface.frame.pixels,
-        g_mainSurface.windowWidth, g_mainSurface.windowHeight, x, y);
-    if (separate) {
-        CopyColumns(g_gSurface, kGCardLeft, kPanelWidth, 0);
-        FinishSurface(g_gSurface);
-        ComposeSurface(g_gSurface);
-        const int gx = x + g_mainSurface.width + kCardGap;
-        BlitPremultiplied(out, outW, outH, g_gSurface.frame.pixels,
-            g_gSurface.windowWidth, g_gSurface.windowHeight, gx, y);
-    }
+    return true;
 }
 
 }
@@ -147,8 +137,7 @@ int wmain(int argc, wchar_t** argv) {
     g_useMph = false;
     g_transparency = 0;
     CreateFonts();
-    LoadPanelAssets();
-    if (!EnsureCanvas()) return 1;
+    MainPanelCompositor compositor(g_module);
 
     TelemetrySnapshot snapshot;
     snapshot.speedLimitMps = 25.0f;
@@ -161,15 +150,16 @@ int wmain(int argc, wchar_t** argv) {
     std::vector<uint32_t> preview;
     FillCheckerboard(preview, kPreviewW, kPreviewH);
 
-    RenderSurfaceSample(snapshot, demoMeter, false, false, kLowBeamGlow, 0.0, 0.0, 0.0,
-        preview, kPreviewW, kPreviewH, 18, 12);
-    RenderSurfaceSample(snapshot, demoMeter, true, false, 0.0, 0.0, 0.0, 0.0,
-        preview, kPreviewW, kPreviewH, 18, 148);
-
-    RenderSurfaceSample(snapshot, demoMeter, false, true, 0.0, kHighBeamGlow, 0.0, 0.85,
-        preview, kPreviewW, kPreviewH, 250, 12);
-    RenderSurfaceSample(snapshot, demoMeter, true, true, 0.0, 0.0, 0.0, 0.0,
-        preview, kPreviewW, kPreviewH, 250, 148);
+    bool samplesRendered =
+        RenderSurfaceSample(snapshot, demoMeter, false, false, GlowLevels{kLowBeamGlow, 0.0, 0.0, 0.0},
+            compositor, preview, kPreviewW, kPreviewH, 18, 12);
+    samplesRendered = RenderSurfaceSample(snapshot, demoMeter, true, false, GlowLevels{},
+        compositor, preview, kPreviewW, kPreviewH, 18, 148) && samplesRendered;
+    samplesRendered = RenderSurfaceSample(snapshot, demoMeter, false, true,
+        GlowLevels{0.0, kHighBeamGlow, 0.0, 0.85}, compositor, preview, kPreviewW, kPreviewH, 250, 12) &&
+        samplesRendered;
+    samplesRendered = RenderSurfaceSample(snapshot, demoMeter, true, true, GlowLevels{},
+        compositor, preview, kPreviewW, kPreviewH, 250, 148) && samplesRendered;
 
     const bool previewOk = SavePng(argv[1], kPreviewW, kPreviewH, preview);
 
@@ -188,8 +178,7 @@ int wmain(int argc, wchar_t** argv) {
     const bool settingsOk = SavePng(argv[2], kOpacityMenuWidth, kOpacityMenuHeight, settings);
 
     DestroyCanvas(g_menuCanvas);
-    DestroyCanvas();
     DestroyFonts();
     CoUninitialize();
-    return (previewOk && settingsOk) ? 0 : 1;
+    return (samplesRendered && previewOk && settingsOk) ? 0 : 1;
 }
