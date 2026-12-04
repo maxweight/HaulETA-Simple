@@ -1261,24 +1261,21 @@ struct MainPanelRequest {
 class SurfaceFrame {
 public:
     SurfaceFrame() = default;
-    SurfaceFrame(const uint32_t* pixels, PanelSize logical, PanelSize buffered, HDC hdc, bool active,
-        bool updated)
-        : pixelData(pixels), source(hdc), logicalSize(logical), bufferedSize(buffered), shown(active),
-          changed(updated) {}
+    SurfaceFrame(const uint32_t* pixels, PanelSize size, HDC hdc, bool active, bool updated)
+        : pixelData(pixels), source(hdc), frameSize(size), shown(active), changed(updated) {}
 
     const uint32_t* Pixels() const { return pixelData; }
-    int PanelWidth() const { return logicalSize.width; }
-    int PanelHeight() const { return logicalSize.height; }
-    int WindowWidth() const { return bufferedSize.windowWidth; }
-    int WindowHeight() const { return bufferedSize.windowHeight; }
+    int PanelWidth() const { return frameSize.width; }
+    int PanelHeight() const { return frameSize.height; }
+    int WindowWidth() const { return frameSize.windowWidth; }
+    int WindowHeight() const { return frameSize.windowHeight; }
     HDC Dc() const { return source; }
     bool Active() const { return shown; }
     bool Updated() const { return changed; }
 
 private:
     const uint32_t* pixelData = nullptr;
-    PanelSize logicalSize;
-    PanelSize bufferedSize;
+    PanelSize frameSize;
     HDC source = nullptr;
     bool shown = false;
     bool changed = false;
@@ -1391,7 +1388,7 @@ PanelPaint MainPanelCompositor::MakePaint(const MainPanelRequest& request) const
 
 SurfaceFrame MainPanelCompositor::MakeFrame(const Surface& surface, bool active, bool updated) const {
     const PanelSize size{surface.width, surface.height, surface.windowWidth, surface.windowHeight};
-    return SurfaceFrame(surface.frame.pixels, size, size, surface.frame.dc, active, updated);
+    return SurfaceFrame(surface.frame.pixels, size, surface.frame.dc, active, updated);
 }
 
 bool MainPanelCompositor::SameReading(const GForceReading& left, const GForceReading& right) {
