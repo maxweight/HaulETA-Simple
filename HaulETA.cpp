@@ -236,21 +236,16 @@ struct Rgb { int r, g, b; };
 struct Palette {
     bool light;
     Rgb textLabel;
-    Rgb textSoft;
-    Rgb textValue;
     Rgb accent;
-    Rgb accentDeep;
     Rgb tick;
     double shadowAlpha;
     double dividerDark, dividerLight;
-    Rgb track; double trackAlpha;
     Rgb rim; double rimAlpha;
-    Rgb figureOutline, figureHollow;
 };
-constexpr Palette kDarkPalette{false, {140, 156, 168}, {178, 190, 199}, {240, 244, 247}, {64, 196, 255}, {36, 122, 214},
-    {206, 214, 220}, 0.55, 0.35, 0.10, {255, 255, 255}, 0.11, {255, 255, 255}, 0.16, {124, 138, 149}, {20, 24, 28}};
-constexpr Palette kLightPalette{true, {126, 126, 140}, {92, 92, 106}, {22, 22, 28}, {108, 76, 245}, {78, 48, 206},
-    {72, 72, 88}, 0.20, 0.10, 0.75, {0, 0, 0}, 0.08, {0, 0, 0}, 0.07, {118, 118, 134}, {232, 232, 240}};
+constexpr Palette kDarkPalette{false, {140, 156, 168}, {64, 196, 255},
+    {206, 214, 220}, 0.55, 0.35, 0.10, {255, 255, 255}, 0.16};
+constexpr Palette kLightPalette{true, {126, 126, 140}, {108, 76, 245},
+    {72, 72, 88}, 0.20, 0.10, 0.75, {0, 0, 0}, 0.07};
 Palette g_pal = kDarkPalette;
 constexpr int kPaperTextureId = 106;
 
@@ -1762,12 +1757,20 @@ void RenderMenu(const TelemetrySnapshot& snapshot) {
     GdiFlush();
 }
 
+std::wstring WindowTitle(const wchar_t* section) {
+    if (!section) return kVersionTitle;
+    return std::wstring(kVersionTitle) + L" - " + section;
+}
+
 void ApplyLanguage(int language) {
     g_language = std::clamp(language, 0, kLanguageCount - 1);
     g_txt = &kTexts[g_language];
     if (g_opacityMenu) {
-        SetWindowTextW(g_opacityMenu, (std::wstring(kVersionTitle) + L" - " + g_txt->settingsTitle).c_str());
+        SetWindowTextW(g_opacityMenu, WindowTitle(g_txt->settingsTitle).c_str());
         InvalidateRect(g_opacityMenu, nullptr, FALSE);
+    }
+    if (g_gWindow) {
+        SetWindowTextW(g_gWindow, WindowTitle(g_txt->showGMeter).c_str());
     }
     g_panelBase.clear();
     PresentAll();
@@ -2047,8 +2050,7 @@ void WindowMain() {
     const bool menuClassRegistered = RegisterClassExW(&menuClass) != 0;
 
     g_gameWindow = FindGameWindow();
-    const std::wstring panelTitle = std::wstring(kVersionTitle) + L" - Kombinált panel";
-    const std::wstring menuTitle = std::wstring(kVersionTitle) + L" - " + g_txt->settingsTitle;
+    const std::wstring menuTitle = WindowTitle(g_txt->settingsTitle);
     if (menuClassRegistered) {
         g_opacityMenu = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
             menuClass.lpszClassName, menuTitle.c_str(),
@@ -2062,14 +2064,13 @@ void WindowMain() {
 
     constexpr DWORD kLayeredStyle = WS_EX_TOPMOST | WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
     if (cardClassRegistered) {
-        const std::wstring gTitle = std::wstring(kVersionTitle) + L" - G-méter";
-        g_gWindow = CreateWindowExW(kLayeredStyle, cardClass.lpszClassName, gTitle.c_str(), WS_POPUP,
+        g_gWindow = CreateWindowExW(kLayeredStyle, cardClass.lpszClassName, WindowTitle(g_txt->showGMeter).c_str(), WS_POPUP,
             g_gPosition.x - kGlowMargin, g_gPosition.y - kGlowMargin, g_gSurface.windowWidth, g_gSurface.windowHeight,
             nullptr, nullptr, g_module, nullptr);
     }
 
     HWND window = CreateWindowExW(kLayeredStyle,
-        wc.lpszClassName, panelTitle.c_str(), WS_POPUP, g_position.x - kGlowMargin, g_position.y - kGlowMargin,
+        wc.lpszClassName, kVersionTitle, WS_POPUP, g_position.x - kGlowMargin, g_position.y - kGlowMargin,
         g_mainSurface.windowWidth, g_mainSurface.windowHeight,
         nullptr, nullptr, g_module, nullptr);
     if (window) {
