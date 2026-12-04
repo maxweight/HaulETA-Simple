@@ -228,6 +228,9 @@ struct GlowLevels {
     double blue = 0.0;
     double left = 0.0;
     double right = 0.0;
+    bool operator==(const GlowLevels& other) const {
+        return white == other.white && blue == other.blue && left == other.left && right == other.right;
+    }
     bool Active() const { return white > 0.0 || blue > 0.0 || left > 0.0 || right > 0.0; }
 };
 
@@ -256,8 +259,7 @@ void GlowState::Advance(const TelemetrySnapshot& snapshot, double dt) {
 
 bool GlowState::Settled(const TelemetrySnapshot& snapshot) const {
     const GlowLevels target = Targets(snapshot);
-    return levels.white == target.white && levels.blue == target.blue &&
-        levels.left == target.left && levels.right == target.right;
+    return levels == target;
 }
 
 void GlowState::Reset() {
@@ -1406,8 +1408,7 @@ bool MainPanelCompositor::SameReading(const GForceReading& left, const GForceRea
 }
 
 bool MainPanelCompositor::SameGlow(const GlowLevels& left, const GlowLevels& right) {
-    return left.white == right.white && left.blue == right.blue &&
-        left.left == right.left && left.right == right.right;
+    return left == right;
 }
 
 PanelFrames MainPanelCompositor::Render(const MainPanelRequest& request) {
