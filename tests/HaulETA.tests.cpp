@@ -254,13 +254,13 @@ TEST_CASE("speed in display units") {
 }
 
 TEST_CASE("acceleration in display units") {
-    CHECK(AccelerationInUnits(1.0, false) == doctest::Approx(1.0));
-    CHECK(AccelerationInUnits(0.5, true) == doctest::Approx(4.903325));
+    CHECK(AccelerationInUnits(1.0, AccelerationUnit::G) == doctest::Approx(1.0));
+    CHECK(AccelerationInUnits(0.5, AccelerationUnit::MetersPerSecondSquared) == doctest::Approx(4.903325));
 
     wchar_t buffer[16]{};
-    FormatAccelerationValue(buffer, _countof(buffer), 0.154, false);
+    FormatAccelerationValue(buffer, _countof(buffer), 0.154, AccelerationUnit::G);
     CHECK(std::wstring(buffer) == L"0.15");
-    FormatAccelerationValue(buffer, _countof(buffer), 0.154, true);
+    FormatAccelerationValue(buffer, _countof(buffer), 0.154, AccelerationUnit::MetersPerSecondSquared);
     CHECK(std::wstring(buffer) == L"1.5");
 }
 
@@ -1609,7 +1609,7 @@ TEST_CASE("switching acceleration units updates the g meter") {
     const std::vector<uint32_t> cardPixels(first.gCard.Pixels(),
         first.gCard.Pixels() + static_cast<size_t>(first.gCard.WindowWidth()) * first.gCard.WindowHeight());
 
-    request.useMps2 = true;
+    request.accelerationUnit = AccelerationUnit::MetersPerSecondSquared;
     const PanelFrames switched = compositor.Render(request);
     CHECK_FALSE(switched.main.Updated());
     CHECK(switched.gCard.Updated());
@@ -1620,7 +1620,7 @@ TEST_CASE("switching acceleration units updates the g meter") {
     const PanelFrames combined = compositor.Render(request);
     REQUIRE(combined.main.Updated());
 
-    request.useMps2 = false;
+    request.accelerationUnit = AccelerationUnit::G;
     const PanelFrames combinedSwitched = compositor.Render(request);
     CHECK(combinedSwitched.main.Updated());
 }
@@ -1628,47 +1628,47 @@ TEST_CASE("switching acceleration units updates the g meter") {
 TEST_CASE("acceleration unit preference round-trips and defaults to g") {
     wchar_t tempDir[MAX_PATH]{};
     REQUIRE(GetTempPathW(MAX_PATH, tempDir) > 0);
-    const std::wstring iniPath = std::wstring(tempDir) + L"HaulETA_test_accel_units.ini";
+    const std::wstring iniPath = std::wstring(tempDir) + L"HaulETA_test_acceleration_units.ini";
     DeleteFileW(iniPath.c_str());
 
-    CHECK_FALSE(LoadAccelUnitFrom(iniPath.c_str()));
+    CHECK(LoadAccelerationUnitFrom(iniPath.c_str()) == AccelerationUnit::G);
 
-    WritePrivateProfileStringW(L"appearance", L"accel_units", L"unknown", iniPath.c_str());
-    CHECK_FALSE(LoadAccelUnitFrom(iniPath.c_str()));
+    WritePrivateProfileStringW(L"appearance", L"acceleration_units", L"unknown", iniPath.c_str());
+    CHECK(LoadAccelerationUnitFrom(iniPath.c_str()) == AccelerationUnit::G);
 
-    SaveAccelUnitTo(iniPath.c_str(), true);
-    CHECK(LoadAccelUnitFrom(iniPath.c_str()));
+    SaveAccelerationUnitTo(iniPath.c_str(), AccelerationUnit::MetersPerSecondSquared);
+    CHECK(LoadAccelerationUnitFrom(iniPath.c_str()) == AccelerationUnit::MetersPerSecondSquared);
 
-    SaveAccelUnitTo(iniPath.c_str(), false);
-    CHECK_FALSE(LoadAccelUnitFrom(iniPath.c_str()));
+    SaveAccelerationUnitTo(iniPath.c_str(), AccelerationUnit::G);
+    CHECK(LoadAccelerationUnitFrom(iniPath.c_str()) == AccelerationUnit::G);
 
     DeleteFileW(iniPath.c_str());
 }
 
 TEST_CASE("acceleration unit menu field exposes two options in every language") {
     CHECK(kFieldCount == 4);
-    CHECK(MenuOptionCount(kFieldAccelUnits) == 2);
+    CHECK(MenuOptionCount(kFieldAccelerationUnits) == 2);
 
     const UiText* savedTxt = g_txt;
-    const bool savedUseMps2 = g_useMps2;
+    const AccelerationUnit savedAccelerationUnit = g_accelerationUnit;
 
     for (int i = 0; i < kLanguageCount; ++i) {
         g_txt = &kTexts[i];
         CHECK(MenuFieldLabel(kFieldUnits) != nullptr);
         CHECK(std::wstring(MenuFieldLabel(kFieldUnits)).size() > 0);
-        CHECK(MenuFieldLabel(kFieldAccelUnits) != nullptr);
-        CHECK(std::wstring(MenuFieldLabel(kFieldAccelUnits)).size() > 0);
-        CHECK(MenuOptionText(kFieldAccelUnits, 0) != nullptr);
-        CHECK(std::wstring(MenuOptionText(kFieldAccelUnits, 0)).size() > 0);
-        CHECK(MenuOptionText(kFieldAccelUnits, 1) != nullptr);
-        CHECK(std::wstring(MenuOptionText(kFieldAccelUnits, 1)).size() > 0);
+        CHECK(MenuFieldLabel(kFieldAccelerationUnits) != nullptr);
+        CHECK(std::wstring(MenuFieldLabel(kFieldAccelerationUnits)).size() > 0);
+        CHECK(MenuOptionText(kFieldAccelerationUnits, 0) != nullptr);
+        CHECK(std::wstring(MenuOptionText(kFieldAccelerationUnits, 0)).size() > 0);
+        CHECK(MenuOptionText(kFieldAccelerationUnits, 1) != nullptr);
+        CHECK(std::wstring(MenuOptionText(kFieldAccelerationUnits, 1)).size() > 0);
     }
 
-    g_useMps2 = false;
-    CHECK(MenuSelected(kFieldAccelUnits) == 0);
-    g_useMps2 = true;
-    CHECK(MenuSelected(kFieldAccelUnits) == 1);
+    g_accelerationUnit = AccelerationUnit::G;
+    CHECK(MenuSelected(kFieldAccelerationUnits) == 0);
+    g_accelerationUnit = AccelerationUnit::MetersPerSecondSquared;
+    CHECK(MenuSelected(kFieldAccelerationUnits) == 1);
 
     g_txt = savedTxt;
-    g_useMps2 = savedUseMps2;
+    g_accelerationUnit = savedAccelerationUnit;
 }

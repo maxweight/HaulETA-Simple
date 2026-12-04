@@ -395,7 +395,7 @@ struct UiText {
     const wchar_t* unitKmhOption;
     const wchar_t* unitMphOption;
     const wchar_t* mph;
-    const wchar_t* accelUnits;
+    const wchar_t* accelerationUnits;
     const wchar_t* unitGOption;
     const wchar_t* unitMps2Option;
     const wchar_t* showTitle;
@@ -454,13 +454,19 @@ static_assert(sizeof(kLanguageCodes) / sizeof(kLanguageCodes[0]) == sizeof(kText
 int g_language = 0;
 const UiText* g_txt = &kTexts[0];
 
+enum class AccelerationUnit { G, MetersPerSecondSquared };
+
 bool g_useMph = false;
-bool g_useMps2 = false;
+AccelerationUnit g_accelerationUnit = AccelerationUnit::G;
 double SpeedInUnits(double metresPerSecond, bool useMph) { return metresPerSecond * (useMph ? 2.2369362921 : 3.6); }
 const wchar_t* SpeedUnitText(const UiText* text, bool useMph) { return useMph ? text->mph : text->kmh; }
-double AccelerationInUnits(double g, bool useMps2) { return useMps2 ? g * kGravity : g; }
-void FormatAccelerationValue(wchar_t* buffer, size_t count, double g, bool useMps2) {
-    _snwprintf_s(buffer, count, _TRUNCATE, useMps2 ? L"%.1f" : L"%.2f", AccelerationInUnits(g, useMps2));
+double AccelerationInUnits(double g, AccelerationUnit unit) {
+    return unit == AccelerationUnit::MetersPerSecondSquared ? g * kGravity : g;
+}
+void FormatAccelerationValue(wchar_t* buffer, size_t count, double g, AccelerationUnit unit) {
+    _snwprintf_s(buffer, count, _TRUNCATE,
+        unit == AccelerationUnit::MetersPerSecondSquared ? L"%.1f" : L"%.2f",
+        AccelerationInUnits(g, unit));
 }
 constexpr Rgb kGood{88, 214, 140};
 constexpr Rgb kCaution{255, 184, 64};
@@ -526,14 +532,31 @@ std::wstring SettingsPath() {
     return folder + L"\\settings.ini";
 }
 
-bool LoadAccelUnitFrom(const wchar_t* file) {
-    wchar_t accelUnits[16]{};
-    GetPrivateProfileStringW(L"appearance", L"accel_units", L"g", accelUnits, _countof(accelUnits), file);
-    return _wcsicmp(accelUnits, L"ms2") == 0;
+bool AppearanceSettingEquals(const wchar_t* file, const wchar_t* key, const wchar_t* fallback, const wchar_t* expected) {
+    wchar_t value[16]{};
+    GetPrivateProfileStringW(L"appearance", key, fallback, value, _countof(value), file);
+    return _wcsicmp(value, expected) == 0;
 }
 
-void SaveAccelUnitTo(const wchar_t* file, bool useMps2) {
-    WritePrivateProfileStringW(L"appearance", L"accel_units", useMps2 ? L"ms2" : L"g", file);
+void SaveAppearanceSettingTo(const wchar_t* file, const wchar_t* key, const wchar_t* value) {
+    WritePrivateProfileStringW(L"appearance", key, value, file);
+}
+
+void SaveAppearanceSetting(const wchar_t* key, const wchar_t* value) {
+    const auto path = SettingsPath();
+    if (path.empty()) return;
+    SaveAppearanceSettingTo(path.c_str(), key, value);
+}
+
+AccelerationUnit LoadAccelerationUnitFrom(const wchar_t* file) {
+    return AppearanceSettingEquals(file, L"acceleration_units", L"g", L"ms2")
+        ? AccelerationUnit::MetersPerSecondSquared
+        : AccelerationUnit::G;
+}
+
+void SaveAccelerationUnitTo(const wchar_t* file, AccelerationUnit unit) {
+    SaveAppearanceSettingTo(file, L"acceleration_units",
+        unit == AccelerationUnit::MetersPerSecondSquared ? L"ms2" : L"g");
 }
 
 void LoadSettings() {
@@ -557,10 +580,8 @@ void LoadSettings() {
     g_gPosition = readPosition(L"gmeter");
     g_gmeterSeparate = GetPrivateProfileIntW(L"layout", L"gmeter_separate", 0, file) != 0;
     g_showGMeter = GetPrivateProfileIntW(L"layout", L"show_gmeter", 1, file) != 0;
-    wchar_t units[16]{};
-    GetPrivateProfileStringW(L"appearance", L"units", L"kmh", units, _countof(units), file);
-    g_useMph = _wcsicmp(units, L"mph") == 0;
-    g_useMps2 = LoadAccelUnitFrom(file);
+    g_useMph = AppearanceSettingEquals(file, L"units", L"kmh", L"mph");
+    g_accelerationUnit = LoadAccelerationUnitFrom(file);
     g_pal = GetPrivateProfileIntW(L"appearance", L"theme", 0, file) == 1 ? kLightPalette : kDarkPalette;
     wchar_t code[16]{};
     GetPrivateProfileStringW(L"appearance", L"language", L"en", code, _countof(code), file);
@@ -598,15 +619,12 @@ void SaveLayout() {
 }
 
 void SaveUnits() {
-    const auto path = SettingsPath();
-    if (path.empty()) return;
-    WritePrivateProfileStringW(L"appearance", L"units", g_useMph ? L"mph" : L"kmh", path.c_str());
+    SaveAppearanceSetting(L"units", g_useMph ? L"mph" : L"kmh");
 }
 
-void SaveAccelUnits() {
-    const auto path = SettingsPath();
-    if (path.empty()) return;
-    SaveAccelUnitTo(path.c_str(), g_useMps2);
+void SaveAccelerationUnits() {
+    SaveAppearanceSetting(L"acceleration_units",
+        g_accelerationUnit == AccelerationUnit::MetersPerSecondSquared ? L"ms2" : L"g");
 }
 
 void SaveTheme() {
@@ -751,7 +769,7 @@ struct PanelPaint {
     Palette palette = kDarkPalette;
     const UiText* text = &kTexts[0];
     bool useMph = false;
-    bool useMps2 = false;
+    AccelerationUnit accelerationUnit = AccelerationUnit::G;
     bool dragMode = false;
     PanelFonts fonts;
     const Texture* carbon = nullptr;
@@ -1163,8 +1181,8 @@ void DrawGMeterDynamic(HDC dc, PixelTarget target, const PanelPaint& paint, cons
     wchar_t peak[16] = L"--";
     Rgb currentColor = paint.palette.textLabel;
     if (available) {
-        FormatAccelerationValue(current, _countof(current), reading.magnitude, paint.useMps2);
-        FormatAccelerationValue(peak, _countof(peak), reading.peak, paint.useMps2);
+        FormatAccelerationValue(current, _countof(current), reading.magnitude, paint.accelerationUnit);
+        FormatAccelerationValue(peak, _countof(peak), reading.peak, paint.accelerationUnit);
         currentColor = GComfortColor(reading.magnitude);
     }
     DrawTextIn(dc, paint.fonts.gForceValue, Ref(currentColor), current, RECT{kGTextLeft, 34, kPanelWidth - 6, 58}, DT_LEFT);
@@ -1293,7 +1311,7 @@ struct MainPanelRequest {
     bool showGMeter = true;
     bool gMeterSeparate = false;
     bool useMph = false;
-    bool useMps2 = false;
+    AccelerationUnit accelerationUnit = AccelerationUnit::G;
     int language = 0;
     bool dragMode = false;
     std::optional<float> speedLimitMps;
@@ -1370,7 +1388,7 @@ private:
     bool backgroundLight = false;
     std::optional<PanelBaseKey> panelBaseKey;
     std::optional<GForceReading> lastReading;
-    std::optional<bool> lastUseMps2;
+    std::optional<AccelerationUnit> lastAccelerationUnit;
     std::optional<GlowLevels> lastGlow;
     std::optional<bool> lastDragMode;
 };
@@ -1417,7 +1435,7 @@ PanelPaint MainPanelCompositor::MakePaint(const MainPanelRequest& request) const
     paint.palette = request.lightTheme ? kLightPalette : kDarkPalette;
     paint.text = &kTexts[std::clamp(request.language, 0, kLanguageCount - 1)];
     paint.useMph = request.useMph;
-    paint.useMps2 = request.useMps2;
+    paint.accelerationUnit = request.accelerationUnit;
     paint.dragMode = request.dragMode;
     paint.fonts = fonts;
     paint.carbon = &carbonTexture;
@@ -1458,10 +1476,10 @@ PanelFrames MainPanelCompositor::Render(const MainPanelRequest& request) {
     }
 
     const bool readingChanged = !lastReading || !(*lastReading == request.gForce);
-    const bool accelUnitChanged = !lastUseMps2 || *lastUseMps2 != request.useMps2;
+    const bool accelerationUnitChanged = !lastAccelerationUnit || *lastAccelerationUnit != request.accelerationUnit;
     const bool glowChanged = !lastGlow || !(*lastGlow == request.glow);
     const bool dragChanged = !lastDragMode || *lastDragMode != request.dragMode;
-    const bool dynamicDirty = request.showGMeter && (readingChanged || accelUnitChanged);
+    const bool dynamicDirty = request.showGMeter && (readingChanged || accelerationUnitChanged);
     const bool panelDirty = baseDirty || surfacesDirty || cardSurfacesDirty;
     const bool mainUpdated = panelDirty || glowChanged || dragChanged ||
         (dynamicDirty && !request.gMeterSeparate);
@@ -1480,7 +1498,7 @@ PanelFrames MainPanelCompositor::Render(const MainPanelRequest& request) {
         UpdateSurfaceFrame(cardSurface, canvas.pixels, paint, request.glow, layout.CardOffset(), kPanelWidth);
 
     lastReading = request.gForce;
-    lastUseMps2 = request.useMps2;
+    lastAccelerationUnit = request.accelerationUnit;
     lastGlow = request.glow;
     lastDragMode = request.dragMode;
 
@@ -1513,7 +1531,7 @@ MainPanelRequest BuildMainPanelRequest(const TelemetrySnapshot& snapshot) {
     request.showGMeter = g_showGMeter;
     request.gMeterSeparate = g_gmeterSeparate;
     request.useMph = g_useMph;
-    request.useMps2 = g_useMps2;
+    request.accelerationUnit = g_accelerationUnit;
     request.language = g_language;
     request.dragMode = g_dragMode;
     request.speedLimitMps = snapshot.speedLimitMps;
@@ -1786,7 +1804,7 @@ constexpr int kMenuHeaderHeight = 72;
 constexpr int kMenuFooterTop = 640;
 constexpr int kMenuOptionStep = 42;
 
-enum MenuFieldId { kFieldTheme, kFieldLanguage, kFieldUnits, kFieldAccelUnits, kFieldCount };
+enum MenuFieldId { kFieldTheme, kFieldLanguage, kFieldUnits, kFieldAccelerationUnits, kFieldCount };
 enum MenuCheckId { kCheckShowG, kCheckSeparateG, kCheckCount };
 constexpr int kMenuCheckTop = 114;
 constexpr int kMenuCheckStep = 44;
@@ -1836,21 +1854,23 @@ const wchar_t* MenuFieldLabel(int f) {
     case kFieldTheme: return g_txt->background;
     case kFieldLanguage: return g_txt->language;
     case kFieldUnits: return g_txt->units;
-    default: return g_txt->accelUnits;
+    default: return g_txt->accelerationUnits;
     }
 }
 const wchar_t* MenuOptionText(int f, int i) {
-    if (f == kFieldTheme) return i ? g_txt->themeLight : g_txt->themeDark;
-    if (f == kFieldLanguage) return kTexts[i].languageName;
-    if (f == kFieldUnits) return i ? g_txt->unitMphOption : g_txt->unitKmhOption;
-    return i ? g_txt->unitMps2Option : g_txt->unitGOption;
+    switch (f) {
+    case kFieldTheme: return i ? g_txt->themeLight : g_txt->themeDark;
+    case kFieldLanguage: return kTexts[i].languageName;
+    case kFieldUnits: return i ? g_txt->unitMphOption : g_txt->unitKmhOption;
+    default: return i ? g_txt->unitMps2Option : g_txt->unitGOption;
+    }
 }
 int MenuSelected(int f) {
     switch (f) {
     case kFieldTheme: return g_pal.light ? 1 : 0;
     case kFieldLanguage: return g_language;
     case kFieldUnits: return g_useMph ? 1 : 0;
-    default: return g_useMps2 ? 1 : 0;
+    default: return g_accelerationUnit == AccelerationUnit::MetersPerSecondSquared ? 1 : 0;
     }
 }
 bool* MenuCheckFlag(int c) {
@@ -2085,8 +2105,10 @@ void MenuChoose(int field, int option) {
         SaveUnits();
         PresentAll();
     } else {
-        g_useMps2 = option == 1;
-        SaveAccelUnits();
+        g_accelerationUnit = option == 1
+            ? AccelerationUnit::MetersPerSecondSquared
+            : AccelerationUnit::G;
+        SaveAccelerationUnits();
         PresentAll();
     }
 }
