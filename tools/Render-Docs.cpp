@@ -113,8 +113,8 @@ void RenderSurfaceSample(const TelemetrySnapshot& snapshot, const GMeter& meter,
     BuildSurface(g_gSurface, kGCardWidth, kPanelHeight);
     RenderPanel(snapshot);
     {
-        TargetScope scope(g_canvas.pixels, kPanelWidth, kPanelHeight);
-        DrawGMeterDynamic(g_canvas.dc, meter.Read());
+        const PixelTarget target{g_canvas.pixels, kPanelWidth, kPanelHeight};
+        DrawGMeterDynamic(g_canvas.dc, target, meter.Read());
     }
     AssembleMainPanel();
     FinishSurface(g_mainSurface, glow);
