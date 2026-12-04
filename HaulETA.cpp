@@ -1440,24 +1440,19 @@ PanelFrames MainPanelCompositor::Render(const MainPanelRequest& request) {
     const bool mainUpdated = panelDirty || glowChanged || dragChanged ||
         (dynamicDirty && !request.gMeterSeparate);
     const bool cardUpdated = layout.CardShown() && (panelDirty || glowChanged || dragChanged || dynamicDirty);
-    if (mainUpdated || cardUpdated) {
-        std::copy(panelBase.begin(), panelBase.end(), canvas.pixels);
-        if (request.showGMeter) {
-            const PixelTarget target{canvas.pixels, kPanelWidth, kPanelHeight};
-            DrawGMeterDynamic(canvas.dc, target, paint, request.gForce);
-        }
+    std::copy(panelBase.begin(), panelBase.end(), canvas.pixels);
+    if (request.showGMeter) {
+        const PixelTarget target{canvas.pixels, kPanelWidth, kPanelHeight};
+        DrawGMeterDynamic(canvas.dc, target, paint, request.gForce);
     }
 
-    if (mainUpdated) {
-        CopyPanelColumns(mainSurface, canvas.pixels, kPanelWidth, 0, layout.MainWidth(), 0);
-        FinishPanelSurface(mainSurface, paint, request.glow);
-        ComposePanelFrame(mainSurface, paint);
-    }
-    if (cardUpdated) {
-        CopyPanelColumns(cardSurface, canvas.pixels, kPanelWidth, layout.CardOffset(), kPanelWidth, 0);
-        FinishPanelSurface(cardSurface, paint, request.glow);
-        ComposePanelFrame(cardSurface, paint);
-    }
+    CopyPanelColumns(mainSurface, canvas.pixels, kPanelWidth, 0, layout.MainWidth(), 0);
+    FinishPanelSurface(mainSurface, paint, request.glow);
+    ComposePanelFrame(mainSurface, paint);
+
+    CopyPanelColumns(cardSurface, canvas.pixels, kPanelWidth, layout.CardOffset(), kPanelWidth, 0);
+    FinishPanelSurface(cardSurface, paint, request.glow);
+    ComposePanelFrame(cardSurface, paint);
 
     lastReading = request.gForce;
     lastGlow = request.glow;
