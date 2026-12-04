@@ -89,8 +89,12 @@ scs_value_t U32Value(scs_u32_t value) {
     return result;
 }
 
+void PublishAs(const ChannelCall& channel, const char* name, const scs_value_t* value) {
+    channel.callback(name, channel.index, value, channel.context);
+}
+
 void Publish(const ChannelCall& channel, const scs_value_t* value) {
-    channel.callback(channel.name.c_str(), channel.index, value, channel.context);
+    PublishAs(channel, channel.name.c_str(), value);
 }
 
 void PublishEvent(const FakeScsApi& fake, scs_event_t event) {
@@ -475,6 +479,19 @@ TEST_CASE("lamp channels reach the snapshot") {
         Publish(*channel, &off);
         CHECK_FALSE(telemetry.Read().*(lamp.field));
     }
+}
+
+TEST_CASE("a lamp identifies itself independently of the channel name it is called with") {
+    FakeScsApi fake;
+    Telemetry telemetry;
+    const ChannelCall* channel = ArrangeChannel(fake, telemetry, "truck.light.beam.high");
+    REQUIRE(channel != nullptr);
+    const scs_value_t on = BoolValue(true);
+
+    PublishAs(*channel, SCS_TELEMETRY_TRUCK_CHANNEL_light_low_beam, &on);
+
+    CHECK(telemetry.Read().highBeam);
+    CHECK_FALSE(telemetry.Read().lowBeam);
 }
 
 TEST_CASE("an unreported lamp channel stays off") {
