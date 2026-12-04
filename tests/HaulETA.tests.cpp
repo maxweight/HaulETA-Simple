@@ -259,7 +259,8 @@ struct PlacementFlagsScope {
 }
 
 TEST_CASE("speed in display units") {
-    CHECK(SpeedInUnits(10.0) == doctest::Approx(36.0));
+    CHECK(SpeedInUnits(10.0, false) == doctest::Approx(36.0));
+    CHECK(SpeedInUnits(10.0, true) == doctest::Approx(22.369362921));
 }
 
 TEST_CASE("registration") {
@@ -1254,4 +1255,319 @@ TEST_CASE("a shape clips against the size of its target") {
     CHECK(tall[3] == Pack(Rgb{0, 0, 255}));
     CHECK(tall[1] == 0xA5A5A5A5u);
     CHECK(tall[6] == 0xA5A5A5A5u);
+}
+
+TEST_CASE("the layout sizes the main panel and the g meter card") {
+    const MainPanelLayout combined(true, false);
+    CHECK(combined.MainWidth() == 188);
+    CHECK(combined.MainHeight() == 104);
+    CHECK(combined.MainWindowWidth() == 216);
+    CHECK(combined.MainWindowHeight() == 132);
+    CHECK(combined.CardWidth() == 114);
+    CHECK(combined.CardWindowWidth() == 142);
+    CHECK(combined.CardGap() == 24);
+    CHECK(combined.CardOffset() == 74);
+    CHECK(combined.GlowMargin() == 14);
+    CHECK_FALSE(combined.CardShown());
+
+    const MainPanelLayout separated(true, true);
+    CHECK(separated.MainWidth() == 72);
+    CHECK(separated.MainWindowWidth() == 100);
+    CHECK(separated.CardWidth() == 114);
+    CHECK(separated.CardShown());
+
+    const MainPanelLayout hidden(false, false);
+    CHECK(hidden.MainWidth() == 72);
+    CHECK_FALSE(hidden.CardShown());
+
+    const MainPanelLayout hiddenSeparated(false, true);
+    CHECK(hiddenSeparated.MainWidth() == 72);
+    CHECK_FALSE(hiddenSeparated.CardShown());
+}
+
+TEST_CASE("the compositor reports the frames it presents") {
+    MainPanelCompositor compositor;
+    MainPanelRequest request;
+
+    const PanelFrames combined = compositor.Render(request);
+    CHECK(combined.main.Active());
+    CHECK_FALSE(combined.gCard.Active());
+    CHECK(combined.main.PanelWidth() == 188);
+    CHECK(combined.main.PanelHeight() == 104);
+    CHECK(combined.main.WindowWidth() == 216);
+    CHECK(combined.main.WindowHeight() == 132);
+    CHECK(combined.main.Pixels() != nullptr);
+    CHECK(combined.main.Dc() != nullptr);
+    CHECK_FALSE(combined.gCard.Updated());
+
+    request.gMeterSeparate = true;
+    const PanelFrames separated = compositor.Render(request);
+    CHECK(separated.main.Active());
+    CHECK(separated.main.PanelWidth() == 72);
+    CHECK(separated.gCard.Active());
+    CHECK(separated.gCard.PanelWidth() == 114);
+    CHECK(separated.gCard.PanelHeight() == 104);
+    CHECK(separated.gCard.WindowWidth() == 142);
+    CHECK(separated.gCard.WindowHeight() == 132);
+    CHECK(separated.gCard.Pixels() != nullptr);
+    CHECK(separated.gCard.Dc() != nullptr);
+
+    request.gMeterSeparate = false;
+    request.showGMeter = false;
+    const PanelFrames hidden = compositor.Render(request);
+    CHECK(hidden.main.Active());
+    CHECK(hidden.main.PanelWidth() == 72);
+    CHECK_FALSE(hidden.gCard.Active());
+    CHECK_FALSE(hidden.gCard.Updated());
+}
+
+namespace {
+
+bool IsPremultiplied(const SurfaceFrame& frame) {
+    if (!frame.Pixels()) return false;
+    for (int y = 0; y < frame.WindowHeight(); ++y) {
+        for (int x = 0; x < frame.WindowWidth(); ++x) {
+            const uint32_t p = frame.Pixels()[static_cast<size_t>(y) * frame.WindowWidth() + x];
+            const uint32_t a = p >> 24;
+            if (((p >> 16) & 255) > a || ((p >> 8) & 255) > a || (p & 255) > a) return false;
+        }
+    }
+    return true;
+}
+
+uint32_t WindowPixel(const SurfaceFrame& frame, int x, int y) {
+    return frame.Pixels()[static_cast<size_t>(y) * frame.WindowWidth() + x];
+}
+
+int MarginVisiblePixels(const SurfaceFrame& frame, int margin) {
+    int visible = 0;
+    for (int y = 0; y < frame.WindowHeight(); ++y) {
+        for (int x = 0; x < frame.WindowWidth(); ++x) {
+            const bool outside = x < margin || y < margin ||
+                x >= margin + frame.PanelWidth() || y >= margin + frame.PanelHeight();
+            if (outside && (WindowPixel(frame, x, y) >> 24) > 0) ++visible;
+        }
+    }
+    return visible;
+}
+
+int MarginTintedPixels(const SurfaceFrame& frame, int margin) {
+    int tinted = 0;
+    for (int y = 0; y < frame.WindowHeight(); ++y) {
+        for (int x = 0; x < frame.WindowWidth(); ++x) {
+            const bool outside = x < margin || y < margin ||
+                x >= margin + frame.PanelWidth() || y >= margin + frame.PanelHeight();
+            const uint32_t p = WindowPixel(frame, x, y);
+            if (outside && (p >> 24) > 0 && static_cast<int>((p >> 16) & 255) > static_cast<int>(p & 255) + 20)
+                ++tinted;
+        }
+    }
+    return tinted;
+}
+
+int RegionVisiblePixels(const SurfaceFrame& frame, int left, int top, int right, int bottom, int& widest) {
+    int visible = 0;
+    for (int y = top; y < bottom; ++y) {
+        for (int x = left; x < right; ++x) {
+            const int alpha = static_cast<int>(WindowPixel(frame, x, y) >> 24);
+            if (alpha > 0) ++visible;
+            widest = std::max(widest, alpha);
+        }
+    }
+    return visible;
+}
+
+}
+
+TEST_CASE("every composited pixel stays premultiplied") {
+    MainPanelCompositor compositor;
+    MainPanelRequest request;
+
+    const PanelFrames combined = compositor.Render(request);
+    CHECK(IsPremultiplied(combined.main));
+    CHECK((WindowPixel(combined.main, 14 + 94, 14 + 52) >> 24) == 255u);
+
+    request.lightTheme = true;
+    const PanelFrames light = compositor.Render(request);
+    CHECK(IsPremultiplied(light.main));
+    CHECK((WindowPixel(light.main, 14 + 94, 14 + 52) >> 24) == 255u);
+
+    request.lightTheme = false;
+    request.gMeterSeparate = true;
+    request.gForce.available = true;
+    request.gForce.bodyG = Vec2{-0.4f, 0.2f};
+    request.gForce.magnitude = 0.45;
+    request.gForce.peak = 0.6;
+    request.gForce.trail = {Vec2{0.0f, 0.0f}, Vec2{-0.4f, 0.2f}};
+    const PanelFrames separated = compositor.Render(request);
+    CHECK(IsPremultiplied(separated.main));
+    CHECK(IsPremultiplied(separated.gCard));
+    CHECK((WindowPixel(separated.main, 14 + 36, 14 + 52) >> 24) == 255u);
+    CHECK((WindowPixel(separated.gCard, 14 + 57, 14 + 52) >> 24) == 255u);
+
+    request.showGMeter = false;
+    const PanelFrames hidden = compositor.Render(request);
+    CHECK(IsPremultiplied(hidden.main));
+    CHECK((WindowPixel(hidden.main, 14 + 36, 14 + 52) >> 24) == 255u);
+}
+
+TEST_CASE("repeated composition does not compound premultiplication") {
+    MainPanelCompositor compositor;
+    MainPanelRequest request;
+    request.gForce.available = true;
+    request.gForce.bodyG = Vec2{0.3f, -0.2f};
+    request.gForce.magnitude = 0.36;
+    request.gForce.peak = 0.5;
+    request.gForce.trail = {Vec2{0.0f, 0.0f}, Vec2{0.3f, -0.2f}};
+    request.glow = GlowLevels{0.4, 0.0, 0.0, 0.6};
+
+    const PanelFrames first = compositor.Render(request);
+    std::vector<uint32_t> before(first.main.Pixels(),
+        first.main.Pixels() + static_cast<size_t>(first.main.WindowWidth()) * first.main.WindowHeight());
+    const PanelFrames second = compositor.Render(request);
+    CHECK(std::equal(before.begin(), before.end(), second.main.Pixels()));
+    CHECK(IsPremultiplied(second.main));
+
+    request.gMeterSeparate = true;
+    const PanelFrames third = compositor.Render(request);
+    std::vector<uint32_t> cardBefore(third.gCard.Pixels(),
+        third.gCard.Pixels() + static_cast<size_t>(third.gCard.WindowWidth()) * third.gCard.WindowHeight());
+    const PanelFrames fourth = compositor.Render(request);
+    CHECK(std::equal(cardBefore.begin(), cardBefore.end(), fourth.gCard.Pixels()));
+    CHECK(IsPremultiplied(fourth.gCard));
+}
+
+TEST_CASE("the panel glow tints the outer margin only while it is lit") {
+    MainPanelCompositor compositor;
+    MainPanelRequest request;
+    const PanelFrames dark = compositor.Render(request);
+    CHECK(MarginVisiblePixels(dark.main, 14) == 0);
+
+    request.glow = GlowLevels{0.0, 0.0, 1.0, 0.0};
+    const PanelFrames lit = compositor.Render(request);
+    CHECK(MarginVisiblePixels(lit.main, 14) > 0);
+    CHECK(MarginTintedPixels(lit.main, 14) > 0);
+
+    request.glow = GlowLevels{};
+    const PanelFrames unlit = compositor.Render(request);
+    CHECK(MarginVisiblePixels(unlit.main, 14) == 0);
+}
+
+TEST_CASE("drag mode marks the panel rim with the accent colour") {
+    MainPanelCompositor compositor;
+    MainPanelRequest request;
+    const PanelFrames still = compositor.Render(request);
+    const uint32_t stillTop = WindowPixel(still.main, 14 + 94, 14);
+    const uint32_t stillRight = WindowPixel(still.main, 14 + 187, 14 + 52);
+    request.dragMode = true;
+    const PanelFrames dragging = compositor.Render(request);
+
+    const uint32_t dragTop = WindowPixel(dragging.main, 14 + 94, 14);
+    const uint32_t dragRight = WindowPixel(dragging.main, 14 + 187, 14 + 52);
+    const int stillTopBlue = static_cast<int>(stillTop & 255);
+    const int stillTopRed = static_cast<int>((stillTop >> 16) & 255);
+    const int dragTopBlue = static_cast<int>(dragTop & 255);
+    const int dragTopRed = static_cast<int>((dragTop >> 16) & 255);
+    CHECK(dragTopBlue - dragTopRed > stillTopBlue - stillTopRed + 60);
+
+    const int stillRightBlue = static_cast<int>(stillRight & 255);
+    const int stillRightRed = static_cast<int>((stillRight >> 16) & 255);
+    const int dragRightBlue = static_cast<int>(dragRight & 255);
+    const int dragRightRed = static_cast<int>((dragRight >> 16) & 255);
+    CHECK(dragRightBlue - dragRightRed > stillRightBlue - stillRightRed + 40);
+}
+
+TEST_CASE("a light theme panel casts a shadow below the panel") {
+    MainPanelCompositor compositor;
+    MainPanelRequest request;
+    request.lightTheme = true;
+    const PanelFrames light = compositor.Render(request);
+    int widest = 0;
+    const int shaded = RegionVisiblePixels(light.main, 0, 14 + 104, light.main.WindowWidth(), 14 + 104 + 14, widest);
+    CHECK(shaded > 0);
+    CHECK(widest < 255);
+
+    request.lightTheme = false;
+    const PanelFrames dark = compositor.Render(request);
+    int darkWidest = 0;
+    const int unshaded = RegionVisiblePixels(dark.main, 0, 14 + 104, dark.main.WindowWidth(), 14 + 104 + 14, darkWidest);
+    CHECK(unshaded == 0);
+}
+
+TEST_CASE("the separated card updates only for a new g force reading") {
+    MainPanelCompositor compositor;
+    MainPanelRequest request;
+    request.gMeterSeparate = true;
+    request.gForce.available = true;
+    request.gForce.magnitude = 0.2;
+    request.gForce.peak = 0.3;
+    request.gForce.trail = {Vec2{0.1f, 0.0f}};
+
+    const PanelFrames first = compositor.Render(request);
+    CHECK(first.main.Updated());
+    CHECK(first.gCard.Updated());
+
+    const PanelFrames repeat = compositor.Render(request);
+    CHECK_FALSE(repeat.main.Updated());
+    CHECK_FALSE(repeat.gCard.Updated());
+
+    request.gForce.magnitude = 0.35;
+    request.gForce.trail.push_back(Vec2{0.2f, 0.1f});
+    const PanelFrames reading = compositor.Render(request);
+    CHECK_FALSE(reading.main.Updated());
+    CHECK(reading.gCard.Updated());
+
+    request.useMph = true;
+    const PanelFrames units = compositor.Render(request);
+    CHECK(units.main.Updated());
+    CHECK(units.gCard.Updated());
+
+    const PanelFrames settled = compositor.Render(request);
+    CHECK_FALSE(settled.main.Updated());
+    CHECK_FALSE(settled.gCard.Updated());
+
+    request.glow = GlowLevels{0.0, 0.0, 0.4, 0.0};
+    const PanelFrames glow = compositor.Render(request);
+    CHECK(glow.main.Updated());
+    CHECK(glow.gCard.Updated());
+
+    request.speedLimitMps = 25.0f;
+    const PanelFrames limit = compositor.Render(request);
+    CHECK(limit.main.Updated());
+    CHECK(limit.gCard.Updated());
+
+    request.lightTheme = true;
+    const PanelFrames theme = compositor.Render(request);
+    CHECK(theme.main.Updated());
+    CHECK(theme.gCard.Updated());
+}
+
+TEST_CASE("the combined panel updates for a new g force reading") {
+    MainPanelCompositor compositor;
+    MainPanelRequest request;
+    request.gForce.available = true;
+    request.gForce.magnitude = 0.1;
+    request.gForce.peak = 0.2;
+
+    const PanelFrames first = compositor.Render(request);
+    CHECK(first.main.Updated());
+    CHECK_FALSE(first.gCard.Updated());
+
+    const PanelFrames repeat = compositor.Render(request);
+    CHECK_FALSE(repeat.main.Updated());
+
+    request.gForce.bodyG = Vec2{-0.3f, 0.1f};
+    request.gForce.magnitude = 0.32;
+    request.gForce.trail = {Vec2{0.0f, 0.0f}, Vec2{-0.3f, 0.1f}};
+    const PanelFrames reading = compositor.Render(request);
+    CHECK(reading.main.Updated());
+    CHECK_FALSE(reading.gCard.Updated());
+
+    request.showGMeter = false;
+    const PanelFrames hidden = compositor.Render(request);
+    CHECK(hidden.main.Updated());
+    CHECK_FALSE(hidden.gCard.Updated());
+
+    const PanelFrames hiddenRepeat = compositor.Render(request);
+    CHECK_FALSE(hiddenRepeat.main.Updated());
 }
