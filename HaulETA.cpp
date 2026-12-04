@@ -36,6 +36,7 @@ constexpr double kMotionTimeoutSeconds = 0.25;
 struct Vec2 {
     float x = 0.0f;
     float z = 0.0f;
+    bool operator==(const Vec2& other) const { return x == other.x && z == other.z; }
 };
 
 struct GForceReading {
@@ -44,6 +45,10 @@ struct GForceReading {
     double magnitude = 0.0;
     double peak = 0.0;
     std::vector<Vec2> trail;
+    bool operator==(const GForceReading& other) const {
+        return available == other.available && bodyG == other.bodyG && magnitude == other.magnitude &&
+            peak == other.peak && trail == other.trail;
+    }
 };
 
 namespace {
@@ -589,10 +594,7 @@ void SaveTransparency() {
 }
 
 void PresentAll();
-
-void ApplyWindowTransparency() {
-    PresentAll();
-}
+void ApplyWindowTransparency();
 
 struct ChannelRegistration {
     const char* name;
@@ -909,8 +911,8 @@ void DestroyCanvas(Canvas& canvas) {
     canvas = Canvas{};
 }
 
-void BuildPanelSurface(Surface& s, int width, int height, const PanelPaint& paint) {
-    if (s.width == width && s.height == height && !s.mask.empty()) return;
+bool BuildPanelSurface(Surface& s, int width, int height, const PanelPaint& paint) {
+    if (s.width == width && s.height == height && !s.mask.empty()) return false;
     s.width = width;
     s.height = height;
     s.windowWidth = width + 2 * kGlowMargin;
@@ -966,6 +968,7 @@ void BuildPanelSurface(Surface& s, int width, int height, const PanelPaint& pain
         s.rightSide[s.windowWidth - 1 - wx] = static_cast<float>(fromLeft);
     }
     s.columns.assign(s.windowWidth, GlowColumn{});
+    return true;
 }
 
 double GlowLevelAt(const Surface& s, int windowX, const GlowLevels& glow) {
@@ -1244,6 +1247,13 @@ void ComposePanelFrame(Surface& s, const PanelPaint& paint) {
     }
 }
 
+void UpdateSurfaceFrame(Surface& s, const uint32_t* source, const PanelPaint& paint, const GlowLevels& glow,
+    int x0, int x1) {
+    CopyPanelColumns(s, source, kPanelWidth, x0, x1, 0);
+    FinishPanelSurface(s, paint, glow);
+    ComposePanelFrame(s, paint);
+}
+
 }
 
 struct MainPanelRequest {
@@ -1311,9 +1321,6 @@ private:
     };
 
     PanelPaint MakePaint(const MainPanelRequest& request) const;
-    SurfaceFrame MakeFrame(const Surface& surface, bool active, bool updated) const;
-    static bool SameReading(const GForceReading& left, const GForceReading& right);
-    static bool SameGlow(const GlowLevels& left, const GlowLevels& right);
 
     Canvas canvas;
     Surface mainSurface;
@@ -1386,24 +1393,11 @@ PanelPaint MainPanelCompositor::MakePaint(const MainPanelRequest& request) const
     return paint;
 }
 
-SurfaceFrame MainPanelCompositor::MakeFrame(const Surface& surface, bool active, bool updated) const {
+namespace {
+SurfaceFrame MakeSurfaceFrame(const Surface& surface, bool active, bool updated) {
     const PanelSize size{surface.width, surface.height, surface.windowWidth, surface.windowHeight};
     return SurfaceFrame(surface.frame.pixels, size, surface.frame.dc, active, updated);
 }
-
-bool MainPanelCompositor::SameReading(const GForceReading& left, const GForceReading& right) {
-    if (left.available != right.available || left.magnitude != right.magnitude || left.peak != right.peak)
-        return false;
-    if (left.bodyG.x != right.bodyG.x || left.bodyG.z != right.bodyG.z) return false;
-    if (left.trail.size() != right.trail.size()) return false;
-    for (size_t i = 0; i < left.trail.size(); ++i) {
-        if (left.trail[i].x != right.trail[i].x || left.trail[i].z != right.trail[i].z) return false;
-    }
-    return true;
-}
-
-bool MainPanelCompositor::SameGlow(const GlowLevels& left, const GlowLevels& right) {
-    return left == right;
 }
 
 PanelFrames MainPanelCompositor::Render(const MainPanelRequest& request) {
@@ -1411,12 +1405,8 @@ PanelFrames MainPanelCompositor::Render(const MainPanelRequest& request) {
     const PanelPaint paint = MakePaint(request);
     if (!CreateCanvas(canvas, kPanelWidth, kPanelHeight)) return PanelFrames{};
 
-    const bool surfacesDirty = mainSurface.width != layout.MainWidth() ||
-        mainSurface.height != layout.MainHeight() || mainSurface.mask.empty() ||
-        cardSurface.width != layout.CardWidth() || cardSurface.height != layout.CardHeight() ||
-        cardSurface.mask.empty();
-    BuildPanelSurface(mainSurface, layout.MainWidth(), layout.MainHeight(), paint);
-    BuildPanelSurface(cardSurface, layout.CardWidth(), layout.CardHeight(), paint);
+    const bool surfacesDirty = BuildPanelSurface(mainSurface, layout.MainWidth(), layout.MainHeight(), paint);
+    const bool cardSurfacesDirty = BuildPanelSurface(cardSurface, layout.CardWidth(), layout.CardHeight(), paint);
 
     if (!backgroundValid || backgroundLight != request.lightTheme) {
         background = BuildPanelBackground(paint, kPanelWidth);
@@ -1432,41 +1422,53 @@ PanelFrames MainPanelCompositor::Render(const MainPanelRequest& request) {
         panelBaseKey = key;
     }
 
-    const bool readingChanged = !lastReading || !SameReading(*lastReading, request.gForce);
-    const bool glowChanged = !lastGlow || !SameGlow(*lastGlow, request.glow);
+    const bool readingChanged = !lastReading || !(*lastReading == request.gForce);
+    const bool glowChanged = !lastGlow || !(*lastGlow == request.glow);
     const bool dragChanged = !lastDragMode || *lastDragMode != request.dragMode;
     const bool dynamicDirty = request.showGMeter && readingChanged;
-    const bool panelDirty = baseDirty || surfacesDirty;
+    const bool panelDirty = baseDirty || surfacesDirty || cardSurfacesDirty;
     const bool mainUpdated = panelDirty || glowChanged || dragChanged ||
         (dynamicDirty && !request.gMeterSeparate);
     const bool cardUpdated = layout.CardShown() && (panelDirty || glowChanged || dragChanged || dynamicDirty);
-    std::copy(panelBase.begin(), panelBase.end(), canvas.pixels);
-    if (request.showGMeter) {
-        const PixelTarget target{canvas.pixels, kPanelWidth, kPanelHeight};
-        DrawGMeterDynamic(canvas.dc, target, paint, request.gForce);
+    if (mainUpdated || cardUpdated) {
+        std::copy(panelBase.begin(), panelBase.end(), canvas.pixels);
+        if (request.showGMeter) {
+            const PixelTarget target{canvas.pixels, kPanelWidth, kPanelHeight};
+            DrawGMeterDynamic(canvas.dc, target, paint, request.gForce);
+        }
     }
 
-    CopyPanelColumns(mainSurface, canvas.pixels, kPanelWidth, 0, layout.MainWidth(), 0);
-    FinishPanelSurface(mainSurface, paint, request.glow);
-    ComposePanelFrame(mainSurface, paint);
-
-    CopyPanelColumns(cardSurface, canvas.pixels, kPanelWidth, layout.CardOffset(), kPanelWidth, 0);
-    FinishPanelSurface(cardSurface, paint, request.glow);
-    ComposePanelFrame(cardSurface, paint);
+    if (mainUpdated)
+        UpdateSurfaceFrame(mainSurface, canvas.pixels, paint, request.glow, 0, layout.MainWidth());
+    if (cardUpdated)
+        UpdateSurfaceFrame(cardSurface, canvas.pixels, paint, request.glow, layout.CardOffset(), kPanelWidth);
 
     lastReading = request.gForce;
     lastGlow = request.glow;
     lastDragMode = request.dragMode;
 
     PanelFrames frames;
-    frames.main = MakeFrame(mainSurface, true, mainUpdated);
-    frames.gCard = MakeFrame(cardSurface, layout.CardShown(), cardUpdated);
+    frames.main = MakeSurfaceFrame(mainSurface, true, mainUpdated);
+    frames.gCard = MakeSurfaceFrame(cardSurface, layout.CardShown(), cardUpdated);
     return frames;
 }
 
 namespace {
 std::unique_ptr<MainPanelCompositor> g_compositor;
-int g_presentedAlpha = -1;
+
+struct RetainedFrame {
+    HDC source = nullptr;
+    int width = 0;
+    int height = 0;
+    bool active = false;
+};
+
+RetainedFrame g_retainedMain;
+RetainedFrame g_retainedCard;
+
+BYTE PresentAlpha() {
+    return static_cast<BYTE>((100 - g_transparency) * 255 / 100);
+}
 
 MainPanelRequest BuildMainPanelRequest(const TelemetrySnapshot& snapshot) {
     MainPanelRequest request;
@@ -1482,22 +1484,35 @@ MainPanelRequest BuildMainPanelRequest(const TelemetrySnapshot& snapshot) {
     return request;
 }
 
-void PresentFrame(HWND window, const SurfaceFrame& frame, BYTE alpha) {
+void PresentLayered(HWND window, HDC source, int width, int height) {
+    if (!window || !source) return;
+    POINT origin{0, 0};
+    SIZE size{width, height};
+    BLENDFUNCTION blend{AC_SRC_OVER, 0, PresentAlpha(), AC_SRC_ALPHA};
+    UpdateLayeredWindow(window, nullptr, nullptr, &size, source, &origin, 0, &blend, ULW_ALPHA);
+}
+
+void PresentFrame(HWND window, const SurfaceFrame& frame) {
     if (!window || !frame.Active() || !frame.Dc()) return;
-    POINT source{0, 0};
-    SIZE size{frame.WindowWidth(), frame.WindowHeight()};
-    BLENDFUNCTION blend{AC_SRC_OVER, 0, alpha, AC_SRC_ALPHA};
-    UpdateLayeredWindow(window, nullptr, nullptr, &size, frame.Dc(), &source, 0, &blend, ULW_ALPHA);
+    PresentLayered(window, frame.Dc(), frame.WindowWidth(), frame.WindowHeight());
+}
+
+RetainedFrame Retain(const SurfaceFrame& frame) {
+    return RetainedFrame{frame.Dc(), frame.WindowWidth(), frame.WindowHeight(), frame.Active()};
 }
 
 void PresentAll() {
     if (!g_compositor) return;
     const PanelFrames frames = g_compositor->Render(BuildMainPanelRequest(g_telemetry.Read()));
-    const BYTE alpha = static_cast<BYTE>((100 - g_transparency) * 255 / 100);
-    const bool alphaChanged = g_presentedAlpha != static_cast<int>(alpha);
-    if (alphaChanged || frames.main.Updated()) PresentFrame(g_window.load(), frames.main, alpha);
-    if (alphaChanged || frames.gCard.Updated()) PresentFrame(g_gWindow, frames.gCard, alpha);
-    g_presentedAlpha = alpha;
+    g_retainedMain = Retain(frames.main);
+    g_retainedCard = Retain(frames.gCard);
+    if (frames.main.Active() && frames.main.Updated()) PresentFrame(g_window.load(), frames.main);
+    if (frames.gCard.Active() && frames.gCard.Updated()) PresentFrame(g_gWindow, frames.gCard);
+}
+
+void ApplyWindowTransparency() {
+    if (g_retainedMain.active) PresentLayered(g_window.load(), g_retainedMain.source, g_retainedMain.width, g_retainedMain.height);
+    if (g_retainedCard.active) PresentLayered(g_gWindow, g_retainedCard.source, g_retainedCard.width, g_retainedCard.height);
 }
 
 void StartGlowAnimation(HWND window) {
@@ -2254,7 +2269,8 @@ void WindowMain() {
     LoadSettings();
     CreateFonts();
     g_compositor = std::make_unique<MainPanelCompositor>(g_module);
-    g_presentedAlpha = -1;
+    g_retainedMain = RetainedFrame{};
+    g_retainedCard = RetainedFrame{};
 
     const MainPanelLayout layout(g_showGMeter, g_gmeterSeparate);
     const PanelSize main = layout.Main();
@@ -2314,7 +2330,7 @@ void WindowMain() {
         nullptr, nullptr, g_module, nullptr);
     if (window) {
         g_window = window;
-        ApplyWindowTransparency();
+        PresentAll();
         ShowWindow(window, SW_HIDE);
         RefreshOverlayState(true);
         MSG msg{};
@@ -2332,6 +2348,8 @@ void WindowMain() {
         g_opacityMenu = nullptr;
     }
     g_compositor.reset();
+    g_retainedMain = RetainedFrame{};
+    g_retainedCard = RetainedFrame{};
     if (menuClassRegistered) UnregisterClassW(menuClass.lpszClassName, g_module);
     if (cardClassRegistered) UnregisterClassW(cardClass.lpszClassName, g_module);
     UnregisterClassW(wc.lpszClassName, g_module);

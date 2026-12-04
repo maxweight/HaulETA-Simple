@@ -1308,30 +1308,25 @@ uint32_t WindowPixel(const SurfaceFrame& frame, int x, int y) {
     return frame.Pixels()[static_cast<size_t>(y) * frame.WindowWidth() + x];
 }
 
-int MarginVisiblePixels(const SurfaceFrame& frame, int margin) {
+struct MarginCounts {
     int visible = 0;
-    for (int y = 0; y < frame.WindowHeight(); ++y) {
-        for (int x = 0; x < frame.WindowWidth(); ++x) {
-            const bool outside = x < margin || y < margin ||
-                x >= margin + frame.PanelWidth() || y >= margin + frame.PanelHeight();
-            if (outside && (WindowPixel(frame, x, y) >> 24) > 0) ++visible;
-        }
-    }
-    return visible;
-}
-
-int MarginTintedPixels(const SurfaceFrame& frame, int margin) {
     int tinted = 0;
+};
+
+MarginCounts CountMarginPixels(const SurfaceFrame& frame, int margin) {
+    MarginCounts counts;
     for (int y = 0; y < frame.WindowHeight(); ++y) {
         for (int x = 0; x < frame.WindowWidth(); ++x) {
             const bool outside = x < margin || y < margin ||
                 x >= margin + frame.PanelWidth() || y >= margin + frame.PanelHeight();
+            if (!outside) continue;
             const uint32_t p = WindowPixel(frame, x, y);
-            if (outside && (p >> 24) > 0 && static_cast<int>((p >> 16) & 255) > static_cast<int>(p & 255) + 20)
-                ++tinted;
+            const int alpha = static_cast<int>(p >> 24);
+            if (alpha > 0) ++counts.visible;
+            if (alpha > 0 && static_cast<int>((p >> 16) & 255) > static_cast<int>(p & 255) + 20) ++counts.tinted;
         }
     }
-    return tinted;
+    return counts;
 }
 
 int RegionVisiblePixels(const SurfaceFrame& frame, int left, int top, int right, int bottom, int& widest) {
@@ -1410,16 +1405,17 @@ TEST_CASE("the panel glow tints the outer margin only while it is lit") {
     MainPanelCompositor compositor;
     MainPanelRequest request;
     const PanelFrames dark = compositor.Render(request);
-    CHECK(MarginVisiblePixels(dark.main, 14) == 0);
+    CHECK(CountMarginPixels(dark.main, 14).visible == 0);
 
     request.glow = GlowLevels{0.0, 0.0, 1.0, 0.0};
     const PanelFrames lit = compositor.Render(request);
-    CHECK(MarginVisiblePixels(lit.main, 14) > 0);
-    CHECK(MarginTintedPixels(lit.main, 14) > 0);
+    const MarginCounts margins = CountMarginPixels(lit.main, 14);
+    CHECK(margins.visible > 0);
+    CHECK(margins.tinted > 0);
 
     request.glow = GlowLevels{};
     const PanelFrames unlit = compositor.Render(request);
-    CHECK(MarginVisiblePixels(unlit.main, 14) == 0);
+    CHECK(CountMarginPixels(unlit.main, 14).visible == 0);
 }
 
 TEST_CASE("drag mode marks the panel rim with the accent colour") {
@@ -1525,6 +1521,35 @@ TEST_CASE("the separated card updates only for a new g force reading") {
     const PanelFrames theme = compositor.Render(request);
     CHECK(theme.main.Updated());
     CHECK(theme.gCard.Updated());
+}
+
+TEST_CASE("a separated reading change leaves the main panel frame untouched") {
+    MainPanelCompositor compositor;
+    MainPanelRequest request;
+    request.gMeterSeparate = true;
+    request.gForce.available = true;
+    request.gForce.bodyG = Vec2{-0.3f, 0.1f};
+    request.gForce.magnitude = 0.32;
+    request.gForce.peak = 0.4;
+    request.gForce.trail = {Vec2{0.0f, 0.0f}, Vec2{-0.3f, 0.1f}};
+
+    const PanelFrames first = compositor.Render(request);
+    CHECK(first.main.Updated());
+    CHECK(first.gCard.Updated());
+    const std::vector<uint32_t> mainPixels(first.main.Pixels(),
+        first.main.Pixels() + static_cast<size_t>(first.main.WindowWidth()) * first.main.WindowHeight());
+
+    request.gForce.magnitude = 0.41;
+    request.gForce.trail.push_back(Vec2{-0.35f, 0.12f});
+    const PanelFrames reading = compositor.Render(request);
+    CHECK_FALSE(reading.main.Updated());
+    CHECK(reading.gCard.Updated());
+    CHECK(std::equal(mainPixels.begin(), mainPixels.end(), reading.main.Pixels()));
+
+    const PanelFrames replay = compositor.Render(request);
+    CHECK_FALSE(replay.main.Updated());
+    CHECK_FALSE(replay.gCard.Updated());
+    CHECK(std::equal(mainPixels.begin(), mainPixels.end(), replay.main.Pixels()));
 }
 
 TEST_CASE("the combined panel updates for a new g force reading") {

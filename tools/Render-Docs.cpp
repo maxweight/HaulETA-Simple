@@ -116,6 +116,7 @@ bool RenderSurfaceSample(const TelemetrySnapshot& snapshot, const GMeter& meter,
     BlitPremultiplied(out, outW, outH, frames.main.Pixels(),
         frames.main.WindowWidth(), frames.main.WindowHeight(), x, y);
     if (frames.gCard.Active()) {
+        if (!frames.gCard.Pixels()) return false;
         const MainPanelLayout layout(request.showGMeter, request.gMeterSeparate);
         const int gx = x + frames.main.PanelWidth() + layout.CardGap();
         BlitPremultiplied(out, outW, outH, frames.gCard.Pixels(),
