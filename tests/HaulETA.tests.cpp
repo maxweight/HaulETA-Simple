@@ -262,6 +262,47 @@ TEST_CASE("registration binds the owning instance as the callback context") {
     for (const EventCall& entry : fake.events) CHECK(entry.context == &telemetry);
 }
 
+TEST_CASE("driving activity is part of the snapshot") {
+    FakeScsApi fake;
+    g_fakeApi = &fake;
+    Telemetry telemetry;
+    REQUIRE(telemetry.Register(fake.Value()));
+    CHECK_FALSE(telemetry.Read().driverActive);
+
+    PublishEvent(fake, SCS_TELEMETRY_EVENT_started);
+    CHECK(telemetry.Read().driverActive);
+
+    PublishEvent(fake, SCS_TELEMETRY_EVENT_paused);
+    CHECK_FALSE(telemetry.Read().driverActive);
+}
+
+TEST_CASE("reset clears driving activity from the snapshot") {
+    FakeScsApi fake;
+    g_fakeApi = &fake;
+    Telemetry telemetry;
+    REQUIRE(telemetry.Register(fake.Value()));
+    PublishEvent(fake, SCS_TELEMETRY_EVENT_started);
+    REQUIRE(telemetry.Read().driverActive);
+
+    telemetry.Reset();
+
+    CHECK_FALSE(telemetry.Read().driverActive);
+}
+
+TEST_CASE("a channel reading reaches only the instance that registered it") {
+    FakeScsApi fake;
+    g_fakeApi = &fake;
+    Telemetry owner;
+    Telemetry other;
+    REQUIRE(owner.Register(fake.Value()));
+    const ChannelCall* channel = fake.FindChannel("truck.navigation.speed.limit");
+    REQUIRE(channel != nullptr);
+    const scs_value_t value = FloatValue(25.5f);
+    Publish(*channel, &value);
+    CHECK(owner.Read().speedLimitMps.has_value());
+    CHECK_FALSE(other.Read().speedLimitMps.has_value());
+}
+
 TEST_CASE("speed limit value") {
     FakeScsApi fake;
     const ChannelCall* channel = ArrangeChannel(fake, "truck.navigation.speed.limit");

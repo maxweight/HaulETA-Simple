@@ -137,6 +137,7 @@ struct MotionFrame {
 struct TelemetrySnapshot {
     std::optional<float> speedLimitMps;
     std::optional<Vec2> acceleration;
+    bool driverActive = false;
 };
 
 class VehicleBodyAcceleration {
@@ -194,7 +195,6 @@ private:
 
     mutable std::mutex mutex;
     TelemetrySnapshot snapshot;
-    std::atomic<bool> driverActive{false};
     VehicleBodyAcceleration vehicleBodyAcceleration;
     MotionFrame pendingFrame;
 };
@@ -1403,7 +1403,7 @@ void RefreshOverlayState(bool force = false) {
     const int clientWidth = static_cast<int>(gameClient.right - gameClient.left);
     const int clientHeight = static_cast<int>(gameClient.bottom - gameClient.top);
 
-    const bool show = g_telemetry.DriverActive() && (!g_onFoot.load() || g_dragMode) && !(g_gameWindow && IsIconic(g_gameWindow));
+    const bool show = g_telemetry.Read().driverActive && (!g_onFoot.load() || g_dragMode) && !(g_gameWindow && IsIconic(g_gameWindow));
     const bool place = show && !g_dragMode && hasClient;
     int mainX = g_position.saved ? g_position.x : left + static_cast<int>(clientWidth * 0.3125f);
     int mainY = g_position.saved ? g_position.y : top + static_cast<int>(clientHeight * 0.56f);
@@ -2241,11 +2241,13 @@ TelemetrySnapshot Telemetry::Read() const {
 }
 
 bool Telemetry::DriverActive() const {
-    return driverActive.load();
+    std::lock_guard<std::mutex> lock(mutex);
+    return snapshot.driverActive;
 }
 
 void Telemetry::SetDriverActive(bool active) {
-    driverActive = active;
+    std::lock_guard<std::mutex> lock(mutex);
+    snapshot.driverActive = active;
 }
 
 void Telemetry::PublishSpeedLimit(std::optional<float> speedLimitMps) {
@@ -2282,7 +2284,6 @@ void Telemetry::Reset() {
     snapshot = TelemetrySnapshot{};
     vehicleBodyAcceleration.Reset();
     pendingFrame = MotionFrame{};
-    driverActive = false;
 }
 
 BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID) {
