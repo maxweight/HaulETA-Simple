@@ -765,33 +765,27 @@ uint32_t Pack(Rgb c) {
 }
 
 struct PixelTarget { uint32_t* pixels = nullptr; int width = 0; int height = 0; };
-PixelTarget g_target;
-struct TargetScope {
-    PixelTarget saved;
-    TargetScope(uint32_t* pixels, int width, int height) : saved(g_target) { g_target = {pixels, width, height}; }
-    ~TargetScope() { g_target = saved; }
-};
 
-void BlendPixel(int x, int y, Rgb c, double alpha) {
-    if (alpha <= 0.0 || !g_target.pixels || x < 0 || y < 0 || x >= g_target.width || y >= g_target.height) return;
-    uint32_t& p = g_target.pixels[static_cast<size_t>(y) * g_target.width + x];
+void BlendPixel(PixelTarget target, int x, int y, Rgb c, double alpha) {
+    if (alpha <= 0.0 || !target.pixels || x < 0 || y < 0 || x >= target.width || y >= target.height) return;
+    uint32_t& p = target.pixels[static_cast<size_t>(y) * target.width + x];
     const Rgb under{static_cast<int>((p >> 16) & 255), static_cast<int>((p >> 8) & 255), static_cast<int>(p & 255)};
     p = Pack(Mix(under, c, std::min(alpha, 1.0)));
 }
 
 template <typename Sdf, typename Color>
-void FillShape(double left, double top, double right, double bottom, Sdf sdf, Color color,
+void FillShape(PixelTarget target, double left, double top, double right, double bottom, Sdf sdf, Color color,
     double opacity = 1.0, double soft = 1.0) {
     const int x0 = std::max(0, static_cast<int>(std::floor(left)));
     const int y0 = std::max(0, static_cast<int>(std::floor(top)));
-    const int x1 = std::min(g_target.width, static_cast<int>(std::ceil(right)));
-    const int y1 = std::min(g_target.height, static_cast<int>(std::ceil(bottom)));
+    const int x1 = std::min(target.width, static_cast<int>(std::ceil(right)));
+    const int y1 = std::min(target.height, static_cast<int>(std::ceil(bottom)));
     for (int y = y0; y < y1; ++y) {
         for (int x = x0; x < x1; ++x) {
             const double px = x + 0.5;
             const double py = y + 0.5;
             const double coverage = std::clamp(0.5 - sdf(px, py) / soft, 0.0, 1.0);
-            if (coverage > 0.0) BlendPixel(x, y, color(px, py), coverage * opacity);
+            if (coverage > 0.0) BlendPixel(target, x, y, color(px, py), coverage * opacity);
         }
     }
 }
@@ -1009,17 +1003,17 @@ constexpr Rgb kLightFaceTop{250, 250, 253};
 constexpr Rgb kLightFaceBottom{234, 233, 243};
 Rgb VioletFrame(double t) { return Mix(Rgb{136, 108, 255}, Rgb{84, 54, 214}, t); }
 
-void DrawSpeedLimitSign(HDC dc, int x, int y, int size, const TelemetrySnapshot& snapshot) {
+void DrawSpeedLimitSign(HDC dc, PixelTarget target, int x, int y, int size, const TelemetrySnapshot& snapshot) {
     const double cx = x + size / 2.0;
     const double cy = y + size / 2.0;
     const double r = size / 2.0;
-    FillShape(cx - r - 5, cy - r - 3, cx + r + 5, cy + r + 7,
+    FillShape(target, cx - r - 5, cy - r - 3, cx + r + 5, cy + r + 7,
         [=](double px, double py) { return SdCircle(px, py, cx, cy + 1.5, r); }, Solid({0, 0, 0}), std::min(1.0, g_pal.shadowAlpha * 1.1), 3.0);
-    FillShape(cx - r, cy - r, cx + r, cy + r,
+    FillShape(target, cx - r, cy - r, cx + r, cy + r,
         [=](double px, double py) { return SdCircle(px, py, cx, cy, r); },
         [=](double, double py) { return Mix(Rgb{240, 62, 62}, Rgb{196, 28, 36}, (py - (cy - r)) / size); });
     const double inner = r - 5.0;
-    FillShape(cx - inner, cy - inner, cx + inner, cy + inner,
+    FillShape(target, cx - inner, cy - inner, cx + inner, cy + inner,
         [=](double px, double py) { return SdCircle(px, py, cx, cy, inner); },
         [=](double, double py) { return Mix(Rgb{252, 252, 250}, Rgb{226, 230, 232}, (py - (cy - inner)) / (2 * inner)); });
 
@@ -1056,12 +1050,12 @@ void GDialPoint(double right, double forward, double& x, double& y) {
     y = kGCenterY + dy;
 }
 
-void DrawGMeterDial(HDC dc) {
+void DrawGMeterDial(HDC dc, PixelTarget target) {
     GdiFlush();
     const double cx = kGCenterX, cy = kGCenterY, R = kGBezelRadius, F = kGFaceRadius;
-    FillShape(cx - R - 5, cy - R - 3, cx + R + 5, cy + R + 7,
+    FillShape(target, cx - R - 5, cy - R - 3, cx + R + 5, cy + R + 7,
         [=](double px, double py) { return SdCircle(px, py, cx, cy + 1.5, R); }, Solid({0, 0, 0}), g_pal.shadowAlpha, 3.0);
-    FillShape(cx - R, cy - R, cx + R, cy + R,
+    FillShape(target, cx - R, cy - R, cx + R, cy + R,
         [=](double px, double py) { return SdCircle(px, py, cx, cy, R); },
         [=](double px, double py) {
             if (g_pal.light) return VioletFrame((py - (cy - R)) / (2 * R));
@@ -1071,31 +1065,31 @@ void DrawGMeterDial(HDC dc) {
         });
     const Rgb faceTop = g_pal.light ? kLightFaceTop : Rgb{34, 39, 45};
     const Rgb faceBottom = g_pal.light ? kLightFaceBottom : Rgb{12, 14, 17};
-    FillShape(cx - F, cy - F, cx + F, cy + F,
+    FillShape(target, cx - F, cy - F, cx + F, cy + F,
         [=](double px, double py) { return SdCircle(px, py, cx, cy, F); },
         [=](double, double py) { return Mix(faceTop, faceBottom, (py - (cy - F)) / (2 * F)); });
-    FillShape(cx - F, cy - F, cx + F, cy + F,
+    FillShape(target, cx - F, cy - F, cx + F, cy + F,
         [=](double px, double py) { const double d = SdCircle(px, py, cx, cy, F); return std::max(d, -(d + 1.0)); },
         Solid({0, 0, 0}), g_pal.light ? 0.18 : 0.6);
     const double scale = (F - 4.0) / kGFullScale;
-    FillShape(cx - F, cy - F, cx + F, cy + F,
+    FillShape(target, cx - F, cy - F, cx + F, cy + F,
         [=](double px, double py) { return SdCircle(px, py, cx, cy, kGComfortGood * scale); }, Solid(kGood), 0.10);
     for (double g : {kGFullScale / 2.0, kGFullScale}) {
         const double r = g * scale;
-        FillShape(cx - r - 2, cy - r - 2, cx + r + 2, cy + r + 2,
+        FillShape(target, cx - r - 2, cy - r - 2, cx + r + 2, cy + r + 2,
             [=](double px, double py) { return std::abs(SdCircle(px, py, cx, cy, r)) - 0.5; },
             Solid(g_pal.tick), g == kGFullScale ? 0.35 : 0.22);
     }
-    FillShape(cx - F, cy - 1, cx + F, cy + 1,
+    FillShape(target, cx - F, cy - 1, cx + F, cy + 1,
         [=](double px, double py) { return SdSegment(px, py, cx - F + 3, cy, cx + F - 3, cy, 0.5); }, Solid(g_pal.tick), 0.22);
-    FillShape(cx - 1, cy - F, cx + 1, cy + F,
+    FillShape(target, cx - 1, cy - F, cx + 1, cy + F,
         [=](double px, double py) { return SdSegment(px, py, cx, cy - F + 3, cx, cy + F - 3, 0.5); }, Solid(g_pal.tick), 0.22);
 
     DrawHeading(dc, g_fonts.label, g_txt->gForce, RECT{kSpeedColumnWidth + 2, 6, kPanelWidth - 6, 24}, DT_CENTER);
     DrawHeading(dc, g_fonts.smallLabel, g_txt->peak, RECT{kGTextLeft, 62, kPanelWidth - 8, 76}, DT_LEFT);
 }
 
-void DrawGMeterDynamic(HDC dc, const GForceReading& reading) {
+void DrawGMeterDynamic(HDC dc, PixelTarget target, const GForceReading& reading) {
     const bool available = reading.available;
     if (available) {
         const int sampleCount = static_cast<int>(reading.trail.size());
@@ -1104,15 +1098,15 @@ void DrawGMeterDynamic(HDC dc, const GForceReading& reading) {
             double x = 0.0, y = 0.0;
             GDialPoint(DialRightAxis(sample.x), sample.z, x, y);
             const double age = static_cast<double>(sampleCount - 1 - index) / kGTrailLength;
-            FillShape(x - 3, y - 3, x + 3, y + 3, [=](double px, double py) { return SdCircle(px, py, x, y, 1.6); },
+            FillShape(target, x - 3, y - 3, x + 3, y + 3, [=](double px, double py) { return SdCircle(px, py, x, y, 1.6); },
                 Solid(g_pal.accent), 0.45 * (1.0 - age));
         }
         double x = 0.0, y = 0.0;
         GDialPoint(DialRightAxis(reading.bodyG.x), reading.bodyG.z, x, y);
         const Rgb color = GComfortColor(reading.magnitude);
-        FillShape(x - 9, y - 9, x + 9, y + 9, [=](double px, double py) { return SdCircle(px, py, x, y, 4.5); },
+        FillShape(target, x - 9, y - 9, x + 9, y + 9, [=](double px, double py) { return SdCircle(px, py, x, y, 4.5); },
             Solid(color), 0.35, 4.0);
-        FillShape(x - 6, y - 6, x + 6, y + 6, [=](double px, double py) { return SdCircle(px, py, x, y, 4.2); },
+        FillShape(target, x - 6, y - 6, x + 6, y + 6, [=](double px, double py) { return SdCircle(px, py, x, y, 4.2); },
             [=](double, double py) { return Mix(Scale(color, 1.2), Scale(color, 0.8), (py - (y - 4.2)) / 8.4); });
     }
 
@@ -1130,26 +1124,26 @@ void DrawGMeterDynamic(HDC dc, const GForceReading& reading) {
     GdiFlush();
 }
 
-void DrawDividerAt(int x) {
+void DrawDividerAt(PixelTarget target, int x) {
     for (int y = kDividerTop; y < kDividerBottom; ++y) {
         const double fade = std::sin(kPi * (y - kDividerTop + 0.5) / (kDividerBottom - kDividerTop));
-        BlendPixel(x, y, {0, 0, 0}, g_pal.dividerDark * fade);
-        BlendPixel(x + 1, y, {255, 255, 255}, g_pal.dividerLight * fade);
+        BlendPixel(target, x, y, {0, 0, 0}, g_pal.dividerDark * fade);
+        BlendPixel(target, x + 1, y, {255, 255, 255}, g_pal.dividerLight * fade);
     }
 }
 
-void DrawDividers() {
-    DrawDividerAt(kSpeedColumnWidth);
+void DrawDividers(PixelTarget target) {
+    DrawDividerAt(target, kSpeedColumnWidth);
 }
 
 void RenderPanel(const TelemetrySnapshot& snapshot) {
-    TargetScope scope(g_canvas.pixels, kPanelWidth, kPanelHeight);
+    const PixelTarget target{g_canvas.pixels, kPanelWidth, kPanelHeight};
     HDC dc = g_canvas.dc;
     std::copy(g_background.begin(), g_background.end(), g_canvas.pixels);
 
-    DrawDividers();
-    DrawSpeedLimitSign(dc, kSpeedSignX, kSpeedSignY, kSpeedSignSize, snapshot);
-    DrawGMeterDial(dc);
+    DrawDividers(target);
+    DrawSpeedLimitSign(dc, target, kSpeedSignX, kSpeedSignY, kSpeedSignSize, snapshot);
+    DrawGMeterDial(dc, target);
 
     DrawTextIn(dc, g_fonts.unit, Ref(g_pal.textLabel), SpeedUnitText(), RECT{4, 68, kSpeedColumnWidth - 4, 90}, DT_CENTER);
 
@@ -1170,10 +1164,10 @@ void AssembleMainPanel() {
 }
 
 void FinishSurface(Surface& s, const GlowLevels& glow) {
-    TargetScope scope(s.panel.data(), s.width, s.height);
+    const PixelTarget target{s.panel.data(), s.width, s.height};
     const double rimWidth = g_dragMode ? 2.0 : 1.0;
     const double w = s.width, h = s.height;
-    FillShape(0, 0, w, h,
+    FillShape(target, 0, 0, w, h,
         [=](double px, double py) {
             const double d = SdRoundRect(px, py, 0, 0, w, h, kPanelRadius);
             return std::max(d, -(d + rimWidth));
@@ -1186,7 +1180,7 @@ void FinishSurface(Surface& s, const GlowLevels& glow) {
                 const GlowColumn& c = s.columns[x + kGlowMargin];
                 const double light = s.inner[static_cast<size_t>(y) * s.width + x] * c.level;
                 if (light > 0.002)
-                    BlendPixel(x, y, Rgb{static_cast<int>(c.rimR), static_cast<int>(c.rimG), static_cast<int>(c.rimB)},
+                    BlendPixel(target, x, y, Rgb{static_cast<int>(c.rimR), static_cast<int>(c.rimG), static_cast<int>(c.rimB)},
                         std::min(1.0, light * 0.9));
             }
     }
@@ -1253,8 +1247,8 @@ void PresentAll(bool rebuild, bool gMeterOnly) {
     if (rebuild || g_panelBase.empty()) RenderPanel(snapshot);
     else std::copy(g_panelBase.begin(), g_panelBase.end(), g_canvas.pixels);
     {
-        TargetScope scope(g_canvas.pixels, kPanelWidth, kPanelHeight);
-        DrawGMeterDynamic(g_canvas.dc, g_gmeter.Read());
+        const PixelTarget target{g_canvas.pixels, kPanelWidth, kPanelHeight};
+        DrawGMeterDynamic(g_canvas.dc, target, g_gmeter.Read());
     }
     if (!gMeterOnly) {
         AssembleMainPanel();
@@ -1596,27 +1590,29 @@ std::wstring MenuUpper(const wchar_t* text) {
     return out;
 }
 
-void MenuFill(double l, double t, double r, double b, double radius, Rgb c, double alpha = 1.0) {
-    FillShape(l - 1, t - 1, r + 1, b + 1,
+void MenuFill(PixelTarget target, double l, double t, double r, double b, double radius, Rgb c, double alpha = 1.0) {
+    FillShape(target, l - 1, t - 1, r + 1, b + 1,
         [=](double px, double py) { return SdRoundRect(px, py, l, t, r, b, radius); }, Solid(c), alpha);
 }
-void MenuFill(const RECT& r, double radius, Rgb c) { MenuFill(r.left, r.top, r.right, r.bottom, radius, c); }
-void MenuBox(const RECT& r, double radius, Rgb border, Rgb fill) {
-    MenuFill(r, radius, border);
-    MenuFill(r.left + 1.0, r.top + 1.0, r.right - 1.0, r.bottom - 1.0, radius - 1.0, fill);
+void MenuFill(PixelTarget target, const RECT& r, double radius, Rgb c) {
+    MenuFill(target, r.left, r.top, r.right, r.bottom, radius, c);
 }
-void MenuStroke(double ax, double ay, double bx, double by, double width, Rgb c) {
-    FillShape(std::min(ax, bx) - width, std::min(ay, by) - width, std::max(ax, bx) + width, std::max(ay, by) + width,
+void MenuBox(PixelTarget target, const RECT& r, double radius, Rgb border, Rgb fill) {
+    MenuFill(target, r, radius, border);
+    MenuFill(target, r.left + 1.0, r.top + 1.0, r.right - 1.0, r.bottom - 1.0, radius - 1.0, fill);
+}
+void MenuStroke(PixelTarget target, double ax, double ay, double bx, double by, double width, Rgb c) {
+    FillShape(target, std::min(ax, bx) - width, std::min(ay, by) - width, std::max(ax, bx) + width, std::max(ay, by) + width,
         [=](double px, double py) { return SdSegment(px, py, ax, ay, bx, by, width / 2.0); }, Solid(c));
 }
-void MenuChevron(double cx, double cy, bool up, Rgb c) {
+void MenuChevron(PixelTarget target, double cx, double cy, bool up, Rgb c) {
     const double d = up ? -2.5 : 2.5;
-    MenuStroke(cx - 5, cy - d, cx, cy + d, 2.0, c);
-    MenuStroke(cx, cy + d, cx + 5, cy - d, 2.0, c);
+    MenuStroke(target, cx - 5, cy - d, cx, cy + d, 2.0, c);
+    MenuStroke(target, cx, cy + d, cx + 5, cy - d, 2.0, c);
 }
-void MenuTick(double x, double y, double size, Rgb c) {
-    MenuStroke(x, y + 0.52 * size, x + 0.38 * size, y + 0.88 * size, 2.2, c);
-    MenuStroke(x + 0.38 * size, y + 0.88 * size, x + size, y + 0.12 * size, 2.2, c);
+void MenuTick(PixelTarget target, double x, double y, double size, Rgb c) {
+    MenuStroke(target, x, y + 0.52 * size, x + 0.38 * size, y + 0.88 * size, 2.2, c);
+    MenuStroke(target, x + 0.38 * size, y + 0.88 * size, x + size, y + 0.12 * size, 2.2, c);
 }
 void MenuLabel(HDC dc, const wchar_t* text, RECT r) {
     const int previous = SetTextCharacterExtra(dc, 1);
@@ -1627,43 +1623,43 @@ void MenuLabel(HDC dc, const wchar_t* text, RECT r) {
 void RenderMenu(const TelemetrySnapshot& snapshot) {
     constexpr int W = kOpacityMenuWidth, H = kOpacityMenuHeight;
     if (!CreateCanvas(g_menuCanvas, W, H)) return;
-    TargetScope scope(g_menuCanvas.pixels, W, H);
+    const PixelTarget target{g_menuCanvas.pixels, W, H};
     HDC dc = g_menuCanvas.dc;
     std::fill(g_menuCanvas.pixels, g_menuCanvas.pixels + static_cast<size_t>(W) * H, Pack(kMenuGround));
 
-    MenuFill(0, 0, W, 1, 0, kMenuLine);
-    MenuFill(0, H - 1, W, H, 0, kMenuLine);
-    MenuFill(0, 0, 1, H, 0, kMenuLine);
-    MenuFill(W - 1, 0, W, H, 0, kMenuLine);
-    MenuFill(kMenuPad, 22, kMenuPad + 8, 50, 2, kMenuYellow);
-    MenuFill(0, kMenuHeaderHeight - 1, W, kMenuHeaderHeight, 0, kMenuLine);
+    MenuFill(target, 0, 0, W, 1, 0, kMenuLine);
+    MenuFill(target, 0, H - 1, W, H, 0, kMenuLine);
+    MenuFill(target, 0, 0, 1, H, 0, kMenuLine);
+    MenuFill(target, W - 1, 0, W, H, 0, kMenuLine);
+    MenuFill(target, kMenuPad, 22, kMenuPad + 8, 50, 2, kMenuYellow);
+    MenuFill(target, 0, kMenuHeaderHeight - 1, W, kMenuHeaderHeight, 0, kMenuLine);
     const RECT badge = MenuBadgeRect();
-    MenuBox(badge, 6, kMenuYellow, kMenuGround);
+    MenuBox(target, badge, 6, kMenuYellow, kMenuGround);
     const RECT close = MenuCloseRect();
-    if (g_menuHot == kHitClose) MenuFill(close, 8, kMenuHover);
+    if (g_menuHot == kHitClose) MenuFill(target, close, 8, kMenuHover);
     {
         const double cx = (close.left + close.right) / 2.0, cy = (close.top + close.bottom) / 2.0;
-        MenuStroke(cx - 7, cy - 7, cx + 7, cy + 7, 2.0, kMenuText);
-        MenuStroke(cx + 7, cy - 7, cx - 7, cy + 7, 2.0, kMenuText);
+        MenuStroke(target, cx - 7, cy - 7, cx + 7, cy + 7, 2.0, kMenuText);
+        MenuStroke(target, cx + 7, cy - 7, cx - 7, cy + 7, 2.0, kMenuText);
     }
 
     const RECT slider = MenuSliderRect();
     const double trackL = slider.left + 10.0, trackR = slider.right - 10.0;
     const double trackY = (slider.top + slider.bottom) / 2.0;
     const double thumbX = trackL + (trackR - trackL) * g_transparency / static_cast<double>(kMaxTransparency);
-    MenuFill(trackL - 3, trackY - 3, trackR + 3, trackY + 3, 3, kMenuBorder);
-    MenuFill(trackL - 3, trackY - 3, thumbX + 3, trackY + 3, 3, kMenuYellow);
+    MenuFill(target, trackL - 3, trackY - 3, trackR + 3, trackY + 3, 3, kMenuBorder);
+    MenuFill(target, trackL - 3, trackY - 3, thumbX + 3, trackY + 3, 3, kMenuYellow);
     const double thumbR = g_menuSliding || g_menuHot == kHitSlider ? 10.5 : 9.0;
-    FillShape(thumbX - thumbR - 1, trackY - thumbR - 1, thumbX + thumbR + 1, trackY + thumbR + 1,
+    FillShape(target, thumbX - thumbR - 1, trackY - thumbR - 1, thumbX + thumbR + 1, trackY + thumbR + 1,
         [=](double px, double py) { return SdCircle(px, py, thumbX, trackY, thumbR); }, Solid(kMenuYellow));
-    FillShape(thumbX - 4, trackY - 4, thumbX + 4, trackY + 4,
+    FillShape(target, thumbX - 4, trackY - 4, thumbX + 4, trackY + 4,
         [=](double px, double py) { return SdCircle(px, py, thumbX, trackY, 3.0); }, Solid(kMenuInk));
 
     for (int f = 0; f < kFieldCount; ++f) {
         const RECT box = MenuFieldRect(f);
         const bool open = g_menuOpen == f;
-        MenuBox(box, 10, open || g_menuHot == kHitField + f ? kMenuYellow : kMenuBorder, kMenuField);
-        MenuChevron(box.right - 22, (box.top + box.bottom) / 2.0, open, kMenuYellow);
+        MenuBox(target, box, 10, open || g_menuHot == kHitField + f ? kMenuYellow : kMenuBorder, kMenuField);
+        MenuChevron(target, box.right - 22, (box.top + box.bottom) / 2.0, open, kMenuYellow);
     }
 
     for (int c = 0; c < kCheckCount; ++c) {
@@ -1671,21 +1667,21 @@ void RenderMenu(const TelemetrySnapshot& snapshot) {
         const int top = (row.top + row.bottom) / 2 - 10;
         const RECT box{row.left, top, row.left + 20, top + 20};
         if (*MenuCheckFlag(c)) {
-            MenuFill(box, 4, g_menuHot == kHitCheck + c ? kMenuYellowHot : kMenuYellow);
-            MenuTick(box.left + 4.0, box.top + 4.0, 12.0, kMenuInk);
+            MenuFill(target, box, 4, g_menuHot == kHitCheck + c ? kMenuYellowHot : kMenuYellow);
+            MenuTick(target, box.left + 4.0, box.top + 4.0, 12.0, kMenuInk);
         } else {
-            MenuBox(box, 4, g_menuHot == kHitCheck + c ? kMenuYellow : kMenuMuted, kMenuField);
+            MenuBox(target, box, 4, g_menuHot == kHitCheck + c ? kMenuYellow : kMenuMuted, kMenuField);
         }
     }
 
-    MenuBox(RECT{kMenuRightX, kMenuTileTop, kMenuRightX + kMenuPreviewCardWidth, kMenuTileBottom}, 10, kMenuLine, kMenuField);
+    MenuBox(target, RECT{kMenuRightX, kMenuTileTop, kMenuRightX + kMenuPreviewCardWidth, kMenuTileBottom}, 10, kMenuLine, kMenuField);
     const double ringX = kMenuRightX + kMenuPreviewCardWidth / 2.0, ringY = kMenuTileTop + 38.0;
-    FillShape(ringX - 26, ringY - 26, ringX + 26, ringY + 26,
+    FillShape(target, ringX - 26, ringY - 26, ringX + 26, ringY + 26,
         [=](double px, double py) { return std::abs(SdCircle(px, py, ringX, ringY, 21.0)) - 2.5; }, Solid(kMenuYellow));
 
-    MenuFill(0, kMenuFooterTop, W, kMenuFooterTop + 1, 0, kMenuLine);
+    MenuFill(target, 0, kMenuFooterTop, W, kMenuFooterTop + 1, 0, kMenuLine);
     const RECT done = MenuDoneRect();
-    MenuFill(done, 10, g_menuHot == kHitDone ? kMenuYellowHot : kMenuYellow);
+    MenuFill(target, done, 10, g_menuHot == kHitDone ? kMenuYellowHot : kMenuYellow);
     GdiFlush();
 
     DrawTextIn(dc, g_fonts.menuTitle, Ref(kMenuText), MenuUpper(g_txt->settingsTitle).c_str(),
@@ -1733,18 +1729,18 @@ void RenderMenu(const TelemetrySnapshot& snapshot) {
     if (g_menuOpen >= 0) {
         GdiFlush();
         const RECT list = MenuListRect(g_menuOpen);
-        FillShape(list.left - 14, list.top - 8, list.right + 14, list.bottom + 22,
+        FillShape(target, list.left - 14, list.top - 8, list.right + 14, list.bottom + 22,
             [=](double px, double py) { return SdRoundRect(px, py, list.left, list.top + 4, list.right, list.bottom + 4, 10); },
             Solid(kMenuInk), 0.6, 12.0);
-        MenuBox(list, 10, kMenuYellow, kMenuField);
+        MenuBox(target, list, 10, kMenuYellow, kMenuField);
         const int selected = MenuSelected(g_menuOpen);
         for (int i = 0; i < MenuOptionCount(g_menuOpen); ++i) {
             const RECT o = MenuOptionRect(g_menuOpen, i);
             if (i == selected) {
-                MenuFill(o, 7, kMenuYellow);
-                MenuTick(o.right - 26.0, (o.top + o.bottom) / 2.0 - 6.0, 12.0, kMenuInk);
+                MenuFill(target, o, 7, kMenuYellow);
+                MenuTick(target, o.right - 26.0, (o.top + o.bottom) / 2.0 - 6.0, 12.0, kMenuInk);
             } else if (g_menuHot == kHitOption + i) {
-                MenuFill(o, 7, kMenuHover);
+                MenuFill(target, o, 7, kMenuHover);
             }
         }
         GdiFlush();
