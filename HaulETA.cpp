@@ -1261,27 +1261,25 @@ struct MainPanelRequest {
 class SurfaceFrame {
 public:
     SurfaceFrame() = default;
-    SurfaceFrame(const uint32_t* pixels, int panelWidth, int panelHeight, int windowWidth, int windowHeight,
-        HDC hdc, bool active, bool updated)
-        : pixelData(pixels), source(hdc), logicalWidth(panelWidth), logicalHeight(panelHeight),
-          bufferedWidth(windowWidth), bufferedHeight(windowHeight), shown(active), changed(updated) {}
+    SurfaceFrame(const uint32_t* pixels, PanelSize logical, PanelSize buffered, HDC hdc, bool active,
+        bool updated)
+        : pixelData(pixels), source(hdc), logicalSize(logical), bufferedSize(buffered), shown(active),
+          changed(updated) {}
 
     const uint32_t* Pixels() const { return pixelData; }
-    int PanelWidth() const { return logicalWidth; }
-    int PanelHeight() const { return logicalHeight; }
-    int WindowWidth() const { return bufferedWidth; }
-    int WindowHeight() const { return bufferedHeight; }
+    int PanelWidth() const { return logicalSize.width; }
+    int PanelHeight() const { return logicalSize.height; }
+    int WindowWidth() const { return bufferedSize.windowWidth; }
+    int WindowHeight() const { return bufferedSize.windowHeight; }
     HDC Dc() const { return source; }
     bool Active() const { return shown; }
     bool Updated() const { return changed; }
 
 private:
     const uint32_t* pixelData = nullptr;
+    PanelSize logicalSize;
+    PanelSize bufferedSize;
     HDC source = nullptr;
-    int logicalWidth = 0;
-    int logicalHeight = 0;
-    int bufferedWidth = 0;
-    int bufferedHeight = 0;
     bool shown = false;
     bool changed = false;
 };
@@ -1392,8 +1390,8 @@ PanelPaint MainPanelCompositor::MakePaint(const MainPanelRequest& request) const
 }
 
 SurfaceFrame MainPanelCompositor::MakeFrame(const Surface& surface, bool active, bool updated) const {
-    return SurfaceFrame(surface.frame.pixels, surface.width, surface.height, surface.windowWidth,
-        surface.windowHeight, surface.frame.dc, active, updated);
+    const PanelSize size{surface.width, surface.height, surface.windowWidth, surface.windowHeight};
+    return SurfaceFrame(surface.frame.pixels, size, size, surface.frame.dc, active, updated);
 }
 
 bool MainPanelCompositor::SameReading(const GForceReading& left, const GForceReading& right) {
