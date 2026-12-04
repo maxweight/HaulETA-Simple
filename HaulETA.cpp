@@ -464,9 +464,7 @@ double AccelerationInUnits(double g, AccelerationUnit unit) {
     return unit == AccelerationUnit::MetersPerSecondSquared ? g * kGravity : g;
 }
 void FormatAccelerationValue(wchar_t* buffer, size_t count, double g, AccelerationUnit unit) {
-    _snwprintf_s(buffer, count, _TRUNCATE,
-        unit == AccelerationUnit::MetersPerSecondSquared ? L"%.1f" : L"%.2f",
-        AccelerationInUnits(g, unit));
+    _snwprintf_s(buffer, count, _TRUNCATE, L"%.2f", AccelerationInUnits(g, unit));
 }
 constexpr Rgb kGood{88, 214, 140};
 constexpr Rgb kCaution{255, 184, 64};
