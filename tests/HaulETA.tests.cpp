@@ -251,6 +251,17 @@ TEST_CASE("registration") {
     CHECK(fake.FindEvent(SCS_TELEMETRY_EVENT_frame_end) != nullptr);
 }
 
+TEST_CASE("registration binds the owning instance as the callback context") {
+    FakeScsApi fake;
+    g_fakeApi = &fake;
+    Telemetry telemetry;
+    REQUIRE(telemetry.Register(fake.Value()));
+    REQUIRE(fake.channels.size() == 3);
+    for (const ChannelCall& channel : fake.channels) CHECK(channel.context == &telemetry);
+    REQUIRE(fake.events.size() == 4);
+    for (const EventCall& entry : fake.events) CHECK(entry.context == &telemetry);
+}
+
 TEST_CASE("speed limit value") {
     FakeScsApi fake;
     const ChannelCall* channel = ArrangeChannel(fake, "truck.navigation.speed.limit");

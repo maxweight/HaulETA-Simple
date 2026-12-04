@@ -178,6 +178,20 @@ public:
     void EndMotionFrame();
 
 private:
+    static Telemetry* Owner(const scs_context_t context);
+    static void SCSAPIFUNC StoreSpeedLimit(const scs_string_t name, const scs_u32_t index,
+        const scs_value_t* value, const scs_context_t context);
+    static void SCSAPIFUNC StoreDrivingState(const scs_event_t event, const void* eventInfo,
+        const scs_context_t context);
+    static void SCSAPIFUNC StoreMotionVelocity(const scs_string_t name, const scs_u32_t index,
+        const scs_value_t* value, const scs_context_t context);
+    static void SCSAPIFUNC StoreMotionPlacement(const scs_string_t name, const scs_u32_t index,
+        const scs_value_t* value, const scs_context_t context);
+    static void SCSAPIFUNC StoreFrameStart(const scs_event_t event, const void* eventInfo,
+        const scs_context_t context);
+    static void SCSAPIFUNC StoreFrameEnd(const scs_event_t event, const void* eventInfo,
+        const scs_context_t context);
+
     mutable std::mutex mutex;
     TelemetrySnapshot snapshot;
     std::atomic<bool> driverActive{false};
@@ -499,56 +513,6 @@ std::optional<T> ReadOptional(const scs_value_t* value, scs_value_type_t type, C
     if (!value || value->type != type) return std::nullopt;
     return std::optional<T>{convert(*value)};
 }
-
-void SCSAPIFUNC StoreSpeedLimit(const scs_string_t, const scs_u32_t, const scs_value_t* value, const scs_context_t) {
-    g_telemetry.PublishSpeedLimit(ReadOptional<float>(value, SCS_VALUE_TYPE_float,
-        [](const scs_value_t& reading) { return reading.value_float.value; }));
-}
-
-void SCSAPIFUNC StoreDrivingState(const scs_event_t event, const void*, const scs_context_t) {
-    if (event == SCS_TELEMETRY_EVENT_started) g_telemetry.SetDriverActive(true);
-    else if (event == SCS_TELEMETRY_EVENT_paused) g_telemetry.SetDriverActive(false);
-}
-
-void SCSAPIFUNC StoreMotionVelocity(const scs_string_t, const scs_u32_t, const scs_value_t* value, const scs_context_t) {
-    g_telemetry.SetBodyVelocity(ReadOptional<Vec3>(value, SCS_VALUE_TYPE_fvector,
-        [](const scs_value_t& reading) {
-            return Vec3{reading.value_fvector.x, reading.value_fvector.y, reading.value_fvector.z};
-        }));
-}
-
-void SCSAPIFUNC StoreMotionPlacement(const scs_string_t, const scs_u32_t, const scs_value_t* value, const scs_context_t) {
-    g_telemetry.SetOrientation(ReadOptional<Orientation>(value, SCS_VALUE_TYPE_dplacement,
-        [](const scs_value_t& reading) {
-            const scs_value_euler_t& euler = reading.value_dplacement.orientation;
-            return Orientation{euler.heading, euler.pitch, euler.roll};
-        }));
-}
-
-void SCSAPIFUNC StoreFrameStart(const scs_event_t, const void* const eventInfo, const scs_context_t) {
-    const auto* start = static_cast<const scs_telemetry_frame_start_t*>(eventInfo);
-    if (!start) {
-        g_telemetry.BeginMotionFrame(0, true);
-        return;
-    }
-    g_telemetry.BeginMotionFrame(start->paused_simulation_time,
-        (start->flags & SCS_TELEMETRY_FRAME_START_FLAG_timer_restart) != 0);
-}
-
-void SCSAPIFUNC StoreFrameEnd(const scs_event_t, const void*, const scs_context_t) {
-    g_telemetry.EndMotionFrame();
-}
-
-const ChannelRegistration kTelemetryChannels[] = {
-    {SCS_TELEMETRY_TRUCK_CHANNEL_navigation_speed_limit, SCS_U32_NIL, SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_no_value,
-        StoreSpeedLimit, "HaulETA: navigation speed limit channel is unavailable."},
-    {SCS_TELEMETRY_TRUCK_CHANNEL_local_linear_velocity, SCS_U32_NIL, SCS_VALUE_TYPE_fvector,
-        SCS_TELEMETRY_CHANNEL_FLAG_each_frame | SCS_TELEMETRY_CHANNEL_FLAG_no_value,
-        StoreMotionVelocity, "HaulETA: body velocity channel is unavailable; the G-meter will show no values."},
-    {SCS_TELEMETRY_TRUCK_CHANNEL_world_placement, SCS_U32_NIL, SCS_VALUE_TYPE_dplacement,
-        SCS_TELEMETRY_CHANNEL_FLAG_each_frame | SCS_TELEMETRY_CHANNEL_FLAG_no_value,
-        StoreMotionPlacement, "HaulETA: placement channel is unavailable; the G-meter will show no values."},
-};
 
 void StoreLamp(const scs_string_t, const scs_u32_t, const scs_value_t* value, const scs_context_t context) {
     auto* state = static_cast<std::atomic<bool>*>(context);
@@ -2185,25 +2149,90 @@ void VehicleBodyAcceleration::Reset() {
 
 bool Telemetry::Register(const ScsApi& api) {
     if (!api.registerForChannel || !api.registerForEvent) return false;
+    const ChannelRegistration channels[] = {
+        {SCS_TELEMETRY_TRUCK_CHANNEL_navigation_speed_limit, SCS_U32_NIL, SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_no_value,
+            StoreSpeedLimit, "HaulETA: navigation speed limit channel is unavailable."},
+        {SCS_TELEMETRY_TRUCK_CHANNEL_local_linear_velocity, SCS_U32_NIL, SCS_VALUE_TYPE_fvector,
+            SCS_TELEMETRY_CHANNEL_FLAG_each_frame | SCS_TELEMETRY_CHANNEL_FLAG_no_value,
+            StoreMotionVelocity, "HaulETA: body velocity channel is unavailable; the G-meter will show no values."},
+        {SCS_TELEMETRY_TRUCK_CHANNEL_world_placement, SCS_U32_NIL, SCS_VALUE_TYPE_dplacement,
+            SCS_TELEMETRY_CHANNEL_FLAG_each_frame | SCS_TELEMETRY_CHANNEL_FLAG_no_value,
+            StoreMotionPlacement, "HaulETA: placement channel is unavailable; the G-meter will show no values."},
+    };
     bool registered = true;
-    for (const ChannelRegistration& channel : kTelemetryChannels) {
+    for (const ChannelRegistration& channel : channels) {
         if (api.registerForChannel(channel.name, channel.index, channel.type, channel.flags,
-                channel.callback, nullptr) != SCS_RESULT_ok) {
+                channel.callback, this) != SCS_RESULT_ok) {
             registered = false;
             if (api.log) api.log(SCS_LOG_TYPE_warning, channel.failureMessage);
         }
     }
-    if (api.registerForEvent(SCS_TELEMETRY_EVENT_started, StoreDrivingState, nullptr) != SCS_RESULT_ok ||
-        api.registerForEvent(SCS_TELEMETRY_EVENT_paused, StoreDrivingState, nullptr) != SCS_RESULT_ok) {
+    if (api.registerForEvent(SCS_TELEMETRY_EVENT_started, StoreDrivingState, this) != SCS_RESULT_ok ||
+        api.registerForEvent(SCS_TELEMETRY_EVENT_paused, StoreDrivingState, this) != SCS_RESULT_ok) {
         if (api.log)
             api.log(SCS_LOG_TYPE_warning, "HaulETA: driving-state events are unavailable; the overlay will remain hidden until gameplay starts.");
     }
-    if (api.registerForEvent(SCS_TELEMETRY_EVENT_frame_start, StoreFrameStart, nullptr) != SCS_RESULT_ok ||
-        api.registerForEvent(SCS_TELEMETRY_EVENT_frame_end, StoreFrameEnd, nullptr) != SCS_RESULT_ok) {
+    if (api.registerForEvent(SCS_TELEMETRY_EVENT_frame_start, StoreFrameStart, this) != SCS_RESULT_ok ||
+        api.registerForEvent(SCS_TELEMETRY_EVENT_frame_end, StoreFrameEnd, this) != SCS_RESULT_ok) {
         if (api.log)
             api.log(SCS_LOG_TYPE_warning, "HaulETA: frame events are unavailable; the G-meter will show no values.");
     }
     return registered;
+}
+
+Telemetry* Telemetry::Owner(const scs_context_t context) {
+    return static_cast<Telemetry*>(context);
+}
+
+void SCSAPIFUNC Telemetry::StoreSpeedLimit(const scs_string_t, const scs_u32_t, const scs_value_t* value, const scs_context_t context) {
+    Telemetry* owner = Owner(context);
+    if (!owner) return;
+    owner->PublishSpeedLimit(ReadOptional<float>(value, SCS_VALUE_TYPE_float,
+        [](const scs_value_t& reading) { return reading.value_float.value; }));
+}
+
+void SCSAPIFUNC Telemetry::StoreDrivingState(const scs_event_t event, const void*, const scs_context_t context) {
+    Telemetry* owner = Owner(context);
+    if (!owner) return;
+    if (event == SCS_TELEMETRY_EVENT_started) owner->SetDriverActive(true);
+    else if (event == SCS_TELEMETRY_EVENT_paused) owner->SetDriverActive(false);
+}
+
+void SCSAPIFUNC Telemetry::StoreMotionVelocity(const scs_string_t, const scs_u32_t, const scs_value_t* value, const scs_context_t context) {
+    Telemetry* owner = Owner(context);
+    if (!owner) return;
+    owner->SetBodyVelocity(ReadOptional<Vec3>(value, SCS_VALUE_TYPE_fvector,
+        [](const scs_value_t& reading) {
+            return Vec3{reading.value_fvector.x, reading.value_fvector.y, reading.value_fvector.z};
+        }));
+}
+
+void SCSAPIFUNC Telemetry::StoreMotionPlacement(const scs_string_t, const scs_u32_t, const scs_value_t* value, const scs_context_t context) {
+    Telemetry* owner = Owner(context);
+    if (!owner) return;
+    owner->SetOrientation(ReadOptional<Orientation>(value, SCS_VALUE_TYPE_dplacement,
+        [](const scs_value_t& reading) {
+            const scs_value_euler_t& euler = reading.value_dplacement.orientation;
+            return Orientation{euler.heading, euler.pitch, euler.roll};
+        }));
+}
+
+void SCSAPIFUNC Telemetry::StoreFrameStart(const scs_event_t, const void* const eventInfo, const scs_context_t context) {
+    Telemetry* owner = Owner(context);
+    if (!owner) return;
+    const auto* start = static_cast<const scs_telemetry_frame_start_t*>(eventInfo);
+    if (!start) {
+        owner->BeginMotionFrame(0, true);
+        return;
+    }
+    owner->BeginMotionFrame(start->paused_simulation_time,
+        (start->flags & SCS_TELEMETRY_FRAME_START_FLAG_timer_restart) != 0);
+}
+
+void SCSAPIFUNC Telemetry::StoreFrameEnd(const scs_event_t, const void*, const scs_context_t context) {
+    Telemetry* owner = Owner(context);
+    if (!owner) return;
+    owner->EndMotionFrame();
 }
 
 TelemetrySnapshot Telemetry::Read() const {
