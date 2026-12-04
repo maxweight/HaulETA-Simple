@@ -253,6 +253,17 @@ TEST_CASE("speed in display units") {
     CHECK(SpeedInUnits(10.0, true) == doctest::Approx(22.369362921));
 }
 
+TEST_CASE("acceleration in display units") {
+    CHECK(AccelerationInUnits(1.0, false) == doctest::Approx(1.0));
+    CHECK(AccelerationInUnits(0.5, true) == doctest::Approx(4.903325));
+
+    wchar_t buffer[16]{};
+    FormatAccelerationValue(buffer, _countof(buffer), 0.154, false);
+    CHECK(std::wstring(buffer) == L"0.15");
+    FormatAccelerationValue(buffer, _countof(buffer), 0.154, true);
+    CHECK(std::wstring(buffer) == L"1.5");
+}
+
 TEST_CASE("registration") {
     FakeScsApi fake;
     Telemetry telemetry;
@@ -1580,4 +1591,84 @@ TEST_CASE("the combined panel updates for a new g force reading") {
 
     const PanelFrames hiddenRepeat = compositor.Render(request);
     CHECK_FALSE(hiddenRepeat.main.Updated());
+}
+
+TEST_CASE("switching acceleration units updates the g meter") {
+    MainPanelCompositor compositor;
+    MainPanelRequest request;
+    request.gMeterSeparate = true;
+    request.gForce.available = true;
+    request.gForce.magnitude = 0.25;
+    request.gForce.peak = 0.30;
+
+    const PanelFrames first = compositor.Render(request);
+    REQUIRE(first.main.Updated());
+    REQUIRE(first.gCard.Updated());
+    const std::vector<uint32_t> mainPixels(first.main.Pixels(),
+        first.main.Pixels() + static_cast<size_t>(first.main.WindowWidth()) * first.main.WindowHeight());
+    const std::vector<uint32_t> cardPixels(first.gCard.Pixels(),
+        first.gCard.Pixels() + static_cast<size_t>(first.gCard.WindowWidth()) * first.gCard.WindowHeight());
+
+    request.useMps2 = true;
+    const PanelFrames switched = compositor.Render(request);
+    CHECK_FALSE(switched.main.Updated());
+    CHECK(switched.gCard.Updated());
+    CHECK(std::equal(mainPixels.begin(), mainPixels.end(), switched.main.Pixels()));
+    CHECK_FALSE(std::equal(cardPixels.begin(), cardPixels.end(), switched.gCard.Pixels()));
+
+    request.gMeterSeparate = false;
+    const PanelFrames combined = compositor.Render(request);
+    REQUIRE(combined.main.Updated());
+
+    request.useMps2 = false;
+    const PanelFrames combinedSwitched = compositor.Render(request);
+    CHECK(combinedSwitched.main.Updated());
+}
+
+TEST_CASE("acceleration unit preference round-trips and defaults to g") {
+    wchar_t tempDir[MAX_PATH]{};
+    REQUIRE(GetTempPathW(MAX_PATH, tempDir) > 0);
+    const std::wstring iniPath = std::wstring(tempDir) + L"HaulETA_test_accel_units.ini";
+    DeleteFileW(iniPath.c_str());
+
+    CHECK_FALSE(LoadAccelUnitFrom(iniPath.c_str()));
+
+    WritePrivateProfileStringW(L"appearance", L"accel_units", L"unknown", iniPath.c_str());
+    CHECK_FALSE(LoadAccelUnitFrom(iniPath.c_str()));
+
+    SaveAccelUnitTo(iniPath.c_str(), true);
+    CHECK(LoadAccelUnitFrom(iniPath.c_str()));
+
+    SaveAccelUnitTo(iniPath.c_str(), false);
+    CHECK_FALSE(LoadAccelUnitFrom(iniPath.c_str()));
+
+    DeleteFileW(iniPath.c_str());
+}
+
+TEST_CASE("acceleration unit menu field exposes two options in every language") {
+    CHECK(kFieldCount == 4);
+    CHECK(MenuOptionCount(kFieldAccelUnits) == 2);
+
+    const UiText* savedTxt = g_txt;
+    const bool savedUseMps2 = g_useMps2;
+
+    for (int i = 0; i < kLanguageCount; ++i) {
+        g_txt = &kTexts[i];
+        CHECK(MenuFieldLabel(kFieldUnits) != nullptr);
+        CHECK(std::wstring(MenuFieldLabel(kFieldUnits)).size() > 0);
+        CHECK(MenuFieldLabel(kFieldAccelUnits) != nullptr);
+        CHECK(std::wstring(MenuFieldLabel(kFieldAccelUnits)).size() > 0);
+        CHECK(MenuOptionText(kFieldAccelUnits, 0) != nullptr);
+        CHECK(std::wstring(MenuOptionText(kFieldAccelUnits, 0)).size() > 0);
+        CHECK(MenuOptionText(kFieldAccelUnits, 1) != nullptr);
+        CHECK(std::wstring(MenuOptionText(kFieldAccelUnits, 1)).size() > 0);
+    }
+
+    g_useMps2 = false;
+    CHECK(MenuSelected(kFieldAccelUnits) == 0);
+    g_useMps2 = true;
+    CHECK(MenuSelected(kFieldAccelUnits) == 1);
+
+    g_txt = savedTxt;
+    g_useMps2 = savedUseMps2;
 }
