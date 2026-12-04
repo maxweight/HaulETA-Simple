@@ -110,7 +110,7 @@ const ChannelCall* ArrangeChannel(FakeScsApi& fake, Telemetry& telemetry, const 
     return fake.FindChannel(name);
 }
 
-bool ArrangeMotion(FakeScsApi& fake, Telemetry& telemetry) {
+bool RegisterTelemetry(FakeScsApi& fake, Telemetry& telemetry) {
     g_fakeApi = &fake;
     return telemetry.Register(fake.Value());
 }
@@ -265,7 +265,7 @@ TEST_CASE("speed in display units") {
 TEST_CASE("registration") {
     FakeScsApi fake;
     Telemetry telemetry;
-    REQUIRE(ArrangeMotion(fake, telemetry));
+    REQUIRE(RegisterTelemetry(fake, telemetry));
     REQUIRE(fake.channels.size() == 8);
 
     CHECK(fake.channels[0].name == "truck.navigation.speed.limit");
@@ -292,7 +292,7 @@ TEST_CASE("registration") {
 TEST_CASE("registration binds the owning instance as the callback context") {
     FakeScsApi fake;
     Telemetry telemetry;
-    REQUIRE(ArrangeMotion(fake, telemetry));
+    REQUIRE(RegisterTelemetry(fake, telemetry));
     REQUIRE(fake.channels.size() == 8);
     for (const ChannelCall& channel : fake.channels) CHECK(channel.context == &telemetry);
     REQUIRE(fake.events.size() == 4);
@@ -302,7 +302,7 @@ TEST_CASE("registration binds the owning instance as the callback context") {
 TEST_CASE("driving activity is part of the snapshot") {
     FakeScsApi fake;
     Telemetry telemetry;
-    REQUIRE(ArrangeMotion(fake, telemetry));
+    REQUIRE(RegisterTelemetry(fake, telemetry));
     CHECK_FALSE(telemetry.Read().driverActive);
 
     PublishEvent(fake, SCS_TELEMETRY_EVENT_started);
@@ -315,7 +315,7 @@ TEST_CASE("driving activity is part of the snapshot") {
 TEST_CASE("reset clears driving activity from the snapshot") {
     FakeScsApi fake;
     Telemetry telemetry;
-    REQUIRE(ArrangeMotion(fake, telemetry));
+    REQUIRE(RegisterTelemetry(fake, telemetry));
     PublishEvent(fake, SCS_TELEMETRY_EVENT_started);
     REQUIRE(telemetry.Read().driverActive);
 
@@ -352,7 +352,7 @@ TEST_CASE("speed limit value") {
 TEST_CASE("acceleration value") {
     FakeScsApi fake;
     Telemetry telemetry;
-    REQUIRE(ArrangeMotion(fake, telemetry));
+    REQUIRE(RegisterTelemetry(fake, telemetry));
     DriveFrame(fake, MotionStep{}.At(1000000).Moving(-3.0f, 0.0f, -4.0f));
     DriveFrame(fake, MotionStep{}.At(1100000).Moving(-4.5f, 0.0f, -1.75f));
     const TelemetrySnapshot snapshot = telemetry.Read();
@@ -457,7 +457,7 @@ TEST_CASE("driver active") {
 TEST_CASE("lamp channels reach the snapshot") {
     FakeScsApi fake;
     Telemetry telemetry;
-    REQUIRE(ArrangeChannel(fake, telemetry, "truck.light.lblinker") != nullptr);
+    REQUIRE(RegisterTelemetry(fake, telemetry));
 
     for (const LampChannel& lamp : kLampChannels) {
         CAPTURE(lamp.name);
@@ -491,7 +491,7 @@ TEST_CASE("a lamp identifies itself independently of the channel name it is call
 TEST_CASE("an unreported lamp channel stays off") {
     FakeScsApi fake;
     Telemetry telemetry;
-    REQUIRE(ArrangeChannel(fake, telemetry, "truck.light.lblinker") != nullptr);
+    REQUIRE(RegisterTelemetry(fake, telemetry));
 
     for (const LampChannel& lamp : kLampChannels) {
         CAPTURE(lamp.name);
@@ -515,7 +515,7 @@ TEST_CASE("a lamp transition wakes the glow animation") {
     LampObserver observer;
     Telemetry telemetry([&observer] { observer(); });
     observer.telemetry = &telemetry;
-    REQUIRE(ArrangeChannel(fake, telemetry, "truck.light.lblinker") != nullptr);
+    REQUIRE(RegisterTelemetry(fake, telemetry));
 
     for (const LampChannel& lamp : kLampChannels) {
         CAPTURE(lamp.name);
@@ -580,7 +580,7 @@ TEST_CASE("reset clears every lamp without waking the glow animation") {
     FakeScsApi fake;
     LampObserver observer;
     Telemetry telemetry([&observer] { observer(); });
-    REQUIRE(ArrangeChannel(fake, telemetry, "truck.light.lblinker") != nullptr);
+    REQUIRE(RegisterTelemetry(fake, telemetry));
     const scs_value_t on = BoolValue(true);
     for (const LampChannel& lamp : kLampChannels) {
         const ChannelCall* channel = fake.FindChannel(lamp.name);
@@ -634,7 +634,7 @@ TEST_CASE("a failed blinker channel logs one grouped warning") {
         fake.rejectNames = {rejected};
         Telemetry telemetry;
 
-        CHECK(ArrangeMotion(fake, telemetry));
+        CHECK(RegisterTelemetry(fake, telemetry));
         REQUIRE(fake.logLines.size() == 1);
         CHECK(fake.logLines[0] == "HaulETA: blinker lamp channels are unavailable; the panel edge will not light up with the indicators.");
     }
@@ -647,7 +647,7 @@ TEST_CASE("a failed head lamp channel logs one grouped warning") {
         fake.rejectNames = {rejected};
         Telemetry telemetry;
 
-        CHECK(ArrangeMotion(fake, telemetry));
+        CHECK(RegisterTelemetry(fake, telemetry));
         REQUIRE(fake.logLines.size() == 1);
         CHECK(fake.logLines[0] == "HaulETA: head lamp channels are unavailable; the frame will not light up with the headlights.");
     }
@@ -658,7 +658,7 @@ TEST_CASE("every failed head lamp channel still logs one grouped warning") {
     fake.rejectNames = {"truck.light.parking", "truck.light.beam.low", "truck.light.beam.high"};
     Telemetry telemetry;
 
-    CHECK(ArrangeMotion(fake, telemetry));
+    CHECK(RegisterTelemetry(fake, telemetry));
     REQUIRE(fake.logLines.size() == 1);
     CHECK(fake.logLines[0] == "HaulETA: head lamp channels are unavailable; the frame will not light up with the headlights.");
 }
@@ -667,7 +667,7 @@ TEST_CASE("registration failure") {
     FakeScsApi fake;
     Telemetry telemetry;
     fake.rejectChannels = true;
-    CHECK_FALSE(ArrangeMotion(fake, telemetry));
+    CHECK_FALSE(RegisterTelemetry(fake, telemetry));
     CHECK(fake.logLines.size() == 5);
     for (const std::string& line : fake.logLines) CHECK(line.find("unavailable") != std::string::npos);
     CHECK(fake.logLines[3] == "HaulETA: blinker lamp channels are unavailable; the panel edge will not light up with the indicators.");
@@ -781,7 +781,7 @@ TEST_CASE("g meter clears the reading and the trail on absent input") {
 TEST_CASE("first motion frame has no acceleration") {
     FakeScsApi fake;
     Telemetry telemetry;
-    REQUIRE(ArrangeMotion(fake, telemetry));
+    REQUIRE(RegisterTelemetry(fake, telemetry));
     DriveFrame(fake, MotionStep{}.At(1000));
     CHECK_FALSE(telemetry.Read().acceleration.has_value());
 }
@@ -789,7 +789,7 @@ TEST_CASE("first motion frame has no acceleration") {
 TEST_CASE("second complete motion frame has acceleration") {
     FakeScsApi fake;
     Telemetry telemetry;
-    REQUIRE(ArrangeMotion(fake, telemetry));
+    REQUIRE(RegisterTelemetry(fake, telemetry));
     DriveFrame(fake, MotionStep{}.At(1000));
     DriveFrame(fake, MotionStep{}.At(2000));
     CHECK(telemetry.Read().acceleration.has_value());
@@ -798,7 +798,7 @@ TEST_CASE("second complete motion frame has acceleration") {
 TEST_CASE("a motion frame without orientation has no acceleration") {
     FakeScsApi fake;
     Telemetry telemetry;
-    REQUIRE(ArrangeMotion(fake, telemetry));
+    REQUIRE(RegisterTelemetry(fake, telemetry));
     DriveFrame(fake, MotionStep{}.At(1000));
     DriveFrame(fake, MotionStep{}.At(2000).WithoutOrientation());
     CHECK_FALSE(telemetry.Read().acceleration.has_value());
@@ -807,7 +807,7 @@ TEST_CASE("a motion frame without orientation has no acceleration") {
 TEST_CASE("a motion frame without body velocity has no acceleration") {
     FakeScsApi fake;
     Telemetry telemetry;
-    REQUIRE(ArrangeMotion(fake, telemetry));
+    REQUIRE(RegisterTelemetry(fake, telemetry));
     DriveFrame(fake, MotionStep{}.At(1000));
     DriveFrame(fake, MotionStep{}.At(2000).WithoutVelocity());
     CHECK_FALSE(telemetry.Read().acceleration.has_value());
@@ -816,7 +816,7 @@ TEST_CASE("a motion frame without body velocity has no acceleration") {
 TEST_CASE("a gap between complete motion frames widens the measured interval") {
     FakeScsApi fake;
     Telemetry telemetry;
-    REQUIRE(ArrangeMotion(fake, telemetry));
+    REQUIRE(RegisterTelemetry(fake, telemetry));
     DriveFrame(fake, MotionStep{}.At(1000000).Moving(0.0f, 0.0f, 0.0f));
     DriveFrame(fake, MotionStep{}.At(1100000).WithoutOrientation());
     DriveFrame(fake, MotionStep{}.At(1200000).Moving(4.0f, 0.0f, 0.0f));
@@ -829,7 +829,7 @@ TEST_CASE("a gap between complete motion frames widens the measured interval") {
 TEST_CASE("the restart flag yields no acceleration and rebases the pair") {
     FakeScsApi fake;
     Telemetry telemetry;
-    REQUIRE(ArrangeMotion(fake, telemetry));
+    REQUIRE(RegisterTelemetry(fake, telemetry));
     DriveFrame(fake, MotionStep{}.At(1000000).Moving(1.0f, 0.0f, 0.0f));
     DriveFrame(fake, MotionStep{}.At(1100000).Moving(2.0f, 0.0f, 0.0f));
     REQUIRE(telemetry.Read().acceleration.has_value());
@@ -849,7 +849,7 @@ TEST_CASE("the restart flag yields no acceleration and rebases the pair") {
 TEST_CASE("the restart flag on an incomplete frame still clears the history") {
     FakeScsApi fake;
     Telemetry telemetry;
-    REQUIRE(ArrangeMotion(fake, telemetry));
+    REQUIRE(RegisterTelemetry(fake, telemetry));
     DriveFrame(fake, MotionStep{}.At(1000000).Moving(1.0f, 0.0f, 0.0f));
     DriveFrame(fake, MotionStep{}.At(1100000).Moving(2.0f, 0.0f, 0.0f));
     REQUIRE(telemetry.Read().acceleration.has_value());
@@ -875,7 +875,7 @@ TEST_CASE("the restart flag on an incomplete frame still clears the history") {
 TEST_CASE("a non-increasing physics timestamp yields no acceleration") {
     FakeScsApi fake;
     Telemetry telemetry;
-    REQUIRE(ArrangeMotion(fake, telemetry));
+    REQUIRE(RegisterTelemetry(fake, telemetry));
     DriveFrame(fake, MotionStep{}.At(2000000).Moving(1.0f, 0.0f, 0.0f));
     DriveFrame(fake, MotionStep{}.At(2000000).Moving(2.0f, 0.0f, 0.0f));
     CHECK_FALSE(telemetry.Read().acceleration.has_value());
@@ -898,7 +898,7 @@ TEST_CASE("a non-increasing physics timestamp yields no acceleration") {
 TEST_CASE("an interval above the timeout yields no acceleration") {
     FakeScsApi fake;
     Telemetry telemetry;
-    REQUIRE(ArrangeMotion(fake, telemetry));
+    REQUIRE(RegisterTelemetry(fake, telemetry));
     DriveFrame(fake, MotionStep{}.At(1000000).Moving(1.0f, 0.0f, 0.0f));
     DriveFrame(fake, MotionStep{}.At(1260000).Moving(2.0f, 0.0f, 0.0f));
     CHECK_FALSE(telemetry.Read().acceleration.has_value());
@@ -915,7 +915,7 @@ TEST_CASE("an interval above the timeout yields no acceleration") {
 TEST_CASE("a straight line at constant speed has no acceleration") {
     FakeScsApi fake;
     Telemetry telemetry;
-    REQUIRE(ArrangeMotion(fake, telemetry));
+    REQUIRE(RegisterTelemetry(fake, telemetry));
     DriveFrame(fake, MotionStep{}.At(1000000).Moving(0.0f, 0.0f, -20.0f));
     DriveFrame(fake, MotionStep{}.At(1100000).Moving(0.0f, 0.0f, -20.0f));
     const TelemetrySnapshot snapshot = telemetry.Read();
@@ -927,7 +927,7 @@ TEST_CASE("a straight line at constant speed has no acceleration") {
 TEST_CASE("straight-line acceleration matches the velocity change over the measured interval") {
     FakeScsApi fake;
     Telemetry telemetry;
-    REQUIRE(ArrangeMotion(fake, telemetry));
+    REQUIRE(RegisterTelemetry(fake, telemetry));
     DriveFrame(fake, MotionStep{}.At(1000000).Moving(0.0f, 0.0f, -10.0f));
     DriveFrame(fake, MotionStep{}.At(1100000).Moving(0.0f, 0.0f, -14.0f));
     const TelemetrySnapshot snapshot = telemetry.Read();
@@ -958,7 +958,7 @@ TEST_CASE("a steady bend produces both truth-table accelerations") {
         CAPTURE(row.currentHeading);
         FakeScsApi fake;
         Telemetry telemetry;
-        REQUIRE(ArrangeMotion(fake, telemetry));
+        REQUIRE(RegisterTelemetry(fake, telemetry));
         DriveFrame(fake, MotionStep{}.At(1000000).Moving(0.0f, 0.0f, -20.0f).Turned(row.earlierHeading));
         DriveFrame(fake, MotionStep{}.At(1100000).Moving(0.0f, 0.0f, -20.0f).Turned(row.currentHeading));
         const TelemetrySnapshot snapshot = telemetry.Read();
@@ -979,7 +979,7 @@ TEST_CASE("a quarter turn rotates the earlier velocity by ninety degrees") {
         CAPTURE(row.currentHeading);
         FakeScsApi fake;
         Telemetry telemetry;
-        REQUIRE(ArrangeMotion(fake, telemetry));
+        REQUIRE(RegisterTelemetry(fake, telemetry));
         DriveFrame(fake, MotionStep{}.At(1000000).Moving(0.0f, 0.0f, -20.0f).Turned(row.earlierHeading));
         DriveFrame(fake, MotionStep{}.At(1100000).Moving(0.0f, 0.0f, 0.0f).Turned(row.currentHeading));
         const TelemetrySnapshot snapshot = telemetry.Read();
@@ -991,7 +991,7 @@ TEST_CASE("a quarter turn rotates the earlier velocity by ninety degrees") {
 TEST_CASE("a quarter turn produces the expected acceleration components") {
     FakeScsApi fake;
     Telemetry telemetry;
-    REQUIRE(ArrangeMotion(fake, telemetry));
+    REQUIRE(RegisterTelemetry(fake, telemetry));
     DriveFrame(fake, MotionStep{}.At(1000000).Moving(0.0f, 0.0f, -20.0f).Turned(0.0f));
     DriveFrame(fake, MotionStep{}.At(1100000).Moving(0.0f, 0.0f, 0.0f).Turned(0.25f));
     const TelemetrySnapshot snapshot = telemetry.Read();
@@ -1003,7 +1003,7 @@ TEST_CASE("a quarter turn produces the expected acceleration components") {
 TEST_CASE("a pitch change rotates the earlier velocity about the right axis") {
     FakeScsApi fake;
     Telemetry telemetry;
-    REQUIRE(ArrangeMotion(fake, telemetry));
+    REQUIRE(RegisterTelemetry(fake, telemetry));
     DriveFrame(fake, MotionStep{}.At(1000000).Moving(0.0f, 10.0f, -20.0f).Rolled(0.0f, 0.0f));
     DriveFrame(fake, MotionStep{}.At(1100000).Moving(0.0f, 10.0f, 0.0f).Rolled(0.25f, 0.0f));
     const TelemetrySnapshot snapshot = telemetry.Read();
@@ -1015,7 +1015,7 @@ TEST_CASE("a pitch change rotates the earlier velocity about the right axis") {
 TEST_CASE("a roll change rotates the earlier velocity about the back axis") {
     FakeScsApi fake;
     Telemetry telemetry;
-    REQUIRE(ArrangeMotion(fake, telemetry));
+    REQUIRE(RegisterTelemetry(fake, telemetry));
     DriveFrame(fake, MotionStep{}.At(1000000).Moving(0.0f, 10.0f, -20.0f).Rolled(0.0f, 0.0f));
     DriveFrame(fake, MotionStep{}.At(1100000).Moving(0.0f, 10.0f, -20.0f).Rolled(0.0f, 0.25f));
     const TelemetrySnapshot snapshot = telemetry.Read();
@@ -1037,7 +1037,7 @@ TEST_CASE("a sustained turn sampled in body axes reports a steady reading") {
         CAPTURE(currentHeading);
         FakeScsApi fake;
         Telemetry telemetry;
-        REQUIRE(ArrangeMotion(fake, telemetry));
+        REQUIRE(RegisterTelemetry(fake, telemetry));
         DriveFrame(fake, MotionStep{}.At(1000000).Moving(0.0f, 0.0f, -20.0f).Turned(earlierHeading));
         DriveFrame(fake, MotionStep{}.At(1100000).Moving(0.0f, 0.0f, -20.0f).Turned(currentHeading));
         const TelemetrySnapshot snapshot = telemetry.Read();

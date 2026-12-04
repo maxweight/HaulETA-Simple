@@ -193,7 +193,7 @@ private:
     static void SCSAPIFUNC StoreFrameEnd(const scs_event_t event, const void* eventInfo,
         const scs_context_t context);
     template <bool TelemetrySnapshot::*Field>
-    static void SCSAPIFUNC StoreLamp(const scs_string_t name, const scs_u32_t index,
+    static void SCSAPIFUNC StoreLamp(const scs_string_t, const scs_u32_t index,
         const scs_value_t* value, const scs_context_t context);
 
     void SetLamp(bool TelemetrySnapshot::*field, bool lit);
@@ -2264,9 +2264,9 @@ void SCSAPIFUNC Telemetry::StoreFrameEnd(const scs_event_t, const void*, const s
 }
 
 template <bool TelemetrySnapshot::*Field>
-void SCSAPIFUNC Telemetry::StoreLamp(const scs_string_t name, const scs_u32_t, const scs_value_t* value, const scs_context_t context) {
+void SCSAPIFUNC Telemetry::StoreLamp(const scs_string_t, const scs_u32_t, const scs_value_t* value, const scs_context_t context) {
     Telemetry* owner = Owner(context);
-    if (!owner || !name) return;
+    if (!owner) return;
     owner->SetLamp(Field, value && value->type == SCS_VALUE_TYPE_bool && value->value_bool.value != 0);
 }
 
