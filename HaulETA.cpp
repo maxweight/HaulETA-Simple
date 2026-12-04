@@ -1315,8 +1315,8 @@ private:
         }
     };
 
-    PanelPaint Paint(const MainPanelRequest& request) const;
-    SurfaceFrame Frame(const Surface& surface, bool active, bool updated) const;
+    PanelPaint MakePaint(const MainPanelRequest& request) const;
+    SurfaceFrame MakeFrame(const Surface& surface, bool active, bool updated) const;
     static bool SameReading(const GForceReading& left, const GForceReading& right);
     static bool SameGlow(const GlowLevels& left, const GlowLevels& right);
 
@@ -1376,7 +1376,7 @@ MainPanelCompositor::~MainPanelCompositor() {
     diffuserTexture = Texture{};
 }
 
-PanelPaint MainPanelCompositor::Paint(const MainPanelRequest& request) const {
+PanelPaint MainPanelCompositor::MakePaint(const MainPanelRequest& request) const {
     PanelPaint paint;
     paint.palette = request.lightTheme ? kLightPalette : kDarkPalette;
     paint.text = &kTexts[std::clamp(request.language, 0, kLanguageCount - 1)];
@@ -1391,7 +1391,7 @@ PanelPaint MainPanelCompositor::Paint(const MainPanelRequest& request) const {
     return paint;
 }
 
-SurfaceFrame MainPanelCompositor::Frame(const Surface& surface, bool active, bool updated) const {
+SurfaceFrame MainPanelCompositor::MakeFrame(const Surface& surface, bool active, bool updated) const {
     return SurfaceFrame(surface.frame.pixels, surface.width, surface.height, surface.windowWidth,
         surface.windowHeight, surface.frame.dc, active, updated);
 }
@@ -1413,7 +1413,7 @@ bool MainPanelCompositor::SameGlow(const GlowLevels& left, const GlowLevels& rig
 
 PanelFrames MainPanelCompositor::Render(const MainPanelRequest& request) {
     const MainPanelLayout layout(request.showGMeter, request.gMeterSeparate);
-    const PanelPaint paint = Paint(request);
+    const PanelPaint paint = MakePaint(request);
     if (!CreateCanvas(canvas, kPanelWidth, kPanelHeight)) return PanelFrames{};
 
     const bool surfacesDirty = mainSurface.width != layout.MainWidth() ||
@@ -1469,8 +1469,8 @@ PanelFrames MainPanelCompositor::Render(const MainPanelRequest& request) {
     lastDragMode = request.dragMode;
 
     PanelFrames frames;
-    frames.main = Frame(mainSurface, true, mainUpdated);
-    frames.gCard = Frame(cardSurface, layout.CardShown(), cardUpdated);
+    frames.main = MakeFrame(mainSurface, true, mainUpdated);
+    frames.gCard = MakeFrame(cardSurface, layout.CardShown(), cardUpdated);
     return frames;
 }
 
