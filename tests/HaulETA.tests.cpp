@@ -246,16 +246,6 @@ void DriveFrame(FakeScsApi& fake, const MotionStep& step) {
     PublishEvent(fake, SCS_TELEMETRY_EVENT_frame_end);
 }
 
-struct PlacementFlagsScope {
-    bool showGMeter = g_showGMeter;
-    bool separate = g_gmeterSeparate;
-
-    ~PlacementFlagsScope() {
-        g_showGMeter = showGMeter;
-        g_gmeterSeparate = separate;
-    }
-};
-
 }
 
 TEST_CASE("speed in display units") {
@@ -1193,27 +1183,6 @@ TEST_CASE("glow state resets every channel") {
     CHECK_FALSE(levels.Active());
     CHECK_FALSE(state.Settled(lit));
     CHECK(state.Settled(TelemetrySnapshot{}));
-}
-
-TEST_CASE("the panel is as wide as the readings it holds") {
-    const bool showGMeterBefore = g_showGMeter;
-    const bool separateBefore = g_gmeterSeparate;
-    {
-        const PlacementFlagsScope guard;
-
-        g_showGMeter = true;
-        g_gmeterSeparate = false;
-        CHECK(MainPanelWidth() == 188);
-
-        g_gmeterSeparate = true;
-        CHECK(MainPanelWidth() == 72);
-
-        g_gmeterSeparate = false;
-        g_showGMeter = false;
-        CHECK(MainPanelWidth() == 72);
-    }
-    CHECK(g_showGMeter == showGMeterBefore);
-    CHECK(g_gmeterSeparate == separateBefore);
 }
 
 TEST_CASE("a shape draws only into the target it is given") {

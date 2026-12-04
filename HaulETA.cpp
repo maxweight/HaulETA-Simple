@@ -482,13 +482,8 @@ HWND g_gWindow = nullptr;
 bool GMeterCardShown() { return g_showGMeter && g_gmeterSeparate; }
 
 struct Fonts {
-    HFONT label = nullptr;
-    HFONT gForcePeak = nullptr;
-    HFONT smallLabel = nullptr;
-    HFONT unit = nullptr;
     HFONT limit = nullptr;
     HFONT limitWide = nullptr;
-    HFONT gForceValue = nullptr;
     HFONT menuTitle = nullptr;
     HFONT menuLabel = nullptr;
     HFONT menuValue = nullptr;
@@ -662,13 +657,8 @@ HFONT MakeFont(int height, bool semibold) {
 }
 
 void CreateFonts() {
-    g_fonts.label = MakeFont(14, true);
-    g_fonts.gForcePeak = MakeFont(16, false);
-    g_fonts.smallLabel = MakeFont(13, true);
-    g_fonts.unit = MakeFont(14, true);
     g_fonts.limit = MakeFont(23, true);
     g_fonts.limitWide = MakeFont(18, true);
-    g_fonts.gForceValue = MakeFont(20, true);
     g_fonts.menuTitle = MakeFont(20, true);
     g_fonts.menuLabel = MakeFont(16, false);
     g_fonts.menuValue = MakeFont(16, true);
@@ -677,10 +667,8 @@ void CreateFonts() {
 }
 
 void DestroyFonts() {
-    HFONT* all[] = {&g_fonts.label, &g_fonts.gForcePeak, &g_fonts.smallLabel,
-        &g_fonts.unit, &g_fonts.limit, &g_fonts.limitWide, &g_fonts.gForceValue,
-        &g_fonts.menuTitle, &g_fonts.menuLabel, &g_fonts.menuValue,
-        &g_fonts.menuSmall, &g_fonts.menuHint};
+    HFONT* all[] = {&g_fonts.limit, &g_fonts.limitWide, &g_fonts.menuTitle,
+        &g_fonts.menuLabel, &g_fonts.menuValue, &g_fonts.menuSmall, &g_fonts.menuHint};
     for (HFONT* font : all) {
         if (*font) DeleteObject(*font);
         *font = nullptr;
@@ -743,7 +731,6 @@ struct Canvas {
     HGDIOBJ oldBitmap = nullptr;
     uint32_t* pixels = nullptr;
 };
-Canvas g_canvas;
 
 struct GlowTimer {
     GlowState state;
@@ -752,7 +739,6 @@ struct GlowTimer {
 };
 GlowTimer g_glowTimer;
 
-std::vector<uint32_t> g_panelBase;
 constexpr Rgb kGlowHalo{255, 166, 34};
 constexpr Rgb kGlowRim{255, 190, 72};
 constexpr Rgb kLightWhiteHalo{226, 236, 255};
@@ -775,34 +761,9 @@ struct Surface {
     bool glowActive = false;
     Canvas frame;
 };
-Surface g_mainSurface;
-Surface g_gSurface;
-
-Texture g_carbon;
-Texture g_metalGMeter;
-Texture g_paper;
 
 GMeter g_gmeter;
 long long g_gmeterLastMs = 0;
-std::vector<uint32_t> g_background;
-Texture g_diffuser;
-double g_diffuserMean = 0.0;
-
-PanelPaint GlobalPanelPaint() {
-    PanelPaint paint;
-    paint.palette = g_pal;
-    paint.text = g_txt;
-    paint.useMph = g_useMph;
-    paint.dragMode = g_dragMode;
-    paint.fonts = PanelFonts{g_fonts.label, g_fonts.gForcePeak, g_fonts.smallLabel, g_fonts.unit,
-        g_fonts.limit, g_fonts.limitWide, g_fonts.gForceValue};
-    paint.carbon = &g_carbon;
-    paint.metal = &g_metalGMeter;
-    paint.paper = &g_paper;
-    paint.diffuser = &g_diffuser;
-    paint.diffuserMean = g_diffuserMean;
-    return paint;
-}
 
 Texture LoadTexture(HINSTANCE module, int resourceId) {
     Texture texture;
@@ -913,10 +874,6 @@ std::vector<uint32_t> BuildPanelBackground(const PanelPaint& paint, int width) {
     return background;
 }
 
-std::vector<uint32_t> BuildBackground(int width) {
-    return BuildPanelBackground(GlobalPanelPaint(), width);
-}
-
 bool CreateCanvas(Canvas& canvas, int width, int height) {
     if (canvas.dc) return true;
     BITMAPINFO info{};
@@ -1007,42 +964,6 @@ void BuildPanelSurface(Surface& s, int width, int height, const PanelPaint& pain
         s.rightSide[s.windowWidth - 1 - wx] = static_cast<float>(fromLeft);
     }
     s.columns.assign(s.windowWidth, GlowColumn{});
-}
-
-void BuildSurface(Surface& s, int width, int height) {
-    BuildPanelSurface(s, width, height, GlobalPanelPaint());
-}
-
-int MainPanelWidth() {
-    return MainPanelLayout(g_showGMeter, g_gmeterSeparate).MainWidth();
-}
-
-void LoadPanelAssets() {
-    g_carbon = LoadTexture(g_module, kCarbonTextureId);
-    g_metalGMeter = LoadTexture(g_module, kMetalGMeterTextureId);
-    g_paper = LoadTexture(g_module, kPaperTextureId);
-    g_diffuser = LoadTexture(g_module, kDiffuserTextureId);
-    g_diffuserMean = 0.0;
-    if (g_diffuser.Valid()) {
-        for (uint32_t p : g_diffuser.pixels) g_diffuserMean += ((p >> 16) & 255) + ((p >> 8) & 255) + (p & 255);
-        g_diffuserMean /= 3.0 * g_diffuser.pixels.size();
-    }
-    const MainPanelLayout layout(g_showGMeter, g_gmeterSeparate);
-    g_background = BuildBackground(kPanelWidth);
-    BuildSurface(g_mainSurface, layout.MainWidth(), layout.MainHeight());
-    BuildSurface(g_gSurface, layout.CardWidth(), layout.CardHeight());
-}
-
-bool EnsureCanvas() {
-    return CreateCanvas(g_canvas, kPanelWidth, kPanelHeight);
-}
-
-void DestroyCanvas() {
-    DestroyCanvas(g_canvas);
-    for (Surface* s : {&g_mainSurface, &g_gSurface}) {
-        DestroyCanvas(s->frame);
-        *s = Surface{};
-    }
 }
 
 double GlowLevelAt(const Surface& s, int windowX, const GlowLevels& glow) {
@@ -1215,10 +1136,6 @@ void DrawGMeterDynamic(HDC dc, PixelTarget target, const PanelPaint& paint, cons
     GdiFlush();
 }
 
-void DrawGMeterDynamic(HDC dc, PixelTarget target, const GForceReading& reading) {
-    DrawGMeterDynamic(dc, target, GlobalPanelPaint(), reading);
-}
-
 void DrawDividerAt(PixelTarget target, int x, const Palette& palette) {
     for (int y = kDividerTop; y < kDividerBottom; ++y) {
         const double fade = std::sin(kPi * (y - kDividerTop + 0.5) / (kDividerBottom - kDividerTop));
@@ -1231,7 +1148,7 @@ void DrawDividers(PixelTarget target, const Palette& palette) {
     DrawDividerAt(target, kSpeedColumnWidth, palette);
 }
 
-void RenderPanelBase(HDC dc, uint32_t* canvasPixels, const PanelPaint& paint, const std::vector<uint32_t>& background,
+void PaintPanelBase(HDC dc, uint32_t* canvasPixels, const PanelPaint& paint, const std::vector<uint32_t>& background,
     std::optional<float> speedLimitMps, std::vector<uint32_t>& panelBase) {
     const PixelTarget target{canvasPixels, kPanelWidth, kPanelHeight};
     std::copy(background.begin(), background.end(), canvasPixels);
@@ -1248,23 +1165,11 @@ void RenderPanelBase(HDC dc, uint32_t* canvasPixels, const PanelPaint& paint, co
     panelBase.assign(canvasPixels, canvasPixels + static_cast<size_t>(kPanelWidth) * kPanelHeight);
 }
 
-void RenderPanel(const TelemetrySnapshot& snapshot) {
-    RenderPanelBase(g_canvas.dc, g_canvas.pixels, GlobalPanelPaint(), g_background, snapshot.speedLimitMps, g_panelBase);
-}
-
 void CopyPanelColumns(Surface& s, const uint32_t* source, int sourceWidth, int x0, int x1, int to) {
     for (int y = 0; y < kPanelHeight; ++y)
         std::copy(source + static_cast<size_t>(y) * sourceWidth + x0,
             source + static_cast<size_t>(y) * sourceWidth + x1,
             s.panel.begin() + static_cast<size_t>(y) * s.width + to);
-}
-
-void CopyColumns(Surface& s, int x0, int x1, int to) {
-    CopyPanelColumns(s, g_canvas.pixels, kPanelWidth, x0, x1, to);
-}
-
-void AssembleMainPanel() {
-    CopyColumns(g_mainSurface, 0, MainPanelLayout(g_showGMeter, g_gmeterSeparate).MainWidth(), 0);
 }
 
 void FinishPanelSurface(Surface& s, const PanelPaint& paint, const GlowLevels& glow) {
@@ -1298,10 +1203,6 @@ void FinishPanelSurface(Surface& s, const PanelPaint& paint, const GlowLevels& g
         const uint32_t b = (p & 255) * a / 255;
         s.panel[i] = (a << 24) | (r << 16) | (g << 8) | b;
     }
-}
-
-void FinishSurface(Surface& s, const GlowLevels& glow) {
-    FinishPanelSurface(s, GlobalPanelPaint(), glow);
 }
 
 void ComposePanelFrame(Surface& s, const PanelPaint& paint) {
@@ -1531,7 +1432,7 @@ PanelFrames MainPanelCompositor::Render(const MainPanelRequest& request) {
         request.useMph, request.language, request.speedLimitMps};
     const bool baseDirty = !panelBaseKey || !(*panelBaseKey == key);
     if (baseDirty) {
-        RenderPanelBase(canvas.dc, canvas.pixels, paint, background, request.speedLimitMps, panelBase);
+        PaintPanelBase(canvas.dc, canvas.pixels, paint, background, request.speedLimitMps, panelBase);
         panelBaseKey = key;
     }
 
