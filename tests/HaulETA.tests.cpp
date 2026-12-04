@@ -1393,6 +1393,45 @@ int RegionVisiblePixels(const SurfaceFrame& frame, int left, int top, int right,
     return visible;
 }
 
+std::vector<uint32_t> CaptureSurfacePixels(const SurfaceFrame& frame) {
+    return std::vector<uint32_t>(frame.Pixels(),
+        frame.Pixels() + static_cast<size_t>(frame.WindowWidth()) * frame.WindowHeight());
+}
+
+bool RegionsEqual(const std::vector<uint32_t>& a, const std::vector<uint32_t>& b,
+    int width, int left, int top, int right, int bottom) {
+    for (int y = top; y < bottom; ++y) {
+        for (int x = left; x < right; ++x) {
+            const size_t idx = static_cast<size_t>(14 + y) * width + (14 + x);
+            if (a[idx] != b[idx]) return false;
+        }
+    }
+    return true;
+}
+
+bool IsCyanPixel(uint32_t p) {
+    const int r = static_cast<int>((p >> 16) & 255);
+    const int g = static_cast<int>((p >> 8) & 255);
+    const int b = static_cast<int>(p & 255);
+    return b > r + 25 && g > r + 15;
+}
+
+bool IsPurplePixel(uint32_t p) {
+    const int g = static_cast<int>((p >> 8) & 255);
+    const int b = static_cast<int>(p & 255);
+    return b > g + 25;
+}
+
+bool RegionHasPixel(const std::vector<uint32_t>& pixels, int width,
+    int left, int top, int right, int bottom, bool (*predicate)(uint32_t)) {
+    for (int y = top; y < bottom; ++y) {
+        for (int x = left; x < right; ++x) {
+            if (predicate(pixels[static_cast<size_t>(14 + y) * width + (14 + x)])) return true;
+        }
+    }
+    return false;
+}
+
 }
 
 TEST_CASE("every composited pixel stays premultiplied") {
@@ -1737,8 +1776,7 @@ TEST_CASE("detailed mode resizes compositor frames cleanly across mode transitio
     CHECK(detailed.main.WindowWidth() == 276);
     CHECK(IsPremultiplied(detailed.main));
 
-    const std::vector<uint32_t> detailedBefore(detailed.main.Pixels(),
-        detailed.main.Pixels() + static_cast<size_t>(detailed.main.WindowWidth()) * detailed.main.WindowHeight());
+    const std::vector<uint32_t> detailedBefore = CaptureSurfacePixels(detailed.main);
     const PanelFrames detailedRepeat = compositor.Render(request);
     CHECK_FALSE(detailedRepeat.main.Updated());
     CHECK(std::equal(detailedBefore.begin(), detailedBefore.end(), detailedRepeat.main.Pixels()));
@@ -1759,44 +1797,6 @@ TEST_CASE("detailed mode renders signed lat lon, bidirectional bars, divider, ma
     request.gForce.peak = 0.35;
     request.gForce.trail = {Vec2{0.0f, 0.0f}, Vec2{-0.25f, 0.15f}};
 
-    auto capture = [](const SurfaceFrame& frame) {
-        return std::vector<uint32_t>(frame.Pixels(),
-            frame.Pixels() + static_cast<size_t>(frame.WindowWidth()) * frame.WindowHeight());
-    };
-    auto regionEqual = [](const std::vector<uint32_t>& a, const std::vector<uint32_t>& b,
-        int width, int left, int top, int right, int bottom) {
-        for (int y = top; y < bottom; ++y) {
-            for (int x = left; x < right; ++x) {
-                const size_t idx = static_cast<size_t>(14 + y) * width + (14 + x);
-                if (a[idx] != b[idx]) return false;
-            }
-        }
-        return true;
-    };
-    auto hasCyanIn = [](const std::vector<uint32_t>& pixels, int width, int left, int top, int right, int bottom) {
-        for (int y = top; y < bottom; ++y) {
-            for (int x = left; x < right; ++x) {
-                const uint32_t p = pixels[static_cast<size_t>(14 + y) * width + (14 + x)];
-                const int r = static_cast<int>((p >> 16) & 255);
-                const int g = static_cast<int>((p >> 8) & 255);
-                const int b = static_cast<int>(p & 255);
-                if (b > r + 25 && g > r + 15) return true;
-            }
-        }
-        return false;
-    };
-    auto hasPurpleIn = [](const std::vector<uint32_t>& pixels, int width, int left, int top, int right, int bottom) {
-        for (int y = top; y < bottom; ++y) {
-            for (int x = left; x < right; ++x) {
-                const uint32_t p = pixels[static_cast<size_t>(14 + y) * width + (14 + x)];
-                const int g = static_cast<int>((p >> 8) & 255);
-                const int b = static_cast<int>(p & 255);
-                if (b > g + 25) return true;
-            }
-        }
-        return false;
-    };
-
     for (bool light : {false, true}) {
         request.lightTheme = light;
         request.gMeterSeparate = false;
@@ -1804,13 +1804,13 @@ TEST_CASE("detailed mode renders signed lat lon, bidirectional bars, divider, ma
         request.gMeterDisplayMode = GMeterDisplayMode::Classic;
         const PanelFrames classicFrame = compositor.Render(request);
         const int classicW = classicFrame.main.WindowWidth();
-        const std::vector<uint32_t> classic = capture(classicFrame.main);
+        const std::vector<uint32_t> classic = CaptureSurfacePixels(classicFrame.main);
 
         request.gMeterDisplayMode = GMeterDisplayMode::Detailed;
         const PanelFrames detailedFrame = compositor.Render(request);
         REQUIRE(detailedFrame.main.PanelWidth() == 248);
         const int w = detailedFrame.main.WindowWidth();
-        const std::vector<uint32_t> detailed = capture(detailedFrame.main);
+        const std::vector<uint32_t> detailed = CaptureSurfacePixels(detailedFrame.main);
 
         for (int y = 32; y <= 90; ++y) {
             for (int x = 80; x <= 138; ++x) {
@@ -1823,10 +1823,10 @@ TEST_CASE("detailed mode renders signed lat lon, bidirectional bars, divider, ma
             }
         }
 
-        CHECK(hasCyanIn(detailed, w, 146, 43, 191, 48));
-        CHECK_FALSE(hasCyanIn(detailed, w, 196, 43, 240, 48));
-        CHECK(hasPurpleIn(detailed, w, 196, 68, 240, 73));
-        CHECK_FALSE(hasPurpleIn(detailed, w, 146, 68, 191, 73));
+        CHECK(RegionHasPixel(detailed, w, 146, 43, 191, 48, IsCyanPixel));
+        CHECK_FALSE(RegionHasPixel(detailed, w, 196, 43, 240, 48, IsCyanPixel));
+        CHECK(RegionHasPixel(detailed, w, 196, 68, 240, 73, IsPurplePixel));
+        CHECK_FALSE(RegionHasPixel(detailed, w, 146, 68, 191, 73, IsPurplePixel));
 
         int dividerDiffs = 0;
         for (int x = 146; x < 240; ++x) {
@@ -1840,36 +1840,36 @@ TEST_CASE("detailed mode renders signed lat lon, bidirectional bars, divider, ma
         MainPanelRequest flipped = request;
         flipped.gForce.bodyG = Vec2{0.25f, -0.15f};
         flipped.gForce.trail = {Vec2{0.0f, 0.0f}, Vec2{0.25f, -0.15f}};
-        const std::vector<uint32_t> detailedFlipped = capture(compositor.Render(flipped).main);
-        CHECK_FALSE(hasCyanIn(detailedFlipped, w, 146, 43, 191, 48));
-        CHECK(hasCyanIn(detailedFlipped, w, 196, 43, 240, 48));
-        CHECK(hasPurpleIn(detailedFlipped, w, 146, 68, 191, 73));
-        CHECK_FALSE(hasPurpleIn(detailedFlipped, w, 196, 68, 240, 73));
-        CHECK_FALSE(regionEqual(detailed, detailedFlipped, w, 146, 26, 240, 42));
-        CHECK_FALSE(regionEqual(detailed, detailedFlipped, w, 146, 50, 240, 66));
+        const std::vector<uint32_t> detailedFlipped = CaptureSurfacePixels(compositor.Render(flipped).main);
+        CHECK_FALSE(RegionHasPixel(detailedFlipped, w, 146, 43, 191, 48, IsCyanPixel));
+        CHECK(RegionHasPixel(detailedFlipped, w, 196, 43, 240, 48, IsCyanPixel));
+        CHECK(RegionHasPixel(detailedFlipped, w, 146, 68, 191, 73, IsPurplePixel));
+        CHECK_FALSE(RegionHasPixel(detailedFlipped, w, 196, 68, 240, 73, IsPurplePixel));
+        CHECK_FALSE(RegionsEqual(detailed, detailedFlipped, w, 146, 26, 240, 42));
+        CHECK_FALSE(RegionsEqual(detailed, detailedFlipped, w, 146, 50, 240, 66));
 
         MainPanelRequest full = request;
         full.gForce.bodyG = Vec2{0.50f, 0.50f};
         full.gForce.magnitude = 0.71;
         full.gForce.peak = 0.71;
-        const std::vector<uint32_t> detailedFull = capture(compositor.Render(full).main);
-        CHECK(hasCyanIn(detailedFull, w, 232, 43, 239, 48));
-        CHECK(hasPurpleIn(detailedFull, w, 232, 68, 239, 73));
+        const std::vector<uint32_t> detailedFull = CaptureSurfacePixels(compositor.Render(full).main);
+        CHECK(RegionHasPixel(detailedFull, w, 232, 43, 239, 48, IsCyanPixel));
+        CHECK(RegionHasPixel(detailedFull, w, 232, 68, 239, 73, IsPurplePixel));
 
         MainPanelRequest clamped = full;
         clamped.gForce.bodyG = Vec2{0.80f, 0.80f};
-        const std::vector<uint32_t> detailedClamped = capture(compositor.Render(clamped).main);
-        CHECK(regionEqual(detailedFull, detailedClamped, w, 146, 43, 240, 48));
-        CHECK(regionEqual(detailedFull, detailedClamped, w, 146, 68, 240, 73));
+        const std::vector<uint32_t> detailedClamped = CaptureSurfacePixels(compositor.Render(clamped).main);
+        CHECK(RegionsEqual(detailedFull, detailedClamped, w, 146, 43, 240, 48));
+        CHECK(RegionsEqual(detailedFull, detailedClamped, w, 146, 68, 240, 73));
 
         MainPanelRequest ms2Request = request;
         ms2Request.accelerationUnit = AccelerationUnit::MetersPerSecondSquared;
-        const std::vector<uint32_t> detailedMs2 = capture(compositor.Render(ms2Request).main);
-        CHECK_FALSE(regionEqual(detailed, detailedMs2, w, 176, 26, 240, 42));
-        CHECK_FALSE(regionEqual(detailed, detailedMs2, w, 176, 50, 240, 66));
-        CHECK_FALSE(regionEqual(detailed, detailedMs2, w, 176, 78, 240, 95));
-        CHECK(regionEqual(detailed, detailedMs2, w, 146, 43, 240, 48));
-        CHECK(regionEqual(detailed, detailedMs2, w, 146, 68, 240, 73));
+        const std::vector<uint32_t> detailedMs2 = CaptureSurfacePixels(compositor.Render(ms2Request).main);
+        CHECK_FALSE(RegionsEqual(detailed, detailedMs2, w, 176, 26, 240, 42));
+        CHECK_FALSE(RegionsEqual(detailed, detailedMs2, w, 176, 50, 240, 66));
+        CHECK_FALSE(RegionsEqual(detailed, detailedMs2, w, 176, 78, 240, 95));
+        CHECK(RegionsEqual(detailed, detailedMs2, w, 146, 43, 240, 48));
+        CHECK(RegionsEqual(detailed, detailedMs2, w, 146, 68, 240, 73));
 
         request.gMeterSeparate = true;
         const PanelFrames separated = compositor.Render(request);
@@ -1904,6 +1904,39 @@ TEST_CASE("detailed mode renders signed lat lon, bidirectional bars, divider, ma
     CHECK(shadowWidest < 255);
 }
 
+TEST_CASE("detailed mode blends bidirectional center tick only once") {
+    MainPanelCompositor compositor;
+    auto rgbAt = [](const SurfaceFrame& frame, int x, int y) {
+        const uint32_t p = WindowPixel(frame, 14 + x, 14 + y);
+        return Rgb{static_cast<int>((p >> 16) & 255), static_cast<int>((p >> 8) & 255), static_cast<int>(p & 255)};
+    };
+
+    for (bool light : {false, true}) {
+        for (bool available : {false, true}) {
+            MainPanelRequest request;
+            request.lightTheme = light;
+            request.gMeterDisplayMode = GMeterDisplayMode::Detailed;
+            request.gForce.available = available;
+            request.gForce.bodyG = Vec2{0.0f, 0.0f};
+            const PanelFrames frames = compositor.Render(request);
+            REQUIRE(frames.main.PanelWidth() == 248);
+
+            const Rgb tickColor = light ? Rgb{0, 0, 0} : Rgb{255, 255, 255};
+            const double blend = 0.75 * (light ? 0.35 : 0.45);
+            for (int y : {45, 70}) {
+                const Rgb track = rgbAt(frames.main, 188, y);
+                const Rgb actual = rgbAt(frames.main, 192, y);
+                const Rgb singleBlend = Mix(track, tickColor, blend);
+                const Rgb doubleBlend = Mix(singleBlend, tickColor, blend);
+                CHECK(std::abs(actual.r - singleBlend.r) <= 2);
+                CHECK(std::abs(actual.g - singleBlend.g) <= 2);
+                CHECK(std::abs(actual.b - singleBlend.b) <= 2);
+                CHECK(std::abs(actual.r - doubleBlend.r) >= 20);
+            }
+        }
+    }
+}
+
 TEST_CASE("compact mode renders flush header, unsigned lat lon values, and matches detached g meter card") {
     MainPanelCompositor compositor;
     MainPanelRequest request;
@@ -1913,21 +1946,6 @@ TEST_CASE("compact mode renders flush header, unsigned lat lon values, and match
     request.gForce.peak = 0.20;
     request.gForce.trail = {Vec2{0.0f, 0.0f}, Vec2{-0.16f, 0.06f}};
 
-    auto capture = [](const SurfaceFrame& frame) {
-        return std::vector<uint32_t>(frame.Pixels(),
-            frame.Pixels() + static_cast<size_t>(frame.WindowWidth()) * frame.WindowHeight());
-    };
-    auto regionEqual = [](const std::vector<uint32_t>& a, const std::vector<uint32_t>& b,
-        int width, int left, int top, int right, int bottom) {
-        for (int y = top; y < bottom; ++y) {
-            for (int x = left; x < right; ++x) {
-                const size_t idx = static_cast<size_t>(14 + y) * width + (14 + x);
-                if (a[idx] != b[idx]) return false;
-            }
-        }
-        return true;
-    };
-
     for (bool light : {false, true}) {
         request.lightTheme = light;
         request.gMeterSeparate = false;
@@ -1935,12 +1953,12 @@ TEST_CASE("compact mode renders flush header, unsigned lat lon values, and match
         request.gMeterDisplayMode = GMeterDisplayMode::Classic;
         const PanelFrames classicFrame = compositor.Render(request);
         const int w = classicFrame.main.WindowWidth();
-        const std::vector<uint32_t> classic = capture(classicFrame.main);
+        const std::vector<uint32_t> classic = CaptureSurfacePixels(classicFrame.main);
 
         request.gMeterDisplayMode = GMeterDisplayMode::Compact;
         const PanelFrames compactFrame = compositor.Render(request);
         REQUIRE(compactFrame.main.WindowWidth() == w);
-        const std::vector<uint32_t> compact = capture(compactFrame.main);
+        const std::vector<uint32_t> compact = CaptureSurfacePixels(compactFrame.main);
 
         for (int y = 32; y <= 90; ++y) {
             for (int x = 80; x <= 138; ++x) {
@@ -1953,53 +1971,100 @@ TEST_CASE("compact mode renders flush header, unsigned lat lon values, and match
             }
         }
 
-        CHECK_FALSE(regionEqual(classic, compact, w, 78, 6, 182, 24));
-        CHECK_FALSE(regionEqual(classic, compact, w, 143, 28, 182, 92));
+        CHECK_FALSE(RegionsEqual(classic, compact, w, 78, 6, 184, 24));
+        CHECK_FALSE(RegionsEqual(classic, compact, w, 141, 28, 184, 92));
 
-        bool hasCyanLat = false;
-        for (int y = 40; y < 60; ++y) {
-            for (int x = 143; x < 182; ++x) {
-                const uint32_t p = compact[static_cast<size_t>(14 + y) * w + (14 + x)];
-                const int r = static_cast<int>((p >> 16) & 255);
-                const int g = static_cast<int>((p >> 8) & 255);
-                const int b = static_cast<int>(p & 255);
-                if (b > r + 25 && g > r + 15) hasCyanLat = true;
-            }
-        }
-        CHECK(hasCyanLat);
-
-        bool hasPurpleLon = false;
-        for (int y = 70; y < 92; ++y) {
-            for (int x = 143; x < 182; ++x) {
-                const uint32_t p = compact[static_cast<size_t>(14 + y) * w + (14 + x)];
-                const int r = static_cast<int>((p >> 16) & 255);
-                const int g = static_cast<int>((p >> 8) & 255);
-                const int b = static_cast<int>(p & 255);
-                if (b > g + 25) hasPurpleLon = true;
-            }
-        }
-        CHECK(hasPurpleLon);
+        CHECK(RegionHasPixel(compact, w, 141, 40, 184, 60, IsCyanPixel));
+        CHECK(RegionHasPixel(compact, w, 141, 70, 184, 92, IsPurplePixel));
 
         MainPanelRequest flipped = request;
         flipped.gForce.bodyG = Vec2{0.16f, -0.06f};
         flipped.gForce.trail = {Vec2{0.0f, 0.0f}, Vec2{0.16f, -0.06f}};
-        const std::vector<uint32_t> compactFlipped = capture(compositor.Render(flipped).main);
-        CHECK(regionEqual(compact, compactFlipped, w, 143, 28, 182, 92));
+        const std::vector<uint32_t> compactFlipped = CaptureSurfacePixels(compositor.Render(flipped).main);
+        CHECK(RegionsEqual(compact, compactFlipped, w, 141, 28, 184, 92));
 
         MainPanelRequest ms2Request = request;
         ms2Request.accelerationUnit = AccelerationUnit::MetersPerSecondSquared;
-        const std::vector<uint32_t> compactMs2 = capture(compositor.Render(ms2Request).main);
-        CHECK_FALSE(regionEqual(compact, compactMs2, w, 130, 6, 182, 24));
-        CHECK_FALSE(regionEqual(compact, compactMs2, w, 143, 40, 182, 92));
+        const std::vector<uint32_t> compactMs2 = CaptureSurfacePixels(compositor.Render(ms2Request).main);
+        CHECK_FALSE(RegionsEqual(compact, compactMs2, w, 130, 6, 184, 24));
+        CHECK_FALSE(RegionsEqual(compact, compactMs2, w, 141, 40, 184, 92));
 
         request.gMeterSeparate = true;
         const PanelFrames separated = compositor.Render(request);
         REQUIRE(separated.gCard.Active());
         for (int y = 6; y < 94; ++y) {
-            for (int x = 4; x < 108; ++x) {
+            for (int x = 4; x < 110; ++x) {
                 if ((y < 18 || y >= 86) && (x < 18 || x >= 96)) continue;
                 CHECK(WindowPixel(separated.gCard, 14 + x, 14 + y) ==
                     compact[static_cast<size_t>(14 + y) * w + (14 + 74 + x)]);
+            }
+        }
+    }
+}
+
+TEST_CASE("compact mode renders 14.71 m/s2 and all language headers without clipping or overlap") {
+    MainPanelCompositor compositor;
+    MainPanelRequest req;
+    req.gMeterDisplayMode = GMeterDisplayMode::Compact;
+    req.accelerationUnit = AccelerationUnit::MetersPerSecondSquared;
+    req.gForce.available = true;
+    req.gForce.bodyG = Vec2{-1.5f, 1.5f};
+    req.gForce.magnitude = 2.12;
+    req.gForce.peak = 1.5;
+    req.gForce.trail = {Vec2{0.0f, 0.0f}, Vec2{-1.5f, 1.5f}};
+
+    for (bool light : {false, true}) {
+        req.lightTheme = light;
+        for (int lang = 0; lang < kLanguageCount; ++lang) {
+            req.language = lang;
+            const PanelFrames frame = compositor.Render(req);
+            const int w = frame.main.WindowWidth();
+            const std::vector<uint32_t> pixels = CaptureSurfacePixels(frame.main);
+
+            auto colHasInk = [&](int x) {
+                for (int y = 8; y < 22; ++y) {
+                    const uint32_t p = pixels[static_cast<size_t>(14 + y) * w + (14 + x)];
+                    const int r = static_cast<int>((p >> 16) & 255);
+                    const int g = static_cast<int>((p >> 8) & 255);
+                    const int b = static_cast<int>(p & 255);
+                    if (light ? (std::min({r, g, b}) < 225) : (std::max({r, g, b}) > 75)) return true;
+                }
+                return false;
+            };
+
+            int bestGapLen = 0;
+            int bestGapStart = 0;
+            int curGapLen = 0;
+            int curGapStart = 78;
+            for (int x = 78; x < 184; ++x) {
+                if (!colHasInk(x)) {
+                    if (curGapLen == 0) curGapStart = x;
+                    ++curGapLen;
+                    if (curGapLen > bestGapLen) {
+                        bestGapLen = curGapLen;
+                        bestGapStart = curGapStart;
+                    }
+                } else {
+                    curGapLen = 0;
+                }
+            }
+            bool hasLeftInk = false;
+            for (int x = 78; x < bestGapStart; ++x)
+                if (colHasInk(x)) hasLeftInk = true;
+            bool hasRightInk = false;
+            for (int x = bestGapStart + bestGapLen; x < 184; ++x)
+                if (colHasInk(x)) hasRightInk = true;
+            CHECK(bestGapLen >= 4);
+            CHECK(hasLeftInk);
+            CHECK(hasRightInk);
+            CHECK(bestGapStart >= 100);
+            CHECK(bestGapStart + bestGapLen <= 150);
+
+            if (lang == 2) {
+                CHECK(RegionHasPixel(pixels, w, 142, 40, 184, 59, IsCyanPixel));
+                CHECK_FALSE(RegionHasPixel(pixels, w, 140, 40, 142, 59, IsCyanPixel));
+                CHECK(RegionHasPixel(pixels, w, 142, 72, 184, 91, IsPurplePixel));
+                CHECK_FALSE(RegionHasPixel(pixels, w, 140, 72, 142, 91, IsPurplePixel));
             }
         }
     }
@@ -2011,7 +2076,7 @@ TEST_CASE("settings preview reflects theme, visibility, separation, display mode
     const bool savedSeparate = g_gmeterSeparate;
     const GMeterDisplayMode savedMode = g_gmeterDisplayMode;
     const bool savedUseMph = g_useMph;
-    const AccelerationUnit savedAccelUnit = g_accelerationUnit;
+    const AccelerationUnit savedAccelerationUnit = g_accelerationUnit;
     const int savedLanguage = g_language;
     const UiText* savedTxt = g_txt;
     const int savedOpen = g_menuOpen;
@@ -2064,11 +2129,8 @@ TEST_CASE("settings preview reflects theme, visibility, separation, display mode
     bool previewHasCyan = false;
     bool previewHasPurple = false;
     for (uint32_t p : detailed) {
-        const int r = static_cast<int>((p >> 16) & 255);
-        const int g = static_cast<int>((p >> 8) & 255);
-        const int b = static_cast<int>(p & 255);
-        if (b > r + 25 && g > r + 15) previewHasCyan = true;
-        if (b > g + 25) previewHasPurple = true;
+        if (IsCyanPixel(p)) previewHasCyan = true;
+        if (IsPurplePixel(p)) previewHasPurple = true;
     }
     CHECK(previewHasCyan);
     CHECK(previewHasPurple);
@@ -2108,7 +2170,7 @@ TEST_CASE("settings preview reflects theme, visibility, separation, display mode
     g_gmeterSeparate = savedSeparate;
     g_gmeterDisplayMode = savedMode;
     g_useMph = savedUseMph;
-    g_accelerationUnit = savedAccelUnit;
+    g_accelerationUnit = savedAccelerationUnit;
     g_language = savedLanguage;
     g_txt = savedTxt;
     g_menuOpen = savedOpen;

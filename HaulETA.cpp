@@ -306,6 +306,8 @@ constexpr double kGFaceRadius = 28.0;
 constexpr int kGCenterX = kSpeedColumnWidth + 6 + kGBezelRadius;
 constexpr int kGCenterY = 61;
 constexpr int kGTextLeft = kGCenterX + kGBezelRadius + 3;
+constexpr int kCompactTextLeft = kGCenterX + kGBezelRadius + 1;
+constexpr int kCompactEdgePad = 4;
 constexpr int kDetailedTextLeft = kGCenterX + kGBezelRadius + 6;
 constexpr double kGFullScale = 0.5;
 constexpr double kGComfortGood = 0.15;
@@ -483,6 +485,20 @@ constexpr UiText kTexts[] = {
 constexpr int kLanguageCount = static_cast<int>(sizeof(kTexts) / sizeof(kTexts[0]));
 constexpr const wchar_t* kLanguageCodes[] = {L"en", L"hu", L"ru", L"tr", L"de", L"pl"};
 static_assert(sizeof(kLanguageCodes) / sizeof(kLanguageCodes[0]) == sizeof(kTexts) / sizeof(kTexts[0]), "one code per language");
+
+struct GMeterDisplayModeEntry {
+    GMeterDisplayMode mode;
+    const wchar_t* iniValue;
+    const wchar_t* UiText::* label;
+};
+
+constexpr GMeterDisplayModeEntry kGMeterDisplayModes[] = {
+    {GMeterDisplayMode::Classic, L"classic", &UiText::gMeterClassic},
+    {GMeterDisplayMode::Compact, L"compact", &UiText::gMeterCompact},
+    {GMeterDisplayMode::Detailed, L"detailed", &UiText::gMeterDetailed},
+};
+constexpr int kGMeterDisplayModeCount = static_cast<int>(sizeof(kGMeterDisplayModes) / sizeof(kGMeterDisplayModes[0]));
+
 int g_language = 0;
 const UiText* g_txt = &kTexts[0];
 
@@ -602,16 +618,16 @@ void SaveAccelerationUnitTo(const wchar_t* file, AccelerationUnit unit) {
 
 GMeterDisplayMode LoadGMeterDisplayModeFrom(const wchar_t* file) {
     wchar_t value[16]{};
-    GetPrivateProfileStringW(L"layout", L"gmeter_display", L"classic", value, _countof(value), file);
-    if (_wcsicmp(value, L"compact") == 0) return GMeterDisplayMode::Compact;
-    if (_wcsicmp(value, L"detailed") == 0) return GMeterDisplayMode::Detailed;
-    return GMeterDisplayMode::Classic;
+    GetPrivateProfileStringW(L"layout", L"gmeter_display", kGMeterDisplayModes[0].iniValue, value, _countof(value), file);
+    for (const GMeterDisplayModeEntry& entry : kGMeterDisplayModes)
+        if (_wcsicmp(value, entry.iniValue) == 0) return entry.mode;
+    return kGMeterDisplayModes[0].mode;
 }
 
 void SaveGMeterDisplayModeTo(const wchar_t* file, GMeterDisplayMode mode) {
-    const wchar_t* value = L"classic";
-    if (mode == GMeterDisplayMode::Compact) value = L"compact";
-    else if (mode == GMeterDisplayMode::Detailed) value = L"detailed";
+    const wchar_t* value = kGMeterDisplayModes[0].iniValue;
+    for (const GMeterDisplayModeEntry& entry : kGMeterDisplayModes)
+        if (entry.mode == mode) { value = entry.iniValue; break; }
     WritePrivateProfileStringW(L"layout", L"gmeter_display", value, file);
 }
 
@@ -822,6 +838,7 @@ struct PanelFonts {
     HFONT limitWide = nullptr;
     HFONT gForceValue = nullptr;
     HFONT compactHeader = nullptr;
+    HFONT compactHeaderNarrow = nullptr;
     HFONT compactLabel = nullptr;
     HFONT compactValue = nullptr;
     HFONT detailedValue = nullptr;
@@ -833,7 +850,7 @@ struct PanelPaint {
     bool useMph = false;
     AccelerationUnit accelerationUnit = AccelerationUnit::G;
     GMeterDisplayMode gMeterDisplayMode = GMeterDisplayMode::Classic;
-    int panelWidth = kPanelWidth;
+    int compositeWidth = kPanelWidth;
     bool dragMode = false;
     PanelFonts fonts;
     const Texture* carbon = nullptr;
@@ -1161,38 +1178,49 @@ Rgb GComfortColor(double g) {
 Rgb LatAxisColor(bool light) { return light ? Rgb{26, 115, 232} : Rgb{86, 194, 255}; }
 Rgb LonAxisColor(bool light) { return light ? Rgb{103, 65, 217} : Rgb{177, 151, 252}; }
 
-void DrawBidirectionalCenterTick(PixelTarget target, double left, double top, double right, double bottom, bool light) {
-    const double cx = (left + right) / 2.0;
+struct BarBounds {
+    double left;
+    double top;
+    double right;
+    double bottom;
+};
+
+BarBounds DetailedBarBounds(double top, int rightEdge) {
+    return BarBounds{static_cast<double>(kDetailedTextLeft), top, static_cast<double>(rightEdge), top + 5.0};
+}
+
+void DrawBidirectionalCenterTick(PixelTarget target, const BarBounds& bounds, bool light) {
+    const double cx = (bounds.left + bounds.right) / 2.0;
     const Rgb color = light ? Rgb{0, 0, 0} : Rgb{255, 255, 255};
     const double alpha = light ? 0.35 : 0.45;
-    FillShape(target, cx - 2.0, top - 1.0, cx + 2.0, bottom + 1.0,
+    FillShape(target, cx - 2.0, bounds.top - 1.0, cx + 2.0, bounds.bottom + 1.0,
         [=](double px, double py) {
-            return std::max(std::abs(px - cx) - 0.75, std::max(top - py, py - bottom));
+            return std::max(std::abs(px - cx) - 0.75, std::max(bounds.top - py, py - bounds.bottom));
         }, Solid(color), alpha);
 }
 
-void DrawBidirectionalTrack(PixelTarget target, double left, double top, double right, double bottom, bool light) {
-    const double radius = (bottom - top) / 2.0;
+void DrawBidirectionalTrack(PixelTarget target, const BarBounds& bounds, bool light) {
+    const double radius = (bounds.bottom - bounds.top) / 2.0;
     const Rgb color = light ? Rgb{0, 0, 0} : Rgb{255, 255, 255};
-    FillShape(target, left - 1.0, top - 1.0, right + 1.0, bottom + 1.0,
-        [=](double px, double py) { return SdRoundRect(px, py, left, top, right, bottom, radius); },
+    FillShape(target, bounds.left - 1.0, bounds.top - 1.0, bounds.right + 1.0, bounds.bottom + 1.0,
+        [=](double px, double py) { return SdRoundRect(px, py, bounds.left, bounds.top, bounds.right, bounds.bottom, radius); },
         Solid(color), 0.10);
 }
 
-void DrawBidirectionalBar(PixelTarget target, double left, double top, double right, double bottom,
+void DrawBidirectionalBar(PixelTarget target, const BarBounds& bounds,
     double valueG, bool available, Rgb startColor, Rgb endColor, bool light) {
     if (available && valueG != 0.0) {
         const double ratio = std::clamp(std::abs(valueG) / kGFullScale, 0.0, 1.0);
-        const double cx = (left + right) / 2.0;
-        const double span = ((right - left) / 2.0) * ratio;
+        const double cx = (bounds.left + bounds.right) / 2.0;
+        const double span = ((bounds.right - bounds.left) / 2.0) * ratio;
         if (span >= 0.5) {
             const double fillLeft = valueG > 0.0 ? cx : cx - span;
             const double fillRight = valueG > 0.0 ? cx + span : cx;
-            const double radius = (bottom - top) / 2.0;
+            const double radius = (bounds.bottom - bounds.top) / 2.0;
             const bool positive = valueG > 0.0;
-            FillShape(target, fillLeft - 1.0, top - 1.0, fillRight + 1.0, bottom + 1.0,
+            FillShape(target, fillLeft - 1.0, bounds.top - 1.0, fillRight + 1.0, bounds.bottom + 1.0,
                 [=](double px, double py) {
-                    return std::max(SdRoundRect(px, py, left, top, right, bottom, radius),
+                    return std::max(SdRoundRect(px, py, bounds.left, bounds.top, bounds.right, bounds.bottom, radius),
                         std::max(fillLeft - px, px - fillRight));
                 },
                 [=](double px, double) {
@@ -1202,7 +1230,7 @@ void DrawBidirectionalBar(PixelTarget target, double left, double top, double ri
                 });
         }
     }
-    DrawBidirectionalCenterTick(target, left, top, right, bottom, light);
+    DrawBidirectionalCenterTick(target, bounds, light);
 }
 
 int MeasureTextWidth(HDC dc, HFONT font, const wchar_t* text) {
@@ -1270,20 +1298,19 @@ void DrawGMeterDial(HDC dc, PixelTarget target, const PanelPaint& paint) {
         [=](double px, double py) { return SdSegment(px, py, cx, cy - F + 3, cx, cy + F - 3, 0.5); }, Solid(pal.tick), 0.22);
 
     if (paint.gMeterDisplayMode == GMeterDisplayMode::Compact) {
+        const int rightEdge = kPanelWidth - kCompactEdgePad;
         DrawTextIn(dc, paint.fonts.compactLabel, Ref(pal.textLabel), L"LAT",
-            RECT{kGTextLeft, 29, kPanelWidth - 6, 41}, DT_RIGHT);
+            RECT{kCompactTextLeft, 29, rightEdge, 41}, DT_RIGHT);
         DrawTextIn(dc, paint.fonts.compactLabel, Ref(pal.textLabel), L"LON",
-            RECT{kGTextLeft, 61, kPanelWidth - 6, 73}, DT_RIGHT);
+            RECT{kCompactTextLeft, 61, rightEdge, 73}, DT_RIGHT);
     } else if (paint.gMeterDisplayMode == GMeterDisplayMode::Detailed) {
-        const int rightEdge = paint.panelWidth - 8;
-        DrawBidirectionalTrack(target, kDetailedTextLeft, 43.0, rightEdge, 48.0, pal.light);
-        DrawBidirectionalCenterTick(target, kDetailedTextLeft, 43.0, rightEdge, 48.0, pal.light);
-        DrawBidirectionalTrack(target, kDetailedTextLeft, 68.0, rightEdge, 73.0, pal.light);
-        DrawBidirectionalCenterTick(target, kDetailedTextLeft, 68.0, rightEdge, 73.0, pal.light);
+        const int rightEdge = paint.compositeWidth - 8;
+        DrawBidirectionalTrack(target, DetailedBarBounds(43.0, rightEdge), pal.light);
+        DrawBidirectionalTrack(target, DetailedBarBounds(68.0, rightEdge), pal.light);
         const Rgb dividerColor = pal.light ? Rgb{0, 0, 0} : Rgb{255, 255, 255};
         for (int x = kDetailedTextLeft; x < rightEdge; ++x) BlendPixel(target, x, 76, dividerColor, 0.12);
         DrawHeading(dc, paint.fonts.label, pal.textLabel, paint.text->gForce,
-            RECT{kGCardLeft + 4, 6, paint.panelWidth - 4, 24}, DT_CENTER);
+            RECT{kGCardLeft + 4, 6, paint.compositeWidth - 4, 24}, DT_CENTER);
         DrawTextIn(dc, paint.fonts.compactLabel, Ref(pal.textLabel), L"LAT",
             RECT{kDetailedTextLeft, 27, kDetailedTextLeft + 40, 41}, DT_LEFT);
         DrawTextIn(dc, paint.fonts.compactLabel, Ref(pal.textLabel), L"LON",
@@ -1332,27 +1359,34 @@ void DrawGMeterDynamic(HDC dc, PixelTarget target, const PanelPaint& paint, cons
         }
         wchar_t maxText[32]{};
         _snwprintf_s(maxText, _countof(maxText), _TRUNCATE, L"%ls %ls", paint.text->peak, peakValue);
-        const int leftEdge = kGCardLeft + 6;
-        const int rightEdge = kPanelWidth - 6;
-        const int maxWidth = MeasureTextWidth(dc, paint.fonts.compactHeader, maxText);
-        const int maxLeft = std::max(leftEdge + 24, rightEdge - maxWidth - 2);
-        DrawHeading(dc, paint.fonts.compactHeader, paint.palette.textLabel, paint.text->gForce,
-            RECT{leftEdge, 6, maxLeft - 4, 24}, DT_LEFT);
+        const int leftEdge = kGCardLeft + kCompactEdgePad;
+        const int rightEdge = kPanelWidth - kCompactEdgePad;
+        const int headerSpan = rightEdge - leftEdge;
+        constexpr int kHeaderGap = 5;
+        HFONT headerFont = paint.fonts.compactHeader;
+        if (MeasureTextWidth(dc, headerFont, paint.text->gForce) +
+            MeasureTextWidth(dc, headerFont, maxText) + kHeaderGap > headerSpan) {
+            headerFont = paint.fonts.compactHeaderNarrow;
+        }
+        const int maxWidth = MeasureTextWidth(dc, headerFont, maxText);
+        const int maxLeft = std::max(leftEdge + 24, rightEdge - maxWidth - 1);
+        DrawTextIn(dc, headerFont, Ref(paint.palette.textLabel), paint.text->gForce,
+            RECT{leftEdge, 6, maxLeft - 3, 24}, DT_LEFT | DT_END_ELLIPSIS);
         const Rgb peakColor = available ? GComfortColor(reading.peak) : paint.palette.textLabel;
-        DrawTextIn(dc, paint.fonts.compactHeader, Ref(peakColor), maxText,
+        DrawTextIn(dc, headerFont, Ref(peakColor), maxText,
             RECT{maxLeft, 6, rightEdge, 24}, DT_RIGHT);
         const Rgb latColor = available ? LatAxisColor(paint.palette.light) : paint.palette.textLabel;
         const Rgb lonColor = available ? LonAxisColor(paint.palette.light) : paint.palette.textLabel;
         DrawTextIn(dc, paint.fonts.compactValue, Ref(latColor), latValue,
-            RECT{kGTextLeft, 40, rightEdge, 59}, DT_RIGHT);
+            RECT{kCompactTextLeft, 40, rightEdge, 59}, DT_RIGHT);
         DrawTextIn(dc, paint.fonts.compactValue, Ref(lonColor), lonValue,
-            RECT{kGTextLeft, 72, rightEdge, 91}, DT_RIGHT);
+            RECT{kCompactTextLeft, 72, rightEdge, 91}, DT_RIGHT);
         GdiFlush();
         return;
     }
 
     if (paint.gMeterDisplayMode == GMeterDisplayMode::Detailed) {
-        const int rightEdge = paint.panelWidth - 8;
+        const int rightEdge = paint.compositeWidth - 8;
         wchar_t latValue[16] = L"--";
         wchar_t lonValue[16] = L"--";
         wchar_t peakValue[16] = L"--";
@@ -1374,11 +1408,11 @@ void DrawGMeterDynamic(HDC dc, PixelTarget target, const PanelPaint& paint, cons
             RECT{kDetailedTextLeft + 44, 78, rightEdge, 94}, DT_RIGHT);
         GdiFlush();
         const bool light = paint.palette.light;
-        DrawBidirectionalBar(target, kDetailedTextLeft, 43.0, rightEdge, 48.0,
+        DrawBidirectionalBar(target, DetailedBarBounds(43.0, rightEdge),
             static_cast<double>(reading.bodyG.x), available,
             light ? Rgb{26, 115, 232} : Rgb{43, 142, 255},
             light ? Rgb{77, 171, 247} : Rgb{86, 194, 255}, light);
-        DrawBidirectionalBar(target, kDetailedTextLeft, 68.0, rightEdge, 73.0,
+        DrawBidirectionalBar(target, DetailedBarBounds(68.0, rightEdge),
             static_cast<double>(reading.bodyG.z), available,
             light ? Rgb{91, 61, 245} : Rgb{124, 92, 255},
             light ? Rgb{132, 94, 247} : Rgb{177, 151, 252}, light);
@@ -1402,7 +1436,7 @@ void DrawGMeterDynamic(HDC dc, PixelTarget target, const PanelPaint& paint, cons
 
 void PaintPanelBase(HDC dc, uint32_t* canvasPixels, const PanelPaint& paint, const std::vector<uint32_t>& background,
     std::optional<float> speedLimitMps, std::vector<uint32_t>& panelBase) {
-    const int width = paint.panelWidth;
+    const int width = paint.compositeWidth;
     const PixelTarget target{canvasPixels, width, kPanelHeight};
     std::copy(background.begin(), background.end(), canvasPixels);
 
@@ -1614,16 +1648,17 @@ MainPanelCompositor::MainPanelCompositor(HINSTANCE module) {
     fonts.limit = MakeFont(23, true);
     fonts.limitWide = MakeFont(18, true);
     fonts.gForceValue = MakeFont(20, true);
-    fonts.compactHeader = MakeFont(12, true);
+    fonts.compactHeader = MakeFont(11, true);
+    fonts.compactHeaderNarrow = MakeFont(10, true);
     fonts.compactLabel = MakeFont(11, true);
-    fonts.compactValue = MakeFont(17, true);
+    fonts.compactValue = MakeFont(16, true);
     fonts.detailedValue = MakeFont(15, true);
 }
 
 MainPanelCompositor::~MainPanelCompositor() {
     for (HFONT font : {fonts.label, fonts.gForcePeak, fonts.smallLabel, fonts.unit, fonts.limit,
-             fonts.limitWide, fonts.gForceValue, fonts.compactHeader, fonts.compactLabel,
-             fonts.compactValue, fonts.detailedValue}) {
+             fonts.limitWide, fonts.gForceValue, fonts.compactHeader, fonts.compactHeaderNarrow,
+             fonts.compactLabel, fonts.compactValue, fonts.detailedValue}) {
         if (font) DeleteObject(font);
     }
     for (Surface* surface : {&mainSurface, &cardSurface}) {
@@ -1644,7 +1679,7 @@ PanelPaint MainPanelCompositor::MakePaint(const MainPanelRequest& request) const
     paint.useMph = request.useMph;
     paint.accelerationUnit = request.accelerationUnit;
     paint.gMeterDisplayMode = request.gMeterDisplayMode;
-    paint.panelWidth = PanelWidthForMode(request.gMeterDisplayMode);
+    paint.compositeWidth = PanelWidthForMode(request.gMeterDisplayMode);
     paint.dragMode = request.dragMode;
     paint.fonts = fonts;
     paint.carbon = &carbonTexture;
@@ -2066,7 +2101,7 @@ RECT MenuCheckRect(int c) {
 RECT MenuDoneRect() { return {kOpacityMenuWidth - kMenuPad - 120, kMenuFooterTop + 14, kOpacityMenuWidth - kMenuPad, kMenuFooterTop + 58}; }
 int MenuOptionCount(int f) {
     if (f == kFieldLanguage) return kLanguageCount;
-    if (f == kFieldGMeterDisplay) return 3;
+    if (f == kFieldGMeterDisplay) return kGMeterDisplayModeCount;
     return 2;
 }
 bool MenuFieldEnabled(int f) { return f != kFieldGMeterDisplay || g_showGMeter; }
@@ -2093,10 +2128,10 @@ const wchar_t* MenuOptionText(int f, int i) {
     case kFieldTheme: return i ? g_txt->themeLight : g_txt->themeDark;
     case kFieldLanguage: return kTexts[i].languageName;
     case kFieldUnits: return i ? g_txt->unitMphOption : g_txt->unitKmhOption;
-    case kFieldGMeterDisplay:
-        if (i == 1) return g_txt->gMeterCompact;
-        if (i == 2) return g_txt->gMeterDetailed;
-        return g_txt->gMeterClassic;
+    case kFieldGMeterDisplay: {
+        const int index = (i >= 0 && i < kGMeterDisplayModeCount) ? i : 0;
+        return g_txt->*(kGMeterDisplayModes[index].label);
+    }
     default: return i ? g_txt->unitMps2Option : g_txt->unitGOption;
     }
 }
@@ -2105,7 +2140,10 @@ int MenuSelected(int f) {
     case kFieldTheme: return g_pal.light ? 1 : 0;
     case kFieldLanguage: return g_language;
     case kFieldUnits: return g_useMph ? 1 : 0;
-    case kFieldGMeterDisplay: return std::clamp(static_cast<int>(g_gmeterDisplayMode), 0, 2);
+    case kFieldGMeterDisplay:
+        for (int i = 0; i < kGMeterDisplayModeCount; ++i)
+            if (kGMeterDisplayModes[i].mode == g_gmeterDisplayMode) return i;
+        return 0;
     default: return g_accelerationUnit == AccelerationUnit::MetersPerSecondSquared ? 1 : 0;
     }
 }
@@ -2407,9 +2445,8 @@ void MenuChoose(int field, int option) {
         SaveUnits();
         PresentAll();
     } else if (field == kFieldGMeterDisplay) {
-        if (option == 1) g_gmeterDisplayMode = GMeterDisplayMode::Compact;
-        else if (option == 2) g_gmeterDisplayMode = GMeterDisplayMode::Detailed;
-        else g_gmeterDisplayMode = GMeterDisplayMode::Classic;
+        const int index = (option >= 0 && option < kGMeterDisplayModeCount) ? option : 0;
+        g_gmeterDisplayMode = kGMeterDisplayModes[index].mode;
         SaveLayout();
         ApplyLayout();
     } else {
