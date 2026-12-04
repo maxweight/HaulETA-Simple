@@ -97,17 +97,15 @@ void PublishEvent(const FakeScsApi& fake, scs_event_t event) {
     entry->callback(entry->event, nullptr, entry->context);
 }
 
-const ChannelCall* ArrangeChannel(FakeScsApi& fake, const std::string& name) {
+const ChannelCall* ArrangeChannel(FakeScsApi& fake, Telemetry& telemetry, const std::string& name) {
     g_fakeApi = &fake;
-    g_telemetry.Reset();
-    if (!g_telemetry.Register(fake.Value())) return nullptr;
+    if (!telemetry.Register(fake.Value())) return nullptr;
     return fake.FindChannel(name);
 }
 
-bool ArrangeMotion(FakeScsApi& fake) {
+bool ArrangeMotion(FakeScsApi& fake, Telemetry& telemetry) {
     g_fakeApi = &fake;
-    g_telemetry.Reset();
-    return g_telemetry.Register(fake.Value());
+    return telemetry.Register(fake.Value());
 }
 
 struct MotionStep {
@@ -226,8 +224,8 @@ TEST_CASE("speed in display units") {
 TEST_CASE("registration") {
     FakeScsApi fake;
     g_fakeApi = &fake;
-    g_telemetry.Reset();
-    REQUIRE(g_telemetry.Register(fake.Value()));
+    Telemetry telemetry;
+    REQUIRE(telemetry.Register(fake.Value()));
     REQUIRE(fake.channels.size() == 3);
 
     CHECK(fake.channels[0].name == "truck.navigation.speed.limit");
@@ -305,11 +303,12 @@ TEST_CASE("a channel reading reaches only the instance that registered it") {
 
 TEST_CASE("speed limit value") {
     FakeScsApi fake;
-    const ChannelCall* channel = ArrangeChannel(fake, "truck.navigation.speed.limit");
+    Telemetry telemetry;
+    const ChannelCall* channel = ArrangeChannel(fake, telemetry, "truck.navigation.speed.limit");
     REQUIRE(channel != nullptr);
     const scs_value_t value = FloatValue(25.5f);
     Publish(*channel, &value);
-    const TelemetrySnapshot snapshot = g_telemetry.Read();
+    const TelemetrySnapshot snapshot = telemetry.Read();
     REQUIRE(snapshot.speedLimitMps.has_value());
     CHECK(*snapshot.speedLimitMps == doctest::Approx(25.5f));
     CHECK_FALSE(snapshot.acceleration.has_value());
@@ -317,10 +316,11 @@ TEST_CASE("speed limit value") {
 
 TEST_CASE("acceleration value") {
     FakeScsApi fake;
-    REQUIRE(ArrangeMotion(fake));
+    Telemetry telemetry;
+    REQUIRE(ArrangeMotion(fake, telemetry));
     DriveFrame(fake, MotionStep{}.At(1000000).Moving(-3.0f, 0.0f, -4.0f));
     DriveFrame(fake, MotionStep{}.At(1100000).Moving(-4.5f, 0.0f, -1.75f));
-    const TelemetrySnapshot snapshot = g_telemetry.Read();
+    const TelemetrySnapshot snapshot = telemetry.Read();
     REQUIRE(snapshot.acceleration.has_value());
     CHECK(snapshot.acceleration->x == doctest::Approx(-15.0f));
     CHECK(snapshot.acceleration->z == doctest::Approx(22.5f));
@@ -329,7 +329,8 @@ TEST_CASE("acceleration value") {
 
 TEST_CASE("absent value") {
     FakeScsApi fake;
-    const ChannelCall* speedLimit = ArrangeChannel(fake, "truck.navigation.speed.limit");
+    Telemetry telemetry;
+    const ChannelCall* speedLimit = ArrangeChannel(fake, telemetry, "truck.navigation.speed.limit");
     REQUIRE(speedLimit != nullptr);
     const scs_value_t wrongType = U32Value(70);
 
@@ -337,7 +338,7 @@ TEST_CASE("absent value") {
         Publish(*speedLimit, nullptr);
         DriveFrame(fake, MotionStep{}.At(1000000).WithoutVelocity());
         DriveFrame(fake, MotionStep{}.At(1100000));
-        const TelemetrySnapshot snapshot = g_telemetry.Read();
+        const TelemetrySnapshot snapshot = telemetry.Read();
         CHECK_FALSE(snapshot.speedLimitMps.has_value());
         CHECK_FALSE(snapshot.acceleration.has_value());
     }
@@ -346,7 +347,7 @@ TEST_CASE("absent value") {
         Publish(*speedLimit, &wrongType);
         DriveFrame(fake, MotionStep{}.At(1000000));
         DriveFrame(fake, MotionStep{}.At(1100000).Mistyped());
-        const TelemetrySnapshot snapshot = g_telemetry.Read();
+        const TelemetrySnapshot snapshot = telemetry.Read();
         CHECK_FALSE(snapshot.speedLimitMps.has_value());
         CHECK_FALSE(snapshot.acceleration.has_value());
     }
@@ -354,27 +355,29 @@ TEST_CASE("absent value") {
 
 TEST_CASE("value then absence") {
     FakeScsApi fake;
-    const ChannelCall* speedLimit = ArrangeChannel(fake, "truck.navigation.speed.limit");
+    Telemetry telemetry;
+    const ChannelCall* speedLimit = ArrangeChannel(fake, telemetry, "truck.navigation.speed.limit");
     REQUIRE(speedLimit != nullptr);
 
     const scs_value_t limit = FloatValue(30.0f);
     Publish(*speedLimit, &limit);
     DriveFrame(fake, MotionStep{}.At(1000000));
     DriveFrame(fake, MotionStep{}.At(1100000).Moving(0.5f, 0.0f, -0.25f));
-    TelemetrySnapshot snapshot = g_telemetry.Read();
+    TelemetrySnapshot snapshot = telemetry.Read();
     REQUIRE(snapshot.speedLimitMps.has_value());
     REQUIRE(snapshot.acceleration.has_value());
 
     Publish(*speedLimit, nullptr);
     DriveFrame(fake, MotionStep{}.At(1200000).WithoutOrientation());
-    snapshot = g_telemetry.Read();
+    snapshot = telemetry.Read();
     CHECK_FALSE(snapshot.speedLimitMps.has_value());
     CHECK_FALSE(snapshot.acceleration.has_value());
 }
 
 TEST_CASE("reset") {
     FakeScsApi fake;
-    const ChannelCall* speedLimit = ArrangeChannel(fake, "truck.navigation.speed.limit");
+    Telemetry telemetry;
+    const ChannelCall* speedLimit = ArrangeChannel(fake, telemetry, "truck.navigation.speed.limit");
     REQUIRE(speedLimit != nullptr);
 
     const scs_value_t limit = FloatValue(20.0f);
@@ -382,45 +385,46 @@ TEST_CASE("reset") {
     DriveFrame(fake, MotionStep{}.At(1000000).Moving(0.1f, 0.0f, 0.2f));
     DriveFrame(fake, MotionStep{}.At(1100000).Moving(0.2f, 0.0f, 0.4f));
     PublishEvent(fake, SCS_TELEMETRY_EVENT_started);
-    REQUIRE(g_telemetry.Read().speedLimitMps.has_value());
-    REQUIRE(g_telemetry.Read().acceleration.has_value());
-    REQUIRE(g_telemetry.DriverActive());
+    REQUIRE(telemetry.Read().speedLimitMps.has_value());
+    REQUIRE(telemetry.Read().acceleration.has_value());
+    REQUIRE(telemetry.Read().driverActive);
 
-    g_telemetry.Reset();
+    telemetry.Reset();
 
-    const TelemetrySnapshot snapshot = g_telemetry.Read();
+    const TelemetrySnapshot snapshot = telemetry.Read();
     CHECK_FALSE(snapshot.speedLimitMps.has_value());
     CHECK_FALSE(snapshot.acceleration.has_value());
-    CHECK_FALSE(g_telemetry.DriverActive());
+    CHECK_FALSE(telemetry.Read().driverActive);
 
     DriveFrame(fake, MotionStep{}.At(1200000).Moving(0.3f, 0.0f, 0.6f));
-    CHECK_FALSE(g_telemetry.Read().acceleration.has_value());
+    CHECK_FALSE(telemetry.Read().acceleration.has_value());
 
     DriveFrame(fake, MotionStep{}.At(1300000).Moving(0.4f, 0.0f, 0.8f));
-    const TelemetrySnapshot resumed = g_telemetry.Read();
+    const TelemetrySnapshot resumed = telemetry.Read();
     REQUIRE(resumed.acceleration.has_value());
     CHECK(resumed.acceleration->x == doctest::Approx(1.0f));
 }
 
 TEST_CASE("driver active") {
     FakeScsApi fake;
-    const ChannelCall* channel = ArrangeChannel(fake, "truck.navigation.speed.limit");
+    Telemetry telemetry;
+    const ChannelCall* channel = ArrangeChannel(fake, telemetry, "truck.navigation.speed.limit");
     REQUIRE(channel != nullptr);
-    CHECK_FALSE(g_telemetry.DriverActive());
+    CHECK_FALSE(telemetry.Read().driverActive);
 
     PublishEvent(fake, SCS_TELEMETRY_EVENT_started);
-    CHECK(g_telemetry.DriverActive());
+    CHECK(telemetry.Read().driverActive);
 
     PublishEvent(fake, SCS_TELEMETRY_EVENT_paused);
-    CHECK_FALSE(g_telemetry.DriverActive());
+    CHECK_FALSE(telemetry.Read().driverActive);
 }
 
 TEST_CASE("registration failure") {
     FakeScsApi fake;
+    Telemetry telemetry;
     fake.rejectChannels = true;
     g_fakeApi = &fake;
-    g_telemetry.Reset();
-    CHECK_FALSE(g_telemetry.Register(fake.Value()));
+    CHECK_FALSE(telemetry.Register(fake.Value()));
     CHECK(fake.logLines.size() == 3);
     for (const std::string& line : fake.logLines) CHECK(line.find("unavailable") != std::string::npos);
 }
@@ -531,42 +535,47 @@ TEST_CASE("g meter clears the reading and the trail on absent input") {
 
 TEST_CASE("first motion frame has no acceleration") {
     FakeScsApi fake;
-    REQUIRE(ArrangeMotion(fake));
+    Telemetry telemetry;
+    REQUIRE(ArrangeMotion(fake, telemetry));
     DriveFrame(fake, MotionStep{}.At(1000));
-    CHECK_FALSE(g_telemetry.Read().acceleration.has_value());
+    CHECK_FALSE(telemetry.Read().acceleration.has_value());
 }
 
 TEST_CASE("second complete motion frame has acceleration") {
     FakeScsApi fake;
-    REQUIRE(ArrangeMotion(fake));
+    Telemetry telemetry;
+    REQUIRE(ArrangeMotion(fake, telemetry));
     DriveFrame(fake, MotionStep{}.At(1000));
     DriveFrame(fake, MotionStep{}.At(2000));
-    CHECK(g_telemetry.Read().acceleration.has_value());
+    CHECK(telemetry.Read().acceleration.has_value());
 }
 
 TEST_CASE("a motion frame without orientation has no acceleration") {
     FakeScsApi fake;
-    REQUIRE(ArrangeMotion(fake));
+    Telemetry telemetry;
+    REQUIRE(ArrangeMotion(fake, telemetry));
     DriveFrame(fake, MotionStep{}.At(1000));
     DriveFrame(fake, MotionStep{}.At(2000).WithoutOrientation());
-    CHECK_FALSE(g_telemetry.Read().acceleration.has_value());
+    CHECK_FALSE(telemetry.Read().acceleration.has_value());
 }
 
 TEST_CASE("a motion frame without body velocity has no acceleration") {
     FakeScsApi fake;
-    REQUIRE(ArrangeMotion(fake));
+    Telemetry telemetry;
+    REQUIRE(ArrangeMotion(fake, telemetry));
     DriveFrame(fake, MotionStep{}.At(1000));
     DriveFrame(fake, MotionStep{}.At(2000).WithoutVelocity());
-    CHECK_FALSE(g_telemetry.Read().acceleration.has_value());
+    CHECK_FALSE(telemetry.Read().acceleration.has_value());
 }
 
 TEST_CASE("a gap between complete motion frames widens the measured interval") {
     FakeScsApi fake;
-    REQUIRE(ArrangeMotion(fake));
+    Telemetry telemetry;
+    REQUIRE(ArrangeMotion(fake, telemetry));
     DriveFrame(fake, MotionStep{}.At(1000000).Moving(0.0f, 0.0f, 0.0f));
     DriveFrame(fake, MotionStep{}.At(1100000).WithoutOrientation());
     DriveFrame(fake, MotionStep{}.At(1200000).Moving(4.0f, 0.0f, 0.0f));
-    const TelemetrySnapshot snapshot = g_telemetry.Read();
+    const TelemetrySnapshot snapshot = telemetry.Read();
     REQUIRE(snapshot.acceleration.has_value());
     CHECK(snapshot.acceleration->x == doctest::Approx(20.0f));
     CHECK(snapshot.acceleration->z == doctest::Approx(0.0f));
@@ -574,29 +583,31 @@ TEST_CASE("a gap between complete motion frames widens the measured interval") {
 
 TEST_CASE("the restart flag yields no acceleration and rebases the pair") {
     FakeScsApi fake;
-    REQUIRE(ArrangeMotion(fake));
+    Telemetry telemetry;
+    REQUIRE(ArrangeMotion(fake, telemetry));
     DriveFrame(fake, MotionStep{}.At(1000000).Moving(1.0f, 0.0f, 0.0f));
     DriveFrame(fake, MotionStep{}.At(1100000).Moving(2.0f, 0.0f, 0.0f));
-    REQUIRE(g_telemetry.Read().acceleration.has_value());
+    REQUIRE(telemetry.Read().acceleration.has_value());
 
     DriveFrame(fake, MotionStep{}.At(1100000).Moving(3.0f, 0.0f, 0.0f).Restarted());
-    CHECK_FALSE(g_telemetry.Read().acceleration.has_value());
+    CHECK_FALSE(telemetry.Read().acceleration.has_value());
 
     DriveFrame(fake, MotionStep{}.At(1200000).Moving(4.0f, 0.0f, 0.0f));
-    CHECK_FALSE(g_telemetry.Read().acceleration.has_value());
+    CHECK_FALSE(telemetry.Read().acceleration.has_value());
 
     DriveFrame(fake, MotionStep{}.At(1300000).Moving(5.0f, 0.0f, 0.0f));
-    const TelemetrySnapshot snapshot = g_telemetry.Read();
+    const TelemetrySnapshot snapshot = telemetry.Read();
     REQUIRE(snapshot.acceleration.has_value());
     CHECK(snapshot.acceleration->x == doctest::Approx(10.0f));
 }
 
 TEST_CASE("the restart flag on an incomplete frame still clears the history") {
     FakeScsApi fake;
-    REQUIRE(ArrangeMotion(fake));
+    Telemetry telemetry;
+    REQUIRE(ArrangeMotion(fake, telemetry));
     DriveFrame(fake, MotionStep{}.At(1000000).Moving(1.0f, 0.0f, 0.0f));
     DriveFrame(fake, MotionStep{}.At(1100000).Moving(2.0f, 0.0f, 0.0f));
-    REQUIRE(g_telemetry.Read().acceleration.has_value());
+    REQUIRE(telemetry.Read().acceleration.has_value());
 
     SUBCASE("missing orientation") {
         DriveFrame(fake, MotionStep{}.At(1200000).Moving(3.0f, 0.0f, 0.0f).Restarted().WithoutOrientation());
@@ -605,61 +616,64 @@ TEST_CASE("the restart flag on an incomplete frame still clears the history") {
     SUBCASE("missing body velocity") {
         DriveFrame(fake, MotionStep{}.At(1200000).Restarted().WithoutVelocity());
     }
-    CHECK_FALSE(g_telemetry.Read().acceleration.has_value());
+    CHECK_FALSE(telemetry.Read().acceleration.has_value());
 
     DriveFrame(fake, MotionStep{}.At(1300000).Moving(4.0f, 0.0f, 0.0f));
-    CHECK_FALSE(g_telemetry.Read().acceleration.has_value());
+    CHECK_FALSE(telemetry.Read().acceleration.has_value());
 
     DriveFrame(fake, MotionStep{}.At(1400000).Moving(5.0f, 0.0f, 0.0f));
-    const TelemetrySnapshot snapshot = g_telemetry.Read();
+    const TelemetrySnapshot snapshot = telemetry.Read();
     REQUIRE(snapshot.acceleration.has_value());
     CHECK(snapshot.acceleration->x == doctest::Approx(10.0f));
 }
 
 TEST_CASE("a non-increasing physics timestamp yields no acceleration") {
     FakeScsApi fake;
-    REQUIRE(ArrangeMotion(fake));
+    Telemetry telemetry;
+    REQUIRE(ArrangeMotion(fake, telemetry));
     DriveFrame(fake, MotionStep{}.At(2000000).Moving(1.0f, 0.0f, 0.0f));
     DriveFrame(fake, MotionStep{}.At(2000000).Moving(2.0f, 0.0f, 0.0f));
-    CHECK_FALSE(g_telemetry.Read().acceleration.has_value());
+    CHECK_FALSE(telemetry.Read().acceleration.has_value());
 
     DriveFrame(fake, MotionStep{}.At(1000000).Moving(3.0f, 0.0f, 0.0f));
-    CHECK_FALSE(g_telemetry.Read().acceleration.has_value());
+    CHECK_FALSE(telemetry.Read().acceleration.has_value());
 
     DriveFrame(fake, MotionStep{}.At(2000000).Moving(4.0f, 0.0f, 0.0f));
-    CHECK_FALSE(g_telemetry.Read().acceleration.has_value());
+    CHECK_FALSE(telemetry.Read().acceleration.has_value());
 
     DriveFrame(fake, MotionStep{}.At(2100000).Moving(5.0f, 0.0f, 0.0f));
-    CHECK_FALSE(g_telemetry.Read().acceleration.has_value());
+    CHECK_FALSE(telemetry.Read().acceleration.has_value());
 
     DriveFrame(fake, MotionStep{}.At(2200000).Moving(6.0f, 0.0f, 0.0f));
-    const TelemetrySnapshot snapshot = g_telemetry.Read();
+    const TelemetrySnapshot snapshot = telemetry.Read();
     REQUIRE(snapshot.acceleration.has_value());
     CHECK(snapshot.acceleration->x == doctest::Approx(10.0f));
 }
 
 TEST_CASE("an interval above the timeout yields no acceleration") {
     FakeScsApi fake;
-    REQUIRE(ArrangeMotion(fake));
+    Telemetry telemetry;
+    REQUIRE(ArrangeMotion(fake, telemetry));
     DriveFrame(fake, MotionStep{}.At(1000000).Moving(1.0f, 0.0f, 0.0f));
     DriveFrame(fake, MotionStep{}.At(1260000).Moving(2.0f, 0.0f, 0.0f));
-    CHECK_FALSE(g_telemetry.Read().acceleration.has_value());
+    CHECK_FALSE(telemetry.Read().acceleration.has_value());
 
     DriveFrame(fake, MotionStep{}.At(1270000).Moving(3.0f, 0.0f, 0.0f));
-    CHECK_FALSE(g_telemetry.Read().acceleration.has_value());
+    CHECK_FALSE(telemetry.Read().acceleration.has_value());
 
     DriveFrame(fake, MotionStep{}.At(1370000).Moving(4.0f, 0.0f, 0.0f));
-    const TelemetrySnapshot snapshot = g_telemetry.Read();
+    const TelemetrySnapshot snapshot = telemetry.Read();
     REQUIRE(snapshot.acceleration.has_value());
     CHECK(snapshot.acceleration->x == doctest::Approx(10.0f));
 }
 
 TEST_CASE("a straight line at constant speed has no acceleration") {
     FakeScsApi fake;
-    REQUIRE(ArrangeMotion(fake));
+    Telemetry telemetry;
+    REQUIRE(ArrangeMotion(fake, telemetry));
     DriveFrame(fake, MotionStep{}.At(1000000).Moving(0.0f, 0.0f, -20.0f));
     DriveFrame(fake, MotionStep{}.At(1100000).Moving(0.0f, 0.0f, -20.0f));
-    const TelemetrySnapshot snapshot = g_telemetry.Read();
+    const TelemetrySnapshot snapshot = telemetry.Read();
     REQUIRE(snapshot.acceleration.has_value());
     CHECK(snapshot.acceleration->x == doctest::Approx(0.0f));
     CHECK(snapshot.acceleration->z == doctest::Approx(0.0f));
@@ -667,10 +681,11 @@ TEST_CASE("a straight line at constant speed has no acceleration") {
 
 TEST_CASE("straight-line acceleration matches the velocity change over the measured interval") {
     FakeScsApi fake;
-    REQUIRE(ArrangeMotion(fake));
+    Telemetry telemetry;
+    REQUIRE(ArrangeMotion(fake, telemetry));
     DriveFrame(fake, MotionStep{}.At(1000000).Moving(0.0f, 0.0f, -10.0f));
     DriveFrame(fake, MotionStep{}.At(1100000).Moving(0.0f, 0.0f, -14.0f));
-    const TelemetrySnapshot snapshot = g_telemetry.Read();
+    const TelemetrySnapshot snapshot = telemetry.Read();
     REQUIRE(snapshot.acceleration.has_value());
     CHECK(snapshot.acceleration->x == doctest::Approx(0.0f));
     CHECK(snapshot.acceleration->z == doctest::Approx(-40.0f));
@@ -697,10 +712,11 @@ TEST_CASE("a steady bend produces both truth-table accelerations") {
         CAPTURE(row.earlierHeading);
         CAPTURE(row.currentHeading);
         FakeScsApi fake;
-        REQUIRE(ArrangeMotion(fake));
+    Telemetry telemetry;
+        REQUIRE(ArrangeMotion(fake, telemetry));
         DriveFrame(fake, MotionStep{}.At(1000000).Moving(0.0f, 0.0f, -20.0f).Turned(row.earlierHeading));
         DriveFrame(fake, MotionStep{}.At(1100000).Moving(0.0f, 0.0f, -20.0f).Turned(row.currentHeading));
-        const TelemetrySnapshot snapshot = g_telemetry.Read();
+        const TelemetrySnapshot snapshot = telemetry.Read();
         REQUIRE(snapshot.acceleration.has_value());
         CHECK(snapshot.acceleration->x == doctest::Approx(row.expectedRight));
         CHECK(snapshot.acceleration->z == doctest::Approx(row.expectedBack));
@@ -717,10 +733,11 @@ TEST_CASE("a quarter turn rotates the earlier velocity by ninety degrees") {
         CAPTURE(row.earlierHeading);
         CAPTURE(row.currentHeading);
         FakeScsApi fake;
-        REQUIRE(ArrangeMotion(fake));
+    Telemetry telemetry;
+        REQUIRE(ArrangeMotion(fake, telemetry));
         DriveFrame(fake, MotionStep{}.At(1000000).Moving(0.0f, 0.0f, -20.0f).Turned(row.earlierHeading));
         DriveFrame(fake, MotionStep{}.At(1100000).Moving(0.0f, 0.0f, 0.0f).Turned(row.currentHeading));
-        const TelemetrySnapshot snapshot = g_telemetry.Read();
+        const TelemetrySnapshot snapshot = telemetry.Read();
         REQUIRE(snapshot.acceleration.has_value());
         CHECK(std::hypot(snapshot.acceleration->x, snapshot.acceleration->z) == doctest::Approx(200.0f));
     }
@@ -728,10 +745,11 @@ TEST_CASE("a quarter turn rotates the earlier velocity by ninety degrees") {
 
 TEST_CASE("a quarter turn produces the expected acceleration components") {
     FakeScsApi fake;
-    REQUIRE(ArrangeMotion(fake));
+    Telemetry telemetry;
+    REQUIRE(ArrangeMotion(fake, telemetry));
     DriveFrame(fake, MotionStep{}.At(1000000).Moving(0.0f, 0.0f, -20.0f).Turned(0.0f));
     DriveFrame(fake, MotionStep{}.At(1100000).Moving(0.0f, 0.0f, 0.0f).Turned(0.25f));
-    const TelemetrySnapshot snapshot = g_telemetry.Read();
+    const TelemetrySnapshot snapshot = telemetry.Read();
     REQUIRE(snapshot.acceleration.has_value());
     CHECK(snapshot.acceleration->x == doctest::Approx(-200.0f));
     CHECK(snapshot.acceleration->z == doctest::Approx(0.0f));
@@ -739,10 +757,11 @@ TEST_CASE("a quarter turn produces the expected acceleration components") {
 
 TEST_CASE("a pitch change rotates the earlier velocity about the right axis") {
     FakeScsApi fake;
-    REQUIRE(ArrangeMotion(fake));
+    Telemetry telemetry;
+    REQUIRE(ArrangeMotion(fake, telemetry));
     DriveFrame(fake, MotionStep{}.At(1000000).Moving(0.0f, 10.0f, -20.0f).Rolled(0.0f, 0.0f));
     DriveFrame(fake, MotionStep{}.At(1100000).Moving(0.0f, 10.0f, 0.0f).Rolled(0.25f, 0.0f));
-    const TelemetrySnapshot snapshot = g_telemetry.Read();
+    const TelemetrySnapshot snapshot = telemetry.Read();
     REQUIRE(snapshot.acceleration.has_value());
     CHECK(snapshot.acceleration->x == doctest::Approx(0.0f));
     CHECK(snapshot.acceleration->z == doctest::Approx(100.0f));
@@ -750,10 +769,11 @@ TEST_CASE("a pitch change rotates the earlier velocity about the right axis") {
 
 TEST_CASE("a roll change rotates the earlier velocity about the back axis") {
     FakeScsApi fake;
-    REQUIRE(ArrangeMotion(fake));
+    Telemetry telemetry;
+    REQUIRE(ArrangeMotion(fake, telemetry));
     DriveFrame(fake, MotionStep{}.At(1000000).Moving(0.0f, 10.0f, -20.0f).Rolled(0.0f, 0.0f));
     DriveFrame(fake, MotionStep{}.At(1100000).Moving(0.0f, 10.0f, -20.0f).Rolled(0.0f, 0.25f));
-    const TelemetrySnapshot snapshot = g_telemetry.Read();
+    const TelemetrySnapshot snapshot = telemetry.Read();
     REQUIRE(snapshot.acceleration.has_value());
     CHECK(snapshot.acceleration->x == doctest::Approx(-100.0f));
     CHECK(snapshot.acceleration->z == doctest::Approx(0.0f));
@@ -771,10 +791,11 @@ TEST_CASE("a sustained turn sampled in body axes reports a steady reading") {
         CAPTURE(earlierHeading);
         CAPTURE(currentHeading);
         FakeScsApi fake;
-        REQUIRE(ArrangeMotion(fake));
+    Telemetry telemetry;
+        REQUIRE(ArrangeMotion(fake, telemetry));
         DriveFrame(fake, MotionStep{}.At(1000000).Moving(0.0f, 0.0f, -20.0f).Turned(earlierHeading));
         DriveFrame(fake, MotionStep{}.At(1100000).Moving(0.0f, 0.0f, -20.0f).Turned(currentHeading));
-        const TelemetrySnapshot snapshot = g_telemetry.Read();
+        const TelemetrySnapshot snapshot = telemetry.Read();
         REQUIRE(snapshot.acceleration.has_value());
         CHECK(snapshot.acceleration->x == doctest::Approx(kExpectedRight));
         CHECK(snapshot.acceleration->z == doctest::Approx(kExpectedBack));

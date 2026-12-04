@@ -169,14 +169,7 @@ class Telemetry {
 public:
     bool Register(const ScsApi& api);
     TelemetrySnapshot Read() const;
-    bool DriverActive() const;
     void Reset();
-    void SetDriverActive(bool active);
-    void PublishSpeedLimit(std::optional<float> speedLimitMps);
-    void BeginMotionFrame(scs_timestamp_t physicsMicroseconds, bool timerRestart);
-    void SetBodyVelocity(std::optional<Vec3> bodyVelocity);
-    void SetOrientation(std::optional<Orientation> orientation);
-    void EndMotionFrame();
 
 private:
     static Telemetry* Owner(const scs_context_t context);
@@ -192,6 +185,13 @@ private:
         const scs_context_t context);
     static void SCSAPIFUNC StoreFrameEnd(const scs_event_t event, const void* eventInfo,
         const scs_context_t context);
+
+    void SetDriverActive(bool active);
+    void PublishSpeedLimit(std::optional<float> speedLimitMps);
+    void BeginMotionFrame(scs_timestamp_t physicsMicroseconds, bool timerRestart);
+    void SetBodyVelocity(std::optional<Vec3> bodyVelocity);
+    void SetOrientation(std::optional<Orientation> orientation);
+    void EndMotionFrame();
 
     mutable std::mutex mutex;
     TelemetrySnapshot snapshot;
@@ -2238,11 +2238,6 @@ void SCSAPIFUNC Telemetry::StoreFrameEnd(const scs_event_t, const void*, const s
 TelemetrySnapshot Telemetry::Read() const {
     std::lock_guard<std::mutex> lock(mutex);
     return snapshot;
-}
-
-bool Telemetry::DriverActive() const {
-    std::lock_guard<std::mutex> lock(mutex);
-    return snapshot.driverActive;
 }
 
 void Telemetry::SetDriverActive(bool active) {
