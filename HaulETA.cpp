@@ -2217,6 +2217,235 @@ void StopWindow() {
 }
 }
 
+struct MainPanelRequest {
+    bool lightTheme = false;
+    bool showGMeter = true;
+    bool gMeterSeparate = false;
+    bool useMph = false;
+    int language = 0;
+    bool dragMode = false;
+    std::optional<float> speedLimitMps;
+    GForceReading gForce;
+    GlowLevels glow;
+};
+
+class SurfaceFrame {
+public:
+    SurfaceFrame() = default;
+    SurfaceFrame(const uint32_t* pixels, int panelWidth, int panelHeight, int windowWidth, int windowHeight,
+        HDC hdc, bool active, bool updated)
+        : pixelData(pixels), source(hdc), logicalWidth(panelWidth), logicalHeight(panelHeight),
+          bufferedWidth(windowWidth), bufferedHeight(windowHeight), shown(active), changed(updated) {}
+
+    const uint32_t* Pixels() const { return pixelData; }
+    int PanelWidth() const { return logicalWidth; }
+    int PanelHeight() const { return logicalHeight; }
+    int WindowWidth() const { return bufferedWidth; }
+    int WindowHeight() const { return bufferedHeight; }
+    HDC Dc() const { return source; }
+    bool Active() const { return shown; }
+    bool Updated() const { return changed; }
+
+private:
+    const uint32_t* pixelData = nullptr;
+    HDC source = nullptr;
+    int logicalWidth = 0;
+    int logicalHeight = 0;
+    int bufferedWidth = 0;
+    int bufferedHeight = 0;
+    bool shown = false;
+    bool changed = false;
+};
+
+struct PanelFrames {
+    SurfaceFrame main;
+    SurfaceFrame gCard;
+};
+
+class MainPanelCompositor {
+public:
+    explicit MainPanelCompositor(HINSTANCE module = nullptr);
+    ~MainPanelCompositor();
+    MainPanelCompositor(const MainPanelCompositor&) = delete;
+    MainPanelCompositor& operator=(const MainPanelCompositor&) = delete;
+
+    PanelFrames Render(const MainPanelRequest& request);
+
+private:
+    struct PanelBaseKey {
+        bool lightTheme;
+        bool showGMeter;
+        bool gMeterSeparate;
+        bool useMph;
+        int language;
+        std::optional<float> speedLimitMps;
+        bool operator==(const PanelBaseKey& other) const {
+            return lightTheme == other.lightTheme && showGMeter == other.showGMeter &&
+                gMeterSeparate == other.gMeterSeparate && useMph == other.useMph &&
+                language == other.language && speedLimitMps == other.speedLimitMps;
+        }
+    };
+
+    PanelPaint Paint(const MainPanelRequest& request) const;
+    SurfaceFrame Frame(const Surface& surface, bool active, bool updated) const;
+    static bool SameReading(const GForceReading& left, const GForceReading& right);
+    static bool SameGlow(const GlowLevels& left, const GlowLevels& right);
+
+    Canvas canvas;
+    Surface mainSurface;
+    Surface cardSurface;
+    std::vector<uint32_t> background;
+    std::vector<uint32_t> panelBase;
+    PanelFonts fonts;
+    Texture carbonTexture;
+    Texture metalTexture;
+    Texture paperTexture;
+    Texture diffuserTexture;
+    double diffuserMean = 0.0;
+    bool backgroundValid = false;
+    bool backgroundLight = false;
+    std::optional<PanelBaseKey> panelBaseKey;
+    std::optional<GForceReading> lastReading;
+    std::optional<GlowLevels> lastGlow;
+    std::optional<bool> lastDragMode;
+};
+
+MainPanelCompositor::MainPanelCompositor(HINSTANCE module) {
+    if (module) {
+        carbonTexture = LoadTexture(module, kCarbonTextureId);
+        metalTexture = LoadTexture(module, kMetalGMeterTextureId);
+        paperTexture = LoadTexture(module, kPaperTextureId);
+        diffuserTexture = LoadTexture(module, kDiffuserTextureId);
+        if (diffuserTexture.Valid()) {
+            for (uint32_t p : diffuserTexture.pixels)
+                diffuserMean += ((p >> 16) & 255) + ((p >> 8) & 255) + (p & 255);
+            diffuserMean /= 3.0 * diffuserTexture.pixels.size();
+        }
+    }
+    fonts.label = MakeFont(14, true);
+    fonts.gForcePeak = MakeFont(16, false);
+    fonts.smallLabel = MakeFont(13, true);
+    fonts.unit = MakeFont(14, true);
+    fonts.limit = MakeFont(23, true);
+    fonts.limitWide = MakeFont(18, true);
+    fonts.gForceValue = MakeFont(20, true);
+}
+
+MainPanelCompositor::~MainPanelCompositor() {
+    for (HFONT font : {fonts.label, fonts.gForcePeak, fonts.smallLabel, fonts.unit, fonts.limit,
+             fonts.limitWide, fonts.gForceValue}) {
+        if (font) DeleteObject(font);
+    }
+    for (Surface* surface : {&mainSurface, &cardSurface}) {
+        DestroyCanvas(surface->frame);
+        *surface = Surface{};
+    }
+    DestroyCanvas(canvas);
+    carbonTexture = Texture{};
+    metalTexture = Texture{};
+    paperTexture = Texture{};
+    diffuserTexture = Texture{};
+}
+
+PanelPaint MainPanelCompositor::Paint(const MainPanelRequest& request) const {
+    PanelPaint paint;
+    paint.palette = request.lightTheme ? kLightPalette : kDarkPalette;
+    paint.text = &kTexts[std::clamp(request.language, 0, kLanguageCount - 1)];
+    paint.useMph = request.useMph;
+    paint.dragMode = request.dragMode;
+    paint.fonts = fonts;
+    paint.carbon = &carbonTexture;
+    paint.metal = &metalTexture;
+    paint.paper = &paperTexture;
+    paint.diffuser = &diffuserTexture;
+    paint.diffuserMean = diffuserMean;
+    return paint;
+}
+
+SurfaceFrame MainPanelCompositor::Frame(const Surface& surface, bool active, bool updated) const {
+    return SurfaceFrame(surface.frame.pixels, surface.width, surface.height, surface.windowWidth,
+        surface.windowHeight, surface.frame.dc, active, updated);
+}
+
+bool MainPanelCompositor::SameReading(const GForceReading& left, const GForceReading& right) {
+    if (left.available != right.available || left.magnitude != right.magnitude || left.peak != right.peak)
+        return false;
+    if (left.bodyG.x != right.bodyG.x || left.bodyG.z != right.bodyG.z) return false;
+    if (left.trail.size() != right.trail.size()) return false;
+    for (size_t i = 0; i < left.trail.size(); ++i) {
+        if (left.trail[i].x != right.trail[i].x || left.trail[i].z != right.trail[i].z) return false;
+    }
+    return true;
+}
+
+bool MainPanelCompositor::SameGlow(const GlowLevels& left, const GlowLevels& right) {
+    return left.white == right.white && left.blue == right.blue &&
+        left.left == right.left && left.right == right.right;
+}
+
+PanelFrames MainPanelCompositor::Render(const MainPanelRequest& request) {
+    const MainPanelLayout layout(request.showGMeter, request.gMeterSeparate);
+    const PanelPaint paint = Paint(request);
+    if (!CreateCanvas(canvas, kPanelWidth, kPanelHeight)) return PanelFrames{};
+
+    const bool surfacesDirty = mainSurface.width != layout.MainWidth() ||
+        mainSurface.height != layout.MainHeight() || mainSurface.mask.empty() ||
+        cardSurface.width != layout.CardWidth() || cardSurface.height != layout.CardHeight() ||
+        cardSurface.mask.empty();
+    BuildPanelSurface(mainSurface, layout.MainWidth(), layout.MainHeight(), paint);
+    BuildPanelSurface(cardSurface, layout.CardWidth(), layout.CardHeight(), paint);
+
+    if (!backgroundValid || backgroundLight != request.lightTheme) {
+        background = BuildPanelBackground(paint, kPanelWidth);
+        backgroundLight = request.lightTheme;
+        backgroundValid = true;
+    }
+
+    const PanelBaseKey key{request.lightTheme, request.showGMeter, request.gMeterSeparate,
+        request.useMph, request.language, request.speedLimitMps};
+    const bool baseDirty = !panelBaseKey || !(*panelBaseKey == key);
+    if (baseDirty) {
+        RenderPanelBase(canvas.dc, canvas.pixels, paint, background, request.speedLimitMps, panelBase);
+        panelBaseKey = key;
+    }
+
+    const bool readingChanged = !lastReading || !SameReading(*lastReading, request.gForce);
+    const bool glowChanged = !lastGlow || !SameGlow(*lastGlow, request.glow);
+    const bool dragChanged = !lastDragMode || *lastDragMode != request.dragMode;
+    const bool dynamicDirty = request.showGMeter && readingChanged;
+    const bool panelDirty = baseDirty || surfacesDirty;
+    if (panelDirty || dynamicDirty) {
+        std::copy(panelBase.begin(), panelBase.end(), canvas.pixels);
+        if (request.showGMeter) {
+            const PixelTarget target{canvas.pixels, kPanelWidth, kPanelHeight};
+            DrawGMeterDynamic(canvas.dc, target, paint, request.gForce);
+        }
+    }
+
+    const bool mainUpdated = panelDirty || glowChanged || dragChanged ||
+        (dynamicDirty && !request.gMeterSeparate);
+    const bool cardUpdated = layout.CardShown() && (panelDirty || glowChanged || dragChanged || dynamicDirty);
+    if (mainUpdated) {
+        CopyPanelColumns(mainSurface, canvas.pixels, kPanelWidth, 0, layout.MainWidth(), 0);
+        FinishPanelSurface(mainSurface, paint, request.glow);
+        ComposePanelFrame(mainSurface, paint);
+    }
+    if (cardUpdated) {
+        CopyPanelColumns(cardSurface, canvas.pixels, kPanelWidth, layout.CardOffset(), kPanelWidth, 0);
+        FinishPanelSurface(cardSurface, paint, request.glow);
+        ComposePanelFrame(cardSurface, paint);
+    }
+
+    lastReading = request.gForce;
+    lastGlow = request.glow;
+    lastDragMode = request.dragMode;
+
+    PanelFrames frames;
+    frames.main = Frame(mainSurface, true, mainUpdated);
+    frames.gCard = Frame(cardSurface, layout.CardShown(), cardUpdated);
+    return frames;
+}
+
 double VehicleBodyAcceleration::WrapTurns(double turns) { return turns - std::floor(turns); }
 
 VehicleBodyAcceleration::Mat3 VehicleBodyAcceleration::Multiply(const Mat3& left, const Mat3& right) {
