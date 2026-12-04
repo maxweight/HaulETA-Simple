@@ -212,6 +212,73 @@ private:
 };
 
 namespace {
+constexpr double kParkingGlow = 0.32;
+constexpr double kLowBeamGlow = 0.78;
+constexpr double kHighBeamGlow = 0.90;
+constexpr double kLightRiseSeconds = 0.18;
+constexpr double kLightFallSeconds = 0.35;
+constexpr double kGlowRiseSeconds = 0.06;
+constexpr double kGlowFallSeconds = 0.22;
+constexpr double kGlowMaxStepSeconds = 0.10;
+}
+
+struct GlowLevels {
+    double white = 0.0;
+    double blue = 0.0;
+    double left = 0.0;
+    double right = 0.0;
+    bool Active() const { return white > 0.0 || blue > 0.0 || left > 0.0 || right > 0.0; }
+};
+
+class GlowState {
+public:
+    void Advance(const TelemetrySnapshot& snapshot, double dt);
+    bool Settled(const TelemetrySnapshot& snapshot) const;
+    GlowLevels Levels() const { return levels; }
+    void Reset();
+
+private:
+    static GlowLevels Targets(const TelemetrySnapshot& snapshot);
+    static void Step(double& level, double target, double riseSeconds, double fallSeconds, double dt);
+
+    GlowLevels levels;
+};
+
+void GlowState::Advance(const TelemetrySnapshot& snapshot, double dt) {
+    const double step = std::clamp(dt, 0.0, kGlowMaxStepSeconds);
+    const GlowLevels target = Targets(snapshot);
+    Step(levels.white, target.white, kLightRiseSeconds, kLightFallSeconds, step);
+    Step(levels.blue, target.blue, kLightRiseSeconds, kLightFallSeconds, step);
+    Step(levels.left, target.left, kGlowRiseSeconds, kGlowFallSeconds, step);
+    Step(levels.right, target.right, kGlowRiseSeconds, kGlowFallSeconds, step);
+}
+
+bool GlowState::Settled(const TelemetrySnapshot& snapshot) const {
+    const GlowLevels target = Targets(snapshot);
+    return levels.white == target.white && levels.blue == target.blue &&
+        levels.left == target.left && levels.right == target.right;
+}
+
+void GlowState::Reset() {
+    levels = GlowLevels{};
+}
+
+GlowLevels GlowState::Targets(const TelemetrySnapshot& snapshot) {
+    GlowLevels targets;
+    if (snapshot.highBeam) targets.blue = kHighBeamGlow;
+    else if (snapshot.lowBeam) targets.white = kLowBeamGlow;
+    else if (snapshot.parkingLights) targets.white = kParkingGlow;
+    targets.left = snapshot.leftBlinker ? 1.0 : 0.0;
+    targets.right = snapshot.rightBlinker ? 1.0 : 0.0;
+    return targets;
+}
+
+void GlowState::Step(double& level, double target, double riseSeconds, double fallSeconds, double dt) {
+    if (level < target) level = std::min(target, level + dt / riseSeconds);
+    else if (level > target) level = std::max(target, level - dt / fallSeconds);
+}
+
+namespace {
 constexpr wchar_t kVersionTitle[] = L"HaulETA Simple 0.2.0-beta.1";
 
 constexpr int kSpeedColumnWidth = 72;
@@ -246,16 +313,8 @@ constexpr int kDiffuserTextureId = 104;
 constexpr int kMetalGMeterTextureId = 105;
 
 constexpr int kGlowMargin = 14;
-constexpr double kGlowRiseSeconds = 0.06;
-constexpr double kGlowFallSeconds = 0.22;
 constexpr UINT kGlowMessage = WM_APP + 1;
 constexpr UINT_PTR kGlowTimerId = 2;
-
-constexpr double kParkingGlow = 0.32;
-constexpr double kLowBeamGlow = 0.78;
-constexpr double kHighBeamGlow = 0.90;
-constexpr double kLightRiseSeconds = 0.18;
-constexpr double kLightFallSeconds = 0.35;
 
 struct Rgb { int r, g, b; };
 
@@ -628,12 +687,13 @@ struct Canvas {
 };
 Canvas g_canvas;
 
-double g_lightWhite = 0.0;
-double g_lightBlue = 0.0;
-double g_glowLeft = 0.0;
-double g_glowRight = 0.0;
-long long g_glowLastMs = 0;
-bool g_glowTimerRunning = false;
+struct GlowTimer {
+    GlowState state;
+    bool running = false;
+    long long lastMs = 0;
+};
+GlowTimer g_glowTimer;
+
 std::vector<uint32_t> g_panelBase;
 constexpr Rgb kGlowHalo{255, 166, 34};
 constexpr Rgb kGlowRim{255, 190, 72};
@@ -906,58 +966,22 @@ void DestroyCanvas() {
     }
 }
 
-double GlowLevelAt(const Surface& s, int windowX) {
-    return std::max(g_glowLeft * s.leftSide[windowX], g_glowRight * s.rightSide[windowX]);
+double GlowLevelAt(const Surface& s, int windowX, const GlowLevels& glow) {
+    return std::max(glow.left * s.leftSide[windowX], glow.right * s.rightSide[windowX]);
 }
 
-void LightTargets(const TelemetrySnapshot& snapshot, double& white, double& blue) {
-    white = 0.0;
-    blue = 0.0;
-    if (snapshot.highBeam) blue = kHighBeamGlow;
-    else if (snapshot.lowBeam) white = kLowBeamGlow;
-    else if (snapshot.parkingLights) white = kParkingGlow;
-}
-
-bool GlowSettled() {
-    const TelemetrySnapshot snapshot = g_telemetry.Read();
-    double white = 0.0, blue = 0.0;
-    LightTargets(snapshot, white, blue);
-    return g_glowLeft == (snapshot.leftBlinker ? 1.0 : 0.0) &&
-        g_glowRight == (snapshot.rightBlinker ? 1.0 : 0.0) &&
-        g_lightWhite == white && g_lightBlue == blue;
-}
-
-bool UpdateGlow() {
-    const long long now = SteadyMillis();
-    const double dt = std::clamp((now - g_glowLastMs) / 1000.0, 0.0, 0.1);
-    g_glowLastMs = now;
-    auto step = [dt](double& level, double target, double rise, double fall) {
-        if (level < target) level = std::min(target, level + dt / rise);
-        else if (level > target) level = std::max(target, level - dt / fall);
-        return level == target;
-    };
-    const TelemetrySnapshot snapshot = g_telemetry.Read();
-    double white = 0.0, blue = 0.0;
-    LightTargets(snapshot, white, blue);
-    const bool whiteSettled = step(g_lightWhite, white, kLightRiseSeconds, kLightFallSeconds);
-    const bool blueSettled = step(g_lightBlue, blue, kLightRiseSeconds, kLightFallSeconds);
-    const bool leftSettled = step(g_glowLeft, snapshot.leftBlinker ? 1.0 : 0.0, kGlowRiseSeconds, kGlowFallSeconds);
-    const bool rightSettled = step(g_glowRight, snapshot.rightBlinker ? 1.0 : 0.0, kGlowRiseSeconds, kGlowFallSeconds);
-    return whiteSettled && blueSettled && leftSettled && rightSettled;
-}
-
-void PrepareGlowColumns(Surface& s) {
-    s.glowActive = g_lightWhite > 0.0 || g_lightBlue > 0.0 || g_glowLeft > 0.0 || g_glowRight > 0.0;
+void PrepareGlowColumns(Surface& s, const GlowLevels& glow) {
+    s.glowActive = glow.Active();
     if (!s.glowActive) return;
-    const double headlight = g_lightWhite + g_lightBlue;
+    const double headlight = glow.white + glow.blue;
     for (int wx = 0; wx < s.windowWidth; ++wx) {
-        const double blink = GlowLevelAt(s, wx);
+        const double blink = GlowLevelAt(s, wx, glow);
         const double base = (1.0 - blink);
         const double level = blink + base * headlight;
         GlowColumn& c = s.columns[wx];
         c.level = level;
         if (level <= 0.0) { c = GlowColumn{}; continue; }
-        const double wAmber = blink / level, wWhite = base * g_lightWhite / level, wBlue = base * g_lightBlue / level;
+        const double wAmber = blink / level, wWhite = base * glow.white / level, wBlue = base * glow.blue / level;
         c.r = wAmber * kGlowHalo.r + wWhite * kLightWhiteHalo.r + wBlue * kLightBlueHalo.r;
         c.g = wAmber * kGlowHalo.g + wWhite * kLightWhiteHalo.g + wBlue * kLightBlueHalo.g;
         c.b = wAmber * kGlowHalo.b + wWhite * kLightWhiteHalo.b + wBlue * kLightBlueHalo.b;
@@ -1145,7 +1169,7 @@ void AssembleMainPanel() {
     CopyColumns(g_mainSurface, 0, MainPanelWidth(), 0);
 }
 
-void FinishSurface(Surface& s) {
+void FinishSurface(Surface& s, const GlowLevels& glow) {
     TargetScope scope(s.panel.data(), s.width, s.height);
     const double rimWidth = g_dragMode ? 2.0 : 1.0;
     const double w = s.width, h = s.height;
@@ -1155,7 +1179,7 @@ void FinishSurface(Surface& s) {
             return std::max(d, -(d + rimWidth));
         }, Solid(g_dragMode ? g_pal.accent : g_pal.rim), g_dragMode ? 0.95 : g_pal.rimAlpha);
 
-    PrepareGlowColumns(s);
+    PrepareGlowColumns(s, glow);
     if (s.glowActive) {
         for (int y = 0; y < s.height; ++y)
             for (int x = 0; x < s.width; ++x) {
@@ -1213,9 +1237,9 @@ void ComposeSurface(Surface& s) {
     }
 }
 
-void ShowSurface(Surface& s, HWND window) {
+void ShowSurface(Surface& s, HWND window, const GlowLevels& glow) {
     if (!window || !s.frame.dc) return;
-    FinishSurface(s);
+    FinishSurface(s, glow);
     ComposeSurface(s);
     POINT source{0, 0};
     SIZE size{s.windowWidth, s.windowHeight};
@@ -1234,26 +1258,30 @@ void PresentAll(bool rebuild, bool gMeterOnly) {
     }
     if (!gMeterOnly) {
         AssembleMainPanel();
-        ShowSurface(g_mainSurface, g_window.load());
+        ShowSurface(g_mainSurface, g_window.load(), g_glowTimer.state.Levels());
     }
     if (GMeterCardShown()) {
         CopyColumns(g_gSurface, kGCardLeft, kPanelWidth, 0);
-        ShowSurface(g_gSurface, g_gWindow);
+        ShowSurface(g_gSurface, g_gWindow, g_glowTimer.state.Levels());
     }
 }
 
 void StartGlowAnimation(HWND window) {
-    if (g_glowTimerRunning || !window) return;
-    g_glowLastMs = SteadyMillis();
-    g_glowTimerRunning = SetTimer(window, kGlowTimerId, 16, nullptr) != 0;
+    if (g_glowTimer.running || !window) return;
+    g_glowTimer.lastMs = SteadyMillis();
+    g_glowTimer.running = SetTimer(window, kGlowTimerId, 16, nullptr) != 0;
 }
 
 void OnGlowTimer(HWND window) {
-    const bool settled = UpdateGlow();
+    const long long now = SteadyMillis();
+    const double dt = static_cast<double>(now - g_glowTimer.lastMs) / 1000.0;
+    g_glowTimer.lastMs = now;
+    const TelemetrySnapshot snapshot = g_telemetry.Read();
+    g_glowTimer.state.Advance(snapshot, dt);
     if (g_overlayVisible || g_dragMode) PresentAll(false);
-    if (settled) {
+    if (g_glowTimer.state.Settled(snapshot)) {
         KillTimer(window, kGlowTimerId);
-        g_glowTimerRunning = false;
+        g_glowTimer.running = false;
     }
 }
 
@@ -1951,11 +1979,11 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             if (!g_overlayVisible && !g_dragMode) return 0;
             UpdateGMeter(g_telemetry.Read().acceleration);
             if (!g_showGMeter) return 0;
-            if (!g_glowTimerRunning) PresentAll(false, g_gmeterSeparate);
+            if (!g_glowTimer.running) PresentAll(false, g_gmeterSeparate);
             return 0;
         }
         RefreshOverlayState();
-        if (!g_glowTimerRunning && !GlowSettled()) StartGlowAnimation(hwnd);
+        if (!g_glowTimer.running && !g_glowTimer.state.Settled(g_telemetry.Read())) StartGlowAnimation(hwnd);
         PresentAll();
         if (g_opacityMenu && IsWindowVisible(g_opacityMenu)) {
             SetWindowPos(g_opacityMenu, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
@@ -1977,7 +2005,8 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         KillTimer(hwnd, kTimerId);
         KillTimer(hwnd, kGlowTimerId);
         KillTimer(hwnd, kGMeterTimerId);
-        g_glowTimerRunning = false;
+        g_glowTimer.running = false;
+        g_glowTimer.state.Reset();
         UnregisterHotKey(hwnd, kMoveHotkeyId);
         UnregisterHotKey(hwnd, kOpacityHotkeyId);
         if (g_dragMode) SaveAllPositions();
@@ -2072,10 +2101,9 @@ void WindowMain() {
     g_panelBase.clear();
     g_overlayVisible = false;
     g_dragMode = false;
-    g_glowLeft = 0.0;
-    g_glowRight = 0.0;
-    g_lightWhite = 0.0;
-    g_lightBlue = 0.0;
+    g_glowTimer.state.Reset();
+    g_glowTimer.running = false;
+    g_glowTimer.lastMs = 0;
     g_gmeter = GMeter{};
     g_gmeterLastMs = 0;
 }

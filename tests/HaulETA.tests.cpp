@@ -1049,6 +1049,151 @@ TEST_CASE("a sustained turn sampled in body axes reports a steady reading") {
     }
 }
 
+namespace {
+
+void StepGlow(GlowState& state, const TelemetrySnapshot& snapshot, int steps) {
+    for (int step = 0; step < steps; ++step) state.Advance(snapshot, 0.1);
+}
+
+}
+
+TEST_CASE("glow state lights only the strongest headlamp") {
+    TelemetrySnapshot snapshot;
+    snapshot.parkingLights = true;
+    GlowState state;
+    StepGlow(state, snapshot, 4);
+    CHECK(state.Levels().white == doctest::Approx(0.32));
+    CHECK(state.Levels().blue == doctest::Approx(0.0));
+
+    snapshot.lowBeam = true;
+    StepGlow(state, snapshot, 4);
+    CHECK(state.Levels().white == doctest::Approx(0.78));
+    CHECK(state.Levels().blue == doctest::Approx(0.0));
+
+    snapshot.highBeam = true;
+    StepGlow(state, snapshot, 4);
+    CHECK(state.Levels().white == doctest::Approx(0.0));
+    CHECK(state.Levels().blue == doctest::Approx(0.9));
+}
+
+TEST_CASE("glow state drives each blinker toward its own target") {
+    TelemetrySnapshot snapshot;
+    snapshot.leftBlinker = true;
+    GlowState state;
+    StepGlow(state, snapshot, 3);
+    CHECK(state.Levels().left == doctest::Approx(1.0));
+    CHECK(state.Levels().right == doctest::Approx(0.0));
+    CHECK(state.Settled(snapshot));
+
+    snapshot.leftBlinker = false;
+    snapshot.rightBlinker = true;
+    state.Advance(snapshot, 0.1);
+    CHECK(state.Levels().left > 0.0);
+    CHECK(state.Levels().left < 1.0);
+    CHECK(state.Levels().right == doctest::Approx(1.0));
+    CHECK_FALSE(state.Settled(snapshot));
+
+    StepGlow(state, snapshot, 3);
+    CHECK(state.Levels().left == doctest::Approx(0.0));
+    CHECK(state.Settled(snapshot));
+}
+
+TEST_CASE("glow state rises and falls in monotonic steps") {
+    TelemetrySnapshot lit;
+    lit.leftBlinker = true;
+    GlowState state;
+
+    state.Advance(lit, 0.02);
+    CHECK(state.Levels().left == doctest::Approx(0.33333333));
+
+    double previous = state.Levels().left;
+    for (int step = 0; step < 2; ++step) {
+        state.Advance(lit, 0.02);
+        CHECK(state.Levels().left > previous);
+        CHECK(state.Levels().left <= 1.0);
+        previous = state.Levels().left;
+    }
+    CHECK(previous == doctest::Approx(1.0));
+
+    const TelemetrySnapshot dark;
+    state.Advance(dark, 0.02);
+    CHECK(state.Levels().left == doctest::Approx(0.90909091));
+
+    previous = state.Levels().left;
+    for (int step = 0; step < 4; ++step) {
+        state.Advance(dark, 0.02);
+        CHECK(state.Levels().left < previous);
+        CHECK(state.Levels().left >= 0.0);
+        previous = state.Levels().left;
+    }
+    CHECK(previous > 0.0);
+
+    StepGlow(state, dark, 3);
+    CHECK(state.Levels().left == doctest::Approx(0.0));
+}
+
+TEST_CASE("glow state clamps a frame to a tenth of a second") {
+    TelemetrySnapshot lowBeam;
+    lowBeam.lowBeam = true;
+    GlowState state;
+
+    state.Advance(lowBeam, 5.0);
+    CHECK(state.Levels().white == doctest::Approx(0.55555556));
+    CHECK_FALSE(state.Settled(lowBeam));
+
+    state.Advance(lowBeam, 5.0);
+    CHECK(state.Levels().white == doctest::Approx(0.78));
+
+    state.Advance(TelemetrySnapshot{}, -2.0);
+    CHECK(state.Levels().white == doctest::Approx(0.78));
+    CHECK_FALSE(state.Settled(TelemetrySnapshot{}));
+}
+
+TEST_CASE("glow state reports settled only when every channel is on target") {
+    GlowState state;
+    const TelemetrySnapshot dark;
+    CHECK(state.Settled(dark));
+
+    TelemetrySnapshot lit;
+    lit.leftBlinker = true;
+    lit.rightBlinker = true;
+    lit.highBeam = true;
+    state.Advance(lit, 0.1);
+    CHECK_FALSE(state.Settled(lit));
+
+    StepGlow(state, lit, 5);
+    CHECK(state.Settled(lit));
+    CHECK_FALSE(state.Settled(dark));
+
+    TelemetrySnapshot parking;
+    parking.parkingLights = true;
+    StepGlow(state, parking, 6);
+    CHECK(state.Settled(parking));
+    CHECK_FALSE(state.Settled(lit));
+}
+
+TEST_CASE("glow state resets every channel") {
+    TelemetrySnapshot lit;
+    lit.leftBlinker = true;
+    lit.rightBlinker = true;
+    lit.highBeam = true;
+    GlowState state;
+    StepGlow(state, lit, 6);
+    REQUIRE(state.Settled(lit));
+    REQUIRE(state.Levels().Active());
+
+    state.Reset();
+
+    const GlowLevels levels = state.Levels();
+    CHECK(levels.white == doctest::Approx(0.0));
+    CHECK(levels.blue == doctest::Approx(0.0));
+    CHECK(levels.left == doctest::Approx(0.0));
+    CHECK(levels.right == doctest::Approx(0.0));
+    CHECK_FALSE(levels.Active());
+    CHECK_FALSE(state.Settled(lit));
+    CHECK(state.Settled(TelemetrySnapshot{}));
+}
+
 TEST_CASE("the panel is as wide as the readings it holds") {
     const bool showGMeterBefore = g_showGMeter;
     const bool separateBefore = g_gmeterSeparate;
