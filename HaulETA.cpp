@@ -188,21 +188,21 @@ private:
 namespace {
 constexpr wchar_t kVersionTitle[] = L"HaulETA Simple 0.1.10";
 
-constexpr int kPanelWidth = 788;
+constexpr int kSpeedColumnWidth = 72;
+constexpr int kGMeterColumnWidth = 116;
+constexpr int kPanelWidth = kSpeedColumnWidth + kGMeterColumnWidth;
 constexpr int kPanelHeight = 104;
 constexpr double kPanelRadius = 18.0;
 constexpr int kDividerTop = 12;
 constexpr int kDividerBottom = kPanelHeight - 12;
-constexpr int kDividerSpeed = 72;
 
 constexpr int kSpeedSignX = 12;
 constexpr int kSpeedSignY = 16;
 constexpr int kSpeedSignSize = 48;
 
-constexpr int kDividerClock = 672;
 constexpr int kGBezelRadius = 31;
 constexpr double kGFaceRadius = 28.0;
-constexpr int kGCenterX = kDividerClock + 6 + kGBezelRadius;
+constexpr int kGCenterX = kSpeedColumnWidth + 6 + kGBezelRadius;
 constexpr int kGCenterY = 61;
 constexpr int kGTextLeft = kGCenterX + kGBezelRadius + 3;
 constexpr double kGFullScale = 0.5;
@@ -211,8 +211,8 @@ constexpr double kGComfortCaution = 0.30;
 constexpr UINT_PTR kGMeterTimerId = 3;
 constexpr UINT kGMeterIntervalMs = 50;
 
-constexpr int kGCardLeft = kDividerClock + 2;
-constexpr int kGCardWidth = kPanelWidth - kGCardLeft;
+constexpr int kGCardLeft = kSpeedColumnWidth + 2;
+constexpr int kGCardWidth = kGMeterColumnWidth - 2;
 constexpr int kCardGap = 24;
 
 constexpr int kCarbonTextureId = 101;
@@ -236,21 +236,16 @@ struct Rgb { int r, g, b; };
 struct Palette {
     bool light;
     Rgb textLabel;
-    Rgb textSoft;
-    Rgb textValue;
     Rgb accent;
-    Rgb accentDeep;
     Rgb tick;
     double shadowAlpha;
     double dividerDark, dividerLight;
-    Rgb track; double trackAlpha;
     Rgb rim; double rimAlpha;
-    Rgb figureOutline, figureHollow;
 };
-constexpr Palette kDarkPalette{false, {140, 156, 168}, {178, 190, 199}, {240, 244, 247}, {64, 196, 255}, {36, 122, 214},
-    {206, 214, 220}, 0.55, 0.35, 0.10, {255, 255, 255}, 0.11, {255, 255, 255}, 0.16, {124, 138, 149}, {20, 24, 28}};
-constexpr Palette kLightPalette{true, {126, 126, 140}, {92, 92, 106}, {22, 22, 28}, {108, 76, 245}, {78, 48, 206},
-    {72, 72, 88}, 0.20, 0.10, 0.75, {0, 0, 0}, 0.08, {0, 0, 0}, 0.07, {118, 118, 134}, {232, 232, 240}};
+constexpr Palette kDarkPalette{false, {140, 156, 168}, {64, 196, 255},
+    {206, 214, 220}, 0.55, 0.35, 0.10, {255, 255, 255}, 0.16};
+constexpr Palette kLightPalette{true, {126, 126, 140}, {108, 76, 245},
+    {72, 72, 88}, 0.20, 0.10, 0.75, {0, 0, 0}, 0.07};
 Palette g_pal = kDarkPalette;
 constexpr int kPaperTextureId = 106;
 
@@ -411,8 +406,9 @@ void LoadSettings() {
     g_position.x = GetPrivateProfileIntW(L"simple", L"x", legacyX, file);
     g_position.y = GetPrivateProfileIntW(L"simple", L"y", legacyY, file);
     g_position.saved = GetPrivateProfileIntW(L"simple", L"saved", legacySaved, file) != 0;
-    g_transparency = std::clamp(static_cast<int>(GetPrivateProfileIntW(L"transparency", L"eta",
-        kDefaultTransparency, file)), 0, kMaxTransparency);
+    const int legacyTransparency = GetPrivateProfileIntW(L"transparency", L"eta", kDefaultTransparency, file);
+    g_transparency = std::clamp(static_cast<int>(GetPrivateProfileIntW(L"transparency", L"slider",
+        legacyTransparency, file)), 0, kMaxTransparency);
     auto readPosition = [file](const wchar_t* section) {
         return WindowPosition{static_cast<int>(GetPrivateProfileIntW(section, L"x", 0, file)),
             static_cast<int>(GetPrivateProfileIntW(section, L"y", 0, file)),
@@ -478,7 +474,7 @@ void SaveTransparency() {
     if (path.empty()) return;
     wchar_t value[16]{};
     _itow_s(g_transparency, value, 10);
-    WritePrivateProfileStringW(L"transparency", L"eta", value, path.c_str());
+    WritePrivateProfileStringW(L"transparency", L"slider", value, path.c_str());
 }
 
 void PresentAll(bool rebuild = true, bool gMeterOnly = false);
@@ -910,7 +906,7 @@ void BuildSurface(Surface& s, int width, int height) {
 }
 
 int MainPanelWidth() {
-    return GMeterInPanel() ? kPanelWidth : kDividerClock;
+    return GMeterInPanel() ? kPanelWidth : kSpeedColumnWidth;
 }
 
 void LoadPanelAssets() {
@@ -1099,7 +1095,7 @@ void DrawGMeterDial(HDC dc) {
     FillShape(cx - 1, cy - F, cx + 1, cy + F,
         [=](double px, double py) { return SdSegment(px, py, cx, cy - F + 3, cx, cy + F - 3, 0.5); }, Solid(g_pal.tick), 0.22);
 
-    DrawHeading(dc, g_fonts.label, g_txt->gForce, RECT{kDividerClock + 2, 6, kPanelWidth - 6, 24}, DT_CENTER);
+    DrawHeading(dc, g_fonts.label, g_txt->gForce, RECT{kSpeedColumnWidth + 2, 6, kPanelWidth - 6, 24}, DT_CENTER);
     DrawHeading(dc, g_fonts.smallLabel, g_txt->peak, RECT{kGTextLeft, 62, kPanelWidth - 8, 76}, DT_LEFT);
 }
 
@@ -1147,7 +1143,7 @@ void DrawDividerAt(int x) {
 }
 
 void DrawDividers() {
-    for (int x : {kDividerSpeed, kDividerClock}) DrawDividerAt(x);
+    DrawDividerAt(kSpeedColumnWidth);
 }
 
 void RenderPanel(const TelemetrySnapshot& snapshot) {
@@ -1159,7 +1155,7 @@ void RenderPanel(const TelemetrySnapshot& snapshot) {
     DrawSpeedLimitSign(dc, kSpeedSignX, kSpeedSignY, kSpeedSignSize, snapshot);
     DrawGMeterDial(dc);
 
-    DrawTextIn(dc, g_fonts.unit, Ref(g_pal.textLabel), SpeedUnitText(), RECT{4, 68, kDividerSpeed - 4, 90}, DT_CENTER);
+    DrawTextIn(dc, g_fonts.unit, Ref(g_pal.textLabel), SpeedUnitText(), RECT{4, 68, kSpeedColumnWidth - 4, 90}, DT_CENTER);
 
     GdiFlush();
 
@@ -1174,8 +1170,7 @@ void CopyColumns(Surface& s, int x0, int x1, int to) {
 }
 
 void AssembleMainPanel() {
-    const int right = GMeterInPanel() ? kPanelWidth : kDividerClock;
-    CopyColumns(g_mainSurface, 0, right, 0);
+    CopyColumns(g_mainSurface, 0, MainPanelWidth(), 0);
 }
 
 void FinishSurface(Surface& s) {
@@ -1457,7 +1452,7 @@ void RefreshOverlayState(bool force = false) {
 
     const int cardY = mainY - kPanelHeight - kCardGap;
     PlaceWindow(g_gWindow, g_gSurface,
-        g_gPosition.saved ? g_gPosition.x : mainX + g_mainSurface.width - kGCardWidth,
+        g_gPosition.saved ? g_gPosition.x : mainX + kGCardLeft,
         g_gPosition.saved ? g_gPosition.y : cardY, place, show && GMeterCardShown(), left, top, clientWidth, clientHeight);
 }
 
@@ -1519,6 +1514,7 @@ constexpr int kMenuSeparateRows = kCheckCount - kCheckSeparateG;
 constexpr int kMenuPreviewLabelY = kMenuSeparateTop + kMenuSeparateRows * kMenuCheckStep + kMenuSectionGap;
 constexpr int kMenuTileTop = kMenuPreviewLabelY + 28;
 constexpr int kMenuTileBottom = kMenuTileTop + 96;
+constexpr int kMenuPreviewCardWidth = 120;
 constexpr int kHitNone = -1, kHitClose = 0, kHitSlider = 1, kHitDone = 2, kHitList = 3;
 constexpr int kHitField = 10, kHitCheck = 20, kHitOption = 100;
 
@@ -1682,9 +1678,8 @@ void RenderMenu(const TelemetrySnapshot& snapshot) {
         }
     }
 
-    constexpr int tileW = kMenuColumnWidth;
-    MenuBox(RECT{kMenuRightX, kMenuTileTop, kMenuRightX + tileW, kMenuTileBottom}, 10, kMenuLine, kMenuField);
-    const double ringX = kMenuRightX + tileW / 2.0, ringY = kMenuTileTop + 38.0;
+    MenuBox(RECT{kMenuRightX, kMenuTileTop, kMenuRightX + kMenuPreviewCardWidth, kMenuTileBottom}, 10, kMenuLine, kMenuField);
+    const double ringX = kMenuRightX + kMenuPreviewCardWidth / 2.0, ringY = kMenuTileTop + 38.0;
     FillShape(ringX - 26, ringY - 26, ringX + 26, ringY + 26,
         [=](double px, double py) { return std::abs(SdCircle(px, py, ringX, ringY, 21.0)) - 2.5; }, Solid(kMenuYellow));
 
@@ -1725,7 +1720,7 @@ void RenderMenu(const TelemetrySnapshot& snapshot) {
     if (hasLimit) _snwprintf_s(limitText, _countof(limitText), _TRUNCATE, L"%ld", limit);
     const int ix = static_cast<int>(ringX), iy = static_cast<int>(ringY);
     DrawTextIn(dc, limit >= 100 ? g_fonts.limitWide : g_fonts.limit, Ref(kMenuText), limitText, RECT{ix - 20, iy - 13, ix + 20, iy + 14}, DT_CENTER);
-    DrawTextIn(dc, g_fonts.menuHint, Ref(kMenuMuted), SpeedUnitText(), RECT{kMenuRightX, kMenuTileTop + 66, kMenuRightX + tileW, kMenuTileTop + 88}, DT_CENTER);
+    DrawTextIn(dc, g_fonts.menuHint, Ref(kMenuMuted), SpeedUnitText(), RECT{kMenuRightX, kMenuTileTop + 66, kMenuRightX + kMenuPreviewCardWidth, kMenuTileTop + 88}, DT_CENTER);
 
     DrawTextIn(dc, g_fonts.menuHint, Ref(kMenuMuted), g_txt->moveHint, RECT{kMenuPad, kMenuFooterTop + 14, done.left - 16, kMenuFooterTop + 58},
         DT_LEFT | DT_END_ELLIPSIS);
@@ -1762,12 +1757,19 @@ void RenderMenu(const TelemetrySnapshot& snapshot) {
     GdiFlush();
 }
 
+std::wstring WindowTitle(const wchar_t* caption) {
+    return std::wstring(kVersionTitle) + L" - " + caption;
+}
+
 void ApplyLanguage(int language) {
     g_language = std::clamp(language, 0, kLanguageCount - 1);
     g_txt = &kTexts[g_language];
     if (g_opacityMenu) {
-        SetWindowTextW(g_opacityMenu, (std::wstring(kVersionTitle) + L" - " + g_txt->settingsTitle).c_str());
+        SetWindowTextW(g_opacityMenu, WindowTitle(g_txt->settingsTitle).c_str());
         InvalidateRect(g_opacityMenu, nullptr, FALSE);
+    }
+    if (g_gWindow) {
+        SetWindowTextW(g_gWindow, WindowTitle(g_txt->showGMeter).c_str());
     }
     g_panelBase.clear();
     PresentAll();
@@ -2047,8 +2049,7 @@ void WindowMain() {
     const bool menuClassRegistered = RegisterClassExW(&menuClass) != 0;
 
     g_gameWindow = FindGameWindow();
-    const std::wstring panelTitle = std::wstring(kVersionTitle) + L" - Kombinált panel";
-    const std::wstring menuTitle = std::wstring(kVersionTitle) + L" - " + g_txt->settingsTitle;
+    const std::wstring menuTitle = WindowTitle(g_txt->settingsTitle);
     if (menuClassRegistered) {
         g_opacityMenu = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
             menuClass.lpszClassName, menuTitle.c_str(),
@@ -2062,14 +2063,13 @@ void WindowMain() {
 
     constexpr DWORD kLayeredStyle = WS_EX_TOPMOST | WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
     if (cardClassRegistered) {
-        const std::wstring gTitle = std::wstring(kVersionTitle) + L" - G-méter";
-        g_gWindow = CreateWindowExW(kLayeredStyle, cardClass.lpszClassName, gTitle.c_str(), WS_POPUP,
+        g_gWindow = CreateWindowExW(kLayeredStyle, cardClass.lpszClassName, WindowTitle(g_txt->showGMeter).c_str(), WS_POPUP,
             g_gPosition.x - kGlowMargin, g_gPosition.y - kGlowMargin, g_gSurface.windowWidth, g_gSurface.windowHeight,
             nullptr, nullptr, g_module, nullptr);
     }
 
     HWND window = CreateWindowExW(kLayeredStyle,
-        wc.lpszClassName, panelTitle.c_str(), WS_POPUP, g_position.x - kGlowMargin, g_position.y - kGlowMargin,
+        wc.lpszClassName, kVersionTitle, WS_POPUP, g_position.x - kGlowMargin, g_position.y - kGlowMargin,
         g_mainSurface.windowWidth, g_mainSurface.windowHeight,
         nullptr, nullptr, g_module, nullptr);
     if (window) {

@@ -21,3 +21,7 @@ _Avoid_: sample, packet
 **Physics timestamp**:
 The game's physics clock expressed as a microsecond timestamp: `scs_telemetry_frame_start_t::paused_simulation_time`, carried on every `MotionFrame`; it stops while the simulation is paused.
 _Avoid_: physics time, simulation time, render time, wall clock
+
+**Main panel**:
+The plugin's main overlay, carrying the speed limit and, unless the G-meter is separated or hidden, the G-meter.
+_Avoid_: dashboard, HUD, widget
