@@ -1351,6 +1351,20 @@ int MarginVisiblePixels(const SurfaceFrame& frame, int margin) {
     return visible;
 }
 
+int MarginTintedPixels(const SurfaceFrame& frame, int margin) {
+    int tinted = 0;
+    for (int y = 0; y < frame.WindowHeight(); ++y) {
+        for (int x = 0; x < frame.WindowWidth(); ++x) {
+            const bool outside = x < margin || y < margin ||
+                x >= margin + frame.PanelWidth() || y >= margin + frame.PanelHeight();
+            const uint32_t p = WindowPixel(frame, x, y);
+            if (outside && (p >> 24) > 0 && static_cast<int>((p >> 16) & 255) > static_cast<int>(p & 255) + 20)
+                ++tinted;
+        }
+    }
+    return tinted;
+}
+
 int RegionVisiblePixels(const SurfaceFrame& frame, int left, int top, int right, int bottom, int& widest) {
     int visible = 0;
     for (int y = top; y < bottom; ++y) {
@@ -1432,6 +1446,7 @@ TEST_CASE("the panel glow tints the outer margin only while it is lit") {
     request.glow = GlowLevels{0.0, 0.0, 1.0, 0.0};
     const PanelFrames lit = compositor.Render(request);
     CHECK(MarginVisiblePixels(lit.main, 14) > 0);
+    CHECK(MarginTintedPixels(lit.main, 14) > 0);
 
     request.glow = GlowLevels{};
     const PanelFrames unlit = compositor.Render(request);
