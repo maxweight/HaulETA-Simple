@@ -1,12 +1,16 @@
-# HaulETA Simple(BETA)
+# HaulETA Simple (BETA)
 
 **A lightweight telemetry overlay plugin for Euro Truck Simulator 2 and American Truck Simulator.**
 
-**Version 0.1.10** · see [CHANGELOG.md](CHANGELOG.md) (from 0.1.8 on the plugin uses the same 0.x.y numbers; earlier builds were shown as 1.x, e.g. "HaulETA Simple 1.7" = 0.1.7)
+**Version 0.2.0-beta.1** · see [CHANGELOG.md](CHANGELOG.md)
 
-HaulETA Simple shows the information you need on the road in one compact, modern panel: the speed limit and the G-forces your cargo (or your passengers) feel. It reacts to your headlights and indicators with a back-lit edge glow, comes with a dark and a light theme, lets you pull the G-meter out as a separate card, and speaks six languages.
+This repository (`maxweight/HaulETA-Simple`) is an independent, heavily customized fork of [Sosan992/HaulETA-Simple](https://github.com/Sosan992/HaulETA-Simple) and does not track upstream releases.
 
-> Built with **Claude (Anthropic)** — the plugin's code, design, textures pipeline and documentation were created in a collaboration with Claude.
+HaulETA Simple displays the current speed limit and the G-forces acting on the cab in one compact main panel. The panel edge reacts to headlights and indicators with a back-lit edge glow, supports dark and light themes, allows separating the G-meter into a separate card, and provides six languages.
+
+![HaulETA Simple preview](docs/preview.png)
+
+> Built with an **LLM** — the plugin's code, design, textures pipeline and documentation were created in collaboration with an LLM.
 
 ---
 
@@ -14,17 +18,17 @@ HaulETA Simple shows the information you need on the road in one compact, modern
 
 | | |
 |---|---|
-| **Speed limit** | Current speed limit from the GPS as a road-sign style badge. |
-| **G-meter** | Round dial with the force felt by the driver and passengers (sideways and forward/back), a short trail, the current value and a held peak, coloured by passenger comfort — made with the Coaches DLC in mind. |
-| **Headlight glow** | The panel edge glows faint white with parking lights, brighter white with low beam and blue with high beam. |
-| **Indicator glow** | The left or right side of the panel pulses amber in step with your blinker (both sides for hazard lights). |
-| **Themes** | *Dark (carbon)*: carbon fibre and brushed metal. *Light*: white paper card with soft shadow, violet accents and a violet frame around the G-meter face. |
-| **Detachable G-meter** | Show the G-meter as a separate card anywhere on screen; the main panel gets shorter. |
-| **Show / hide** | Switch the G-meter on and off; the panel adapts. |
+| **Speed limit** | Current speed limit from the GPS as a road-sign style speed limit badge. |
+| **G-meter** | Round dial showing cab lateral and longitudinal G-forces computed from vehicle body velocity and orientation (including turning centripetal acceleration), with a fading trail, current value, and held peak coloured by passenger comfort. |
+| **Headlight edge glow** | The panel edge glows faint white with parking lights, brighter white with low beam, and blue with high beam. |
+| **Indicator edge glow** | The left or right side of the panel pulses amber in step with the indicator (both sides for hazard lights). |
+| **Themes** | *Dark (carbon)*: carbon fibre and brushed metal. *Light*: white paper card with soft shadow, violet accents, and a violet frame around the G-meter face. |
+| **Separate G-meter** | Show the G-meter as a separate card anywhere on screen; the main panel shrinks to the speed limit column. |
+| **Show / hide** | Show or hide the G-meter; the main panel adapts automatically. |
 | **km/h or mph** | Speed limit in kilometres per hour or miles per hour. |
 | **Languages** | English (default), Magyar, Русский, Türkçe, Deutsch, Polski. |
-| **TM Real Walk aware** | With the TM Real Walk plugin the panels hide while you walk outside the truck and come back when you sit in it again. |
-| **Smooth & light** | Anti-aliased drawing with per-pixel transparency, animations only while something changes. |
+| **TM Real Walk aware** | With the TM Real Walk plugin, the panels hide while walking outside the truck and return when sitting back inside. |
+| **Smooth & light** | Anti-aliased drawing with per-pixel transparency; animations run only during active changes. |
 
 ## Requirements
 
@@ -33,39 +37,40 @@ HaulETA Simple shows the information you need on the road in one compact, modern
 
 ## Installation
 
-1. Download [`bin/HaulETA.dll`](bin/HaulETA.dll) from this repository (or build it yourself – see below).
-2. Copy it into the game's plugin folder, for example:
-   ```
+1. Download [`bin/HaulETA.dll`](bin/HaulETA.dll) from this repository (or build from source using the instructions below).
+2. Copy the DLL into the game's plugin folder, for example:
+   ```text
    ...\steamapps\common\Euro Truck Simulator 2\bin\win_x64\plugins\
    ```
-   Create the `plugins` folder if it does not exist. For ATS use `American Truck Simulator\bin\win_x64\plugins\`.
-3. Start the game. When SDK plugins are installed, the game shows a notice about them at startup – confirm it with OK.
+   Create the `plugins` folder if absent. For ATS, use `American Truck Simulator\bin\win_x64\plugins\`.
+3. Start the game. When SDK plugins are installed, confirm the startup SDK notice with OK.
 
- !!!  Only the single DLL is needed: all textures are built into it. Keep only one HaulETA DLL in the folder. !!!
+> Only the single DLL is needed: all textures are embedded as resources. Keep only one HaulETA DLL in the `plugins` folder.
 
 ## Usage
 
-The panel appears when you start driving and hides while the game is paused or minimized.
+The main panel appears when driving starts and hides while the game is paused or minimized.
 
 | Hotkey | Action |
 |---|---|
-| **Ctrl+F11** | Moving mode: the panels get an accent-coloured rim and can be dragged with the mouse. Press again to lock them and save their positions. |
-| **Ctrl+F12** | Settings window. |
+| **Ctrl+F11** | Moving mode: the panels show an accent-coloured rim and can be dragged with the mouse. Press again to lock and save positions. |
+| **Ctrl+F12** | Open or close the settings window. |
 
 ### Settings window (Ctrl+F12)
 
-A minimalist yellow-and-black window, drawn entirely by the plugin. Drag it by its header; close it with ×, **Done** or Esc.
+A minimalist yellow-and-black window drawn directly by the plugin. Drag by the header; close with ×, **Done**, or Esc.
 
-- **Transparency** of all panels
+![HaulETA Simple settings](docs/settings.png)
+
+- **Window transparency** of all panels (0–80%)
 - **Background** – Dark (carbon) or Light
-- **Language** – English, Magyar, Русский, Türkçe, Deutsch, Polski (a new install starts in English)
+- **Language** – English, Magyar, Русский, Türkçe, Deutsch, Polski
 - **Units** – Kilometres per hour · km/h, or Miles per hour · mph
-- **Show** – G-meter (can be switched off)
+- **Show** – show or hide the G-meter
 - **Separate elements** – G-meter as a separate element
-- **Preview** – the speed limit in the chosen units, live
+- **Preview** – live speed limit badge in the selected units
 
-Every panel is always kept inside the game window. Settings are stored in
-`%LOCALAPPDATA%\HaulETA-Simple\settings.ini`:
+Every panel stays clamped inside the game window. Settings are stored in `%LOCALAPPDATA%\HaulETA-Simple\settings.ini`:
 
 ```ini
 ; main panel position (set with Ctrl+F11)
@@ -76,7 +81,7 @@ saved=1
 ; transparency in percent, 0-80
 [transparency]
 slider=4
-; theme: 0 = dark, 1 = light / language: hu, en, ru, tr, de, pl / units: kmh or mph
+; theme: 0 = dark, 1 = light / language: en, hu, ru, tr, de, pl / units: kmh or mph
 [appearance]
 theme=0
 language=en
@@ -87,20 +92,20 @@ gmeter_separate=0
 show_gmeter=1
 ```
 
-Keep comments on their own lines – a comment after a value would become part of the value.
+Keep comments on their own lines — trailing comments on value lines become part of the value.
 
 ## How it works
 
-HaulETA Simple is a native plugin for the official **SCS Telemetry SDK**. It only reads telemetry and never changes the truck or game state. It subscribes to these channels:
+HaulETA Simple is a native plugin for the official **SCS Telemetry SDK**. The plugin only reads telemetry and never modifies truck or game state.
 
-| Telemetry | Used for |
+| Telemetry channel / event | Used for |
 |---|---|
-| `truck.navigation.speed.limit` | speed limit badge |
-| `truck.local.acceleration.linear` | G-meter |
-| `truck.light.parking`, `truck.light.beam.low`, `truck.light.beam.high` | headlight glow |
-| `truck.light.lblinker`, `truck.light.rblinker` | indicator glow |
+| `truck.navigation.speed.limit` | Speed limit badge |
+| `truck.local.velocity.linear`, `truck.world.placement`, `frame_start` / `frame_end` | G-meter (`VehicleBodyAcceleration` computed from `VehicleBodyVelocity`, orientation, and physics timestamps to include turning centripetal acceleration) |
+| `truck.light.parking`, `truck.light.beam.low`, `truck.light.beam.high` | Headlight edge glow |
+| `truck.light.lblinker`, `truck.light.rblinker` | Indicator edge glow |
 
-The overlay is a set of layered Windows windows drawn with GDI into 32-bit bitmaps (anti-aliased signed-distance shapes, per-pixel alpha via `UpdateLayeredWindow`).
+The panels render as layered Windows windows with GDI into 32-bit bitmaps (anti-aliased signed-distance shapes and per-pixel alpha via `UpdateLayeredWindow`).
 
 ## Building from source
 
@@ -110,17 +115,23 @@ Requirements: **Visual Studio** with the *Desktop development with C++* workload
 .\Build.ps1
 ```
 
-The result is `build\HaulETA.dll`. `Build.ps1` compiles the textures in `assets\` into the DLL as resources.
+The output is `build\HaulETA.dll`. `Build.ps1` validates source files with `Check-Comments.ps1` and compiles the textures in `assets\` into the DLL as resources.
 
-Run the test target with:
+Run the unit tests with:
 
 ```powershell
 .\Test.ps1
 ```
 
-`Test.ps1` compiles `tests\HaulETA.tests.cpp` against the same source and runs the doctest cases; a non-zero exit code means a failure. The doctest header is vendored in `tests\doctest\`.
+`Test.ps1` compiles `tests\HaulETA.tests.cpp` against `HaulETA.cpp` and runs the doctest suite; a non-zero exit code indicates failure. The doctest header is vendored in `tests\doctest\`.
 
-Only if you change the textures or their sizes, regenerate the assets first:
+Regenerate documentation screenshots from the plugin renderer with:
+
+```powershell
+.\Render-Docs.ps1
+```
+
+Only if textures or panel dimensions change, regenerate the texture assets first:
 
 ```powershell
 .\Prepare-Textures.ps1
@@ -128,16 +139,18 @@ Only if you change the textures or their sizes, regenerate the assets first:
 
 | Path | Content |
 |---|---|
-| `HaulETA.cpp` | the whole plugin |
-| `HaulETA.rc` | texture resources |
-| `tests\` | doctest target and the vendored doctest header |
-| `assets\` | textures at their exact on-screen sizes |
-| `textures_src\` | original texture maps |
+| `HaulETA.cpp` | Plugin source |
+| `HaulETA.rc` | Texture resources |
+| `tests\` | Doctest suite and vendored doctest header |
+| `tools\` | Off-screen screenshot renderer (`Render-Docs.cpp`) |
+| `assets\` | Pre-sized texture bitmaps |
+| `textures_src\` | Source texture maps |
 | `scs_sdk_include\` | SCS Telemetry SDK headers |
+| `docs\` | Documentation images and architecture decision records (`adr\`) |
 
 ## Credits & licenses
 
-- **Built with Claude (Anthropic).**
+- **Built with an LLM.**
 - **SCS Telemetry SDK** © SCS Software – see `SCS-SDK-LICENSE.txt`.
 - **Textures** – free CC0 materials from [ambientCG](https://ambientcg.com): Fabric004 (carbon weave), Metal009 (brushed metal), Plastic004 (frosted plastic diffuser), Paper001 (white paper).
 - **Fonts** – Bahnschrift / Segoe UI, as installed with Windows (not bundled).
@@ -146,4 +159,4 @@ Euro Truck Simulator 2 and American Truck Simulator are trademarks of SCS Softwa
 
 ## Translations
 
-Translations into English, Russian, Turkish, German and Polish were made with Claude. Corrections from native speakers are very welcome – open an issue or a pull request.
+Translations into English, Russian, Turkish, German and Polish were made with an LLM. Corrections from native speakers are welcome via issues or pull requests.

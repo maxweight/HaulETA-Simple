@@ -1,0 +1,3 @@
+# Derive VehicleBodyAcceleration from MotionFrame
+
+The SCS Telemetry SDK channel `truck.local.acceleration.linear` does not include the centripetal acceleration term during turns, which under-reports lateral forces felt in the cab. HaulETA Simple instead subscribes to `truck.local.velocity.linear`, `truck.world.placement` orientation, and `frame_start` / `frame_end` physics timestamps, computing `VehicleBodyAcceleration` across consecutive `MotionFrame` pairs inside `Telemetry`. This approach captures full turning forces at the cost of resetting the frame history whenever gameplay pauses, resets, or drops a frame.

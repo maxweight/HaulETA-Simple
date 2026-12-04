@@ -10,12 +10,16 @@ _Avoid_: data layer, telemetry feed
 One consistent set of driving readings taken at one moment, in SI units, where a reading the game has not reported is absent rather than zero.
 _Avoid_: telemetry frame, sample, payload
 
+**VehicleBodyVelocity**:
+The vehicle's velocity in body axes, in m/s.
+_Avoid_: body velocity, truck velocity, velocity
+
 **VehicleBodyAcceleration**:
-The vehicle's acceleration in body axes, in m/s², including the centripetal term `truck.local.acceleration.linear` omits.
+The vehicle's acceleration in body axes, in m/s², including the centripetal term `truck.local.acceleration.linear` does not include.
 _Avoid_: g-force, accel, derived value, acceleration channel
 
 **MotionFrame**:
-One physics frame's readings — body velocity in m/s, orientation as Euler angles in SDK unit range, and the frame's physics timestamp — where a reading the game did not report is absent rather than zero.
+One physics frame's readings — `VehicleBodyVelocity`, orientation as Euler angles in SDK unit range, and the frame's physics timestamp — where a reading the game did not report is absent rather than zero.
 _Avoid_: sample, packet
 
 **Physics timestamp**:
