@@ -47,6 +47,7 @@ struct FakeScsApi {
             if (channel.name == name) return &channel;
         return nullptr;
     }
+
     const EventCall* FindEvent(scs_event_t event) const {
         for (const EventCall& entry : events)
             if (entry.event == event) return &entry;
@@ -263,9 +264,8 @@ TEST_CASE("speed in display units") {
 
 TEST_CASE("registration") {
     FakeScsApi fake;
-    g_fakeApi = &fake;
     Telemetry telemetry;
-    REQUIRE(telemetry.Register(fake.Value()));
+    REQUIRE(ArrangeMotion(fake, telemetry));
     REQUIRE(fake.channels.size() == 8);
 
     CHECK(fake.channels[0].name == "truck.navigation.speed.limit");
@@ -291,9 +291,8 @@ TEST_CASE("registration") {
 
 TEST_CASE("registration binds the owning instance as the callback context") {
     FakeScsApi fake;
-    g_fakeApi = &fake;
     Telemetry telemetry;
-    REQUIRE(telemetry.Register(fake.Value()));
+    REQUIRE(ArrangeMotion(fake, telemetry));
     REQUIRE(fake.channels.size() == 8);
     for (const ChannelCall& channel : fake.channels) CHECK(channel.context == &telemetry);
     REQUIRE(fake.events.size() == 4);
@@ -302,9 +301,8 @@ TEST_CASE("registration binds the owning instance as the callback context") {
 
 TEST_CASE("driving activity is part of the snapshot") {
     FakeScsApi fake;
-    g_fakeApi = &fake;
     Telemetry telemetry;
-    REQUIRE(telemetry.Register(fake.Value()));
+    REQUIRE(ArrangeMotion(fake, telemetry));
     CHECK_FALSE(telemetry.Read().driverActive);
 
     PublishEvent(fake, SCS_TELEMETRY_EVENT_started);
@@ -316,9 +314,8 @@ TEST_CASE("driving activity is part of the snapshot") {
 
 TEST_CASE("reset clears driving activity from the snapshot") {
     FakeScsApi fake;
-    g_fakeApi = &fake;
     Telemetry telemetry;
-    REQUIRE(telemetry.Register(fake.Value()));
+    REQUIRE(ArrangeMotion(fake, telemetry));
     PublishEvent(fake, SCS_TELEMETRY_EVENT_started);
     REQUIRE(telemetry.Read().driverActive);
 
@@ -329,11 +326,9 @@ TEST_CASE("reset clears driving activity from the snapshot") {
 
 TEST_CASE("a channel reading reaches only the instance that registered it") {
     FakeScsApi fake;
-    g_fakeApi = &fake;
     Telemetry owner;
     Telemetry other;
-    REQUIRE(owner.Register(fake.Value()));
-    const ChannelCall* channel = fake.FindChannel("truck.navigation.speed.limit");
+    const ChannelCall* channel = ArrangeChannel(fake, owner, "truck.navigation.speed.limit");
     REQUIRE(channel != nullptr);
     const scs_value_t value = FloatValue(25.5f);
     Publish(*channel, &value);
@@ -461,9 +456,8 @@ TEST_CASE("driver active") {
 
 TEST_CASE("lamp channels reach the snapshot") {
     FakeScsApi fake;
-    g_fakeApi = &fake;
     Telemetry telemetry;
-    REQUIRE(telemetry.Register(fake.Value()));
+    REQUIRE(ArrangeChannel(fake, telemetry, "truck.light.lblinker") != nullptr);
 
     for (const LampChannel& lamp : kLampChannels) {
         CAPTURE(lamp.name);
@@ -496,9 +490,8 @@ TEST_CASE("a lamp identifies itself independently of the channel name it is call
 
 TEST_CASE("an unreported lamp channel stays off") {
     FakeScsApi fake;
-    g_fakeApi = &fake;
     Telemetry telemetry;
-    REQUIRE(telemetry.Register(fake.Value()));
+    REQUIRE(ArrangeChannel(fake, telemetry, "truck.light.lblinker") != nullptr);
 
     for (const LampChannel& lamp : kLampChannels) {
         CAPTURE(lamp.name);
@@ -519,11 +512,10 @@ TEST_CASE("an unreported lamp channel stays off") {
 
 TEST_CASE("a lamp transition wakes the glow animation") {
     FakeScsApi fake;
-    g_fakeApi = &fake;
     LampObserver observer;
     Telemetry telemetry([&observer] { observer(); });
     observer.telemetry = &telemetry;
-    REQUIRE(telemetry.Register(fake.Value()));
+    REQUIRE(ArrangeChannel(fake, telemetry, "truck.light.lblinker") != nullptr);
 
     for (const LampChannel& lamp : kLampChannels) {
         CAPTURE(lamp.name);
@@ -541,11 +533,9 @@ TEST_CASE("a lamp transition wakes the glow animation") {
 
 TEST_CASE("re-publishing the same lamp state stays silent") {
     FakeScsApi fake;
-    g_fakeApi = &fake;
     LampObserver observer;
     Telemetry telemetry([&observer] { observer(); });
-    REQUIRE(telemetry.Register(fake.Value()));
-    const ChannelCall* channel = fake.FindChannel("truck.light.beam.high");
+    const ChannelCall* channel = ArrangeChannel(fake, telemetry, "truck.light.beam.high");
     REQUIRE(channel != nullptr);
 
     const scs_value_t on = BoolValue(true);
@@ -571,11 +561,9 @@ TEST_CASE("re-publishing the same lamp state stays silent") {
 
 TEST_CASE("resetting the lamps does not wake the glow animation") {
     FakeScsApi fake;
-    g_fakeApi = &fake;
     LampObserver observer;
     Telemetry telemetry([&observer] { observer(); });
-    REQUIRE(telemetry.Register(fake.Value()));
-    const ChannelCall* channel = fake.FindChannel("truck.light.parking");
+    const ChannelCall* channel = ArrangeChannel(fake, telemetry, "truck.light.parking");
     REQUIRE(channel != nullptr);
     const scs_value_t on = BoolValue(true);
     Publish(*channel, &on);
@@ -590,10 +578,9 @@ TEST_CASE("resetting the lamps does not wake the glow animation") {
 
 TEST_CASE("reset clears every lamp without waking the glow animation") {
     FakeScsApi fake;
-    g_fakeApi = &fake;
     LampObserver observer;
     Telemetry telemetry([&observer] { observer(); });
-    REQUIRE(telemetry.Register(fake.Value()));
+    REQUIRE(ArrangeChannel(fake, telemetry, "truck.light.lblinker") != nullptr);
     const scs_value_t on = BoolValue(true);
     for (const LampChannel& lamp : kLampChannels) {
         const ChannelCall* channel = fake.FindChannel(lamp.name);
@@ -616,12 +603,10 @@ TEST_CASE("reset clears every lamp without waking the glow animation") {
 
 TEST_CASE("the lamp callback can read the snapshot without deadlocking") {
     FakeScsApi fake;
-    g_fakeApi = &fake;
     LampObserver observer;
     Telemetry telemetry([&observer] { observer(); });
     observer.telemetry = &telemetry;
-    REQUIRE(telemetry.Register(fake.Value()));
-    const ChannelCall* channel = fake.FindChannel("truck.light.lblinker");
+    const ChannelCall* channel = ArrangeChannel(fake, telemetry, "truck.light.lblinker");
     REQUIRE(channel != nullptr);
 
     const scs_value_t on = BoolValue(true);
@@ -633,10 +618,8 @@ TEST_CASE("the lamp callback can read the snapshot without deadlocking") {
 
 TEST_CASE("a telemetry without a lamp observer tolerates lamp updates") {
     FakeScsApi fake;
-    g_fakeApi = &fake;
     Telemetry telemetry;
-    REQUIRE(telemetry.Register(fake.Value()));
-    const ChannelCall* channel = fake.FindChannel("truck.light.rblinker");
+    const ChannelCall* channel = ArrangeChannel(fake, telemetry, "truck.light.rblinker");
     REQUIRE(channel != nullptr);
 
     const scs_value_t on = BoolValue(true);
@@ -649,10 +632,9 @@ TEST_CASE("a failed blinker channel logs one grouped warning") {
         CAPTURE(rejected);
         FakeScsApi fake;
         fake.rejectNames = {rejected};
-        g_fakeApi = &fake;
         Telemetry telemetry;
 
-        CHECK(telemetry.Register(fake.Value()));
+        CHECK(ArrangeMotion(fake, telemetry));
         REQUIRE(fake.logLines.size() == 1);
         CHECK(fake.logLines[0] == "HaulETA: blinker lamp channels are unavailable; the panel edge will not light up with the indicators.");
     }
@@ -663,10 +645,9 @@ TEST_CASE("a failed head lamp channel logs one grouped warning") {
         CAPTURE(rejected);
         FakeScsApi fake;
         fake.rejectNames = {rejected};
-        g_fakeApi = &fake;
         Telemetry telemetry;
 
-        CHECK(telemetry.Register(fake.Value()));
+        CHECK(ArrangeMotion(fake, telemetry));
         REQUIRE(fake.logLines.size() == 1);
         CHECK(fake.logLines[0] == "HaulETA: head lamp channels are unavailable; the frame will not light up with the headlights.");
     }
@@ -675,10 +656,9 @@ TEST_CASE("a failed head lamp channel logs one grouped warning") {
 TEST_CASE("every failed head lamp channel still logs one grouped warning") {
     FakeScsApi fake;
     fake.rejectNames = {"truck.light.parking", "truck.light.beam.low", "truck.light.beam.high"};
-    g_fakeApi = &fake;
     Telemetry telemetry;
 
-    CHECK(telemetry.Register(fake.Value()));
+    CHECK(ArrangeMotion(fake, telemetry));
     REQUIRE(fake.logLines.size() == 1);
     CHECK(fake.logLines[0] == "HaulETA: head lamp channels are unavailable; the frame will not light up with the headlights.");
 }
@@ -687,8 +667,7 @@ TEST_CASE("registration failure") {
     FakeScsApi fake;
     Telemetry telemetry;
     fake.rejectChannels = true;
-    g_fakeApi = &fake;
-    CHECK_FALSE(telemetry.Register(fake.Value()));
+    CHECK_FALSE(ArrangeMotion(fake, telemetry));
     CHECK(fake.logLines.size() == 5);
     for (const std::string& line : fake.logLines) CHECK(line.find("unavailable") != std::string::npos);
     CHECK(fake.logLines[3] == "HaulETA: blinker lamp channels are unavailable; the panel edge will not light up with the indicators.");
@@ -978,7 +957,7 @@ TEST_CASE("a steady bend produces both truth-table accelerations") {
         CAPTURE(row.earlierHeading);
         CAPTURE(row.currentHeading);
         FakeScsApi fake;
-    Telemetry telemetry;
+        Telemetry telemetry;
         REQUIRE(ArrangeMotion(fake, telemetry));
         DriveFrame(fake, MotionStep{}.At(1000000).Moving(0.0f, 0.0f, -20.0f).Turned(row.earlierHeading));
         DriveFrame(fake, MotionStep{}.At(1100000).Moving(0.0f, 0.0f, -20.0f).Turned(row.currentHeading));
@@ -999,7 +978,7 @@ TEST_CASE("a quarter turn rotates the earlier velocity by ninety degrees") {
         CAPTURE(row.earlierHeading);
         CAPTURE(row.currentHeading);
         FakeScsApi fake;
-    Telemetry telemetry;
+        Telemetry telemetry;
         REQUIRE(ArrangeMotion(fake, telemetry));
         DriveFrame(fake, MotionStep{}.At(1000000).Moving(0.0f, 0.0f, -20.0f).Turned(row.earlierHeading));
         DriveFrame(fake, MotionStep{}.At(1100000).Moving(0.0f, 0.0f, 0.0f).Turned(row.currentHeading));
@@ -1057,7 +1036,7 @@ TEST_CASE("a sustained turn sampled in body axes reports a steady reading") {
         CAPTURE(earlierHeading);
         CAPTURE(currentHeading);
         FakeScsApi fake;
-    Telemetry telemetry;
+        Telemetry telemetry;
         REQUIRE(ArrangeMotion(fake, telemetry));
         DriveFrame(fake, MotionStep{}.At(1000000).Moving(0.0f, 0.0f, -20.0f).Turned(earlierHeading));
         DriveFrame(fake, MotionStep{}.At(1100000).Moving(0.0f, 0.0f, -20.0f).Turned(currentHeading));
