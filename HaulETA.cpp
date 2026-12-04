@@ -1441,7 +1441,10 @@ PanelFrames MainPanelCompositor::Render(const MainPanelRequest& request) {
     const bool dragChanged = !lastDragMode || *lastDragMode != request.dragMode;
     const bool dynamicDirty = request.showGMeter && readingChanged;
     const bool panelDirty = baseDirty || surfacesDirty;
-    if (panelDirty || dynamicDirty) {
+    const bool mainUpdated = panelDirty || glowChanged || dragChanged ||
+        (dynamicDirty && !request.gMeterSeparate);
+    const bool cardUpdated = layout.CardShown() && (panelDirty || glowChanged || dragChanged || dynamicDirty);
+    if (mainUpdated || cardUpdated) {
         std::copy(panelBase.begin(), panelBase.end(), canvas.pixels);
         if (request.showGMeter) {
             const PixelTarget target{canvas.pixels, kPanelWidth, kPanelHeight};
@@ -1449,9 +1452,6 @@ PanelFrames MainPanelCompositor::Render(const MainPanelRequest& request) {
         }
     }
 
-    const bool mainUpdated = panelDirty || glowChanged || dragChanged ||
-        (dynamicDirty && !request.gMeterSeparate);
-    const bool cardUpdated = layout.CardShown() && (panelDirty || glowChanged || dragChanged || dynamicDirty);
     if (mainUpdated) {
         CopyPanelColumns(mainSurface, canvas.pixels, kPanelWidth, 0, layout.MainWidth(), 0);
         FinishPanelSurface(mainSurface, paint, request.glow);

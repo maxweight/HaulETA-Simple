@@ -1406,6 +1406,35 @@ TEST_CASE("repeated composition does not compound premultiplication") {
     CHECK(IsPremultiplied(fourth.gCard));
 }
 
+TEST_CASE("a glow only change recomposes the same premultiplied pixels") {
+    MainPanelCompositor compositor;
+    MainPanelRequest request;
+    request.gForce.available = true;
+    request.gForce.bodyG = Vec2{-0.7f, 0.3f};
+    request.gForce.magnitude = 0.76;
+    request.gForce.peak = 0.9;
+    request.gForce.trail = {Vec2{0.0f, 0.0f}, Vec2{-0.4f, 0.2f}, Vec2{-0.7f, 0.3f}};
+    request.glow = GlowLevels{0.0, 0.0, 1.0, 0.0};
+
+    const PanelFrames first = compositor.Render(request);
+    std::vector<uint32_t> firstPixels(first.main.Pixels(),
+        first.main.Pixels() + static_cast<size_t>(first.main.WindowWidth()) * first.main.WindowHeight());
+
+    request.glow = GlowLevels{};
+    const PanelFrames unlit = compositor.Render(request);
+    CHECK(unlit.main.Updated());
+
+    request.glow = GlowLevels{0.0, 0.0, 1.0, 0.0};
+    const PanelFrames relit = compositor.Render(request);
+    CHECK(relit.main.Updated());
+    CHECK(IsPremultiplied(relit.main));
+    CHECK(std::equal(firstPixels.begin(), firstPixels.end(), relit.main.Pixels()));
+
+    MainPanelCompositor clean;
+    const PanelFrames reference = clean.Render(request);
+    CHECK(std::equal(firstPixels.begin(), firstPixels.end(), reference.main.Pixels()));
+}
+
 TEST_CASE("the panel glow tints the outer margin only while it is lit") {
     MainPanelCompositor compositor;
     MainPanelRequest request;
