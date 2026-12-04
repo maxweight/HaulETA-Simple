@@ -7,7 +7,7 @@ The plugin's single entry point for live driving readings: it subscribes to the 
 _Avoid_: data layer, telemetry feed
 
 **TelemetrySnapshot**:
-One consistent set of driving readings taken at one moment, in SI units, where a reading the game has not reported is absent rather than zero.
+One consistent set of driving readings taken at one moment — driving activity, exterior lamp states, and SI readings — where an unreported numeric reading is absent rather than zero and an unreported lamp is off.
 _Avoid_: telemetry frame, sample, payload
 
 **VehicleBodyVelocity**:

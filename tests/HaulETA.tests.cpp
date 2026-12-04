@@ -34,6 +34,7 @@ struct FakeScsApi {
     std::vector<ChannelCall> channels;
     std::vector<EventCall> events;
     std::vector<std::string> logLines;
+    std::vector<std::string> rejectNames;
     bool rejectChannels = false;
     bool rejectEvents = false;
 
@@ -59,6 +60,8 @@ SCSAPI_RESULT SCSAPIFUNC FakeRegisterForChannel(const scs_string_t name, const s
     const scs_context_t context) {
     if (!g_fakeApi) return SCS_RESULT_generic_error;
     g_fakeApi->channels.push_back(ChannelCall{name, index, type, flags, callback, context});
+    for (const std::string& rejected : g_fakeApi->rejectNames)
+        if (rejected == name) return SCS_RESULT_not_found;
     return g_fakeApi->rejectChannels ? SCS_RESULT_not_found : SCS_RESULT_ok;
 }
 
@@ -87,8 +90,12 @@ scs_value_t U32Value(scs_u32_t value) {
     return result;
 }
 
+void PublishAs(const ChannelCall& channel, const char* name, const scs_value_t* value) {
+    channel.callback(name, channel.index, value, channel.context);
+}
+
 void Publish(const ChannelCall& channel, const scs_value_t* value) {
-    channel.callback(channel.name.c_str(), channel.index, value, channel.context);
+    PublishAs(channel, channel.name.c_str(), value);
 }
 
 void PublishEvent(const FakeScsApi& fake, scs_event_t event) {
@@ -97,18 +104,50 @@ void PublishEvent(const FakeScsApi& fake, scs_event_t event) {
     entry->callback(entry->event, nullptr, entry->context);
 }
 
-const ChannelCall* ArrangeChannel(FakeScsApi& fake, const std::string& name) {
+const ChannelCall* ArrangeChannel(FakeScsApi& fake, Telemetry& telemetry, const std::string& name) {
     g_fakeApi = &fake;
-    g_telemetry.Reset();
-    if (!g_telemetry.Register(fake.Value())) return nullptr;
+    if (!telemetry.Register(fake.Value())) return nullptr;
     return fake.FindChannel(name);
 }
 
-bool ArrangeMotion(FakeScsApi& fake) {
+bool RegisterTelemetry(FakeScsApi& fake, Telemetry& telemetry) {
     g_fakeApi = &fake;
-    g_telemetry.Reset();
-    return g_telemetry.Register(fake.Value());
+    return telemetry.Register(fake.Value());
 }
+
+scs_value_t BoolValue(bool value) {
+    scs_value_t result{};
+    result.type = SCS_VALUE_TYPE_bool;
+    result.value_bool.value = value ? 1 : 0;
+    return result;
+}
+
+struct LampChannel {
+    const char* name;
+    bool TelemetrySnapshot::*field;
+};
+
+const LampChannel kLampChannels[] = {
+    {"truck.light.lblinker", &TelemetrySnapshot::leftBlinker},
+    {"truck.light.rblinker", &TelemetrySnapshot::rightBlinker},
+    {"truck.light.parking", &TelemetrySnapshot::parkingLights},
+    {"truck.light.beam.low", &TelemetrySnapshot::lowBeam},
+    {"truck.light.beam.high", &TelemetrySnapshot::highBeam},
+};
+
+struct LampObserver {
+    int calls = 0;
+    bool readInsideCallback = false;
+    TelemetrySnapshot observedInsideCallback;
+    Telemetry* telemetry = nullptr;
+
+    void operator()() {
+        ++calls;
+        if (!telemetry) return;
+        observedInsideCallback = telemetry->Read();
+        readInsideCallback = true;
+    }
+};
 
 struct MotionStep {
     scs_timestamp_t physicsMicroseconds = 0;
@@ -225,10 +264,9 @@ TEST_CASE("speed in display units") {
 
 TEST_CASE("registration") {
     FakeScsApi fake;
-    g_fakeApi = &fake;
-    g_telemetry.Reset();
-    REQUIRE(g_telemetry.Register(fake.Value()));
-    REQUIRE(fake.channels.size() == 3);
+    Telemetry telemetry;
+    REQUIRE(RegisterTelemetry(fake, telemetry));
+    REQUIRE(fake.channels.size() == 8);
 
     CHECK(fake.channels[0].name == "truck.navigation.speed.limit");
     CHECK(fake.channels[0].index == SCS_U32_NIL);
@@ -251,13 +289,61 @@ TEST_CASE("registration") {
     CHECK(fake.FindEvent(SCS_TELEMETRY_EVENT_frame_end) != nullptr);
 }
 
-TEST_CASE("speed limit value") {
+TEST_CASE("registration binds the owning instance as the callback context") {
     FakeScsApi fake;
-    const ChannelCall* channel = ArrangeChannel(fake, "truck.navigation.speed.limit");
+    Telemetry telemetry;
+    REQUIRE(RegisterTelemetry(fake, telemetry));
+    REQUIRE(fake.channels.size() == 8);
+    for (const ChannelCall& channel : fake.channels) CHECK(channel.context == &telemetry);
+    REQUIRE(fake.events.size() == 4);
+    for (const EventCall& entry : fake.events) CHECK(entry.context == &telemetry);
+}
+
+TEST_CASE("driving activity is part of the snapshot") {
+    FakeScsApi fake;
+    Telemetry telemetry;
+    REQUIRE(RegisterTelemetry(fake, telemetry));
+    CHECK_FALSE(telemetry.Read().driverActive);
+
+    PublishEvent(fake, SCS_TELEMETRY_EVENT_started);
+    CHECK(telemetry.Read().driverActive);
+
+    PublishEvent(fake, SCS_TELEMETRY_EVENT_paused);
+    CHECK_FALSE(telemetry.Read().driverActive);
+}
+
+TEST_CASE("reset clears driving activity from the snapshot") {
+    FakeScsApi fake;
+    Telemetry telemetry;
+    REQUIRE(RegisterTelemetry(fake, telemetry));
+    PublishEvent(fake, SCS_TELEMETRY_EVENT_started);
+    REQUIRE(telemetry.Read().driverActive);
+
+    telemetry.Reset();
+
+    CHECK_FALSE(telemetry.Read().driverActive);
+}
+
+TEST_CASE("a channel reading reaches only the instance that registered it") {
+    FakeScsApi fake;
+    Telemetry owner;
+    Telemetry other;
+    const ChannelCall* channel = ArrangeChannel(fake, owner, "truck.navigation.speed.limit");
     REQUIRE(channel != nullptr);
     const scs_value_t value = FloatValue(25.5f);
     Publish(*channel, &value);
-    const TelemetrySnapshot snapshot = g_telemetry.Read();
+    CHECK(owner.Read().speedLimitMps.has_value());
+    CHECK_FALSE(other.Read().speedLimitMps.has_value());
+}
+
+TEST_CASE("speed limit value") {
+    FakeScsApi fake;
+    Telemetry telemetry;
+    const ChannelCall* channel = ArrangeChannel(fake, telemetry, "truck.navigation.speed.limit");
+    REQUIRE(channel != nullptr);
+    const scs_value_t value = FloatValue(25.5f);
+    Publish(*channel, &value);
+    const TelemetrySnapshot snapshot = telemetry.Read();
     REQUIRE(snapshot.speedLimitMps.has_value());
     CHECK(*snapshot.speedLimitMps == doctest::Approx(25.5f));
     CHECK_FALSE(snapshot.acceleration.has_value());
@@ -265,10 +351,11 @@ TEST_CASE("speed limit value") {
 
 TEST_CASE("acceleration value") {
     FakeScsApi fake;
-    REQUIRE(ArrangeMotion(fake));
+    Telemetry telemetry;
+    REQUIRE(RegisterTelemetry(fake, telemetry));
     DriveFrame(fake, MotionStep{}.At(1000000).Moving(-3.0f, 0.0f, -4.0f));
     DriveFrame(fake, MotionStep{}.At(1100000).Moving(-4.5f, 0.0f, -1.75f));
-    const TelemetrySnapshot snapshot = g_telemetry.Read();
+    const TelemetrySnapshot snapshot = telemetry.Read();
     REQUIRE(snapshot.acceleration.has_value());
     CHECK(snapshot.acceleration->x == doctest::Approx(-15.0f));
     CHECK(snapshot.acceleration->z == doctest::Approx(22.5f));
@@ -277,7 +364,8 @@ TEST_CASE("acceleration value") {
 
 TEST_CASE("absent value") {
     FakeScsApi fake;
-    const ChannelCall* speedLimit = ArrangeChannel(fake, "truck.navigation.speed.limit");
+    Telemetry telemetry;
+    const ChannelCall* speedLimit = ArrangeChannel(fake, telemetry, "truck.navigation.speed.limit");
     REQUIRE(speedLimit != nullptr);
     const scs_value_t wrongType = U32Value(70);
 
@@ -285,7 +373,7 @@ TEST_CASE("absent value") {
         Publish(*speedLimit, nullptr);
         DriveFrame(fake, MotionStep{}.At(1000000).WithoutVelocity());
         DriveFrame(fake, MotionStep{}.At(1100000));
-        const TelemetrySnapshot snapshot = g_telemetry.Read();
+        const TelemetrySnapshot snapshot = telemetry.Read();
         CHECK_FALSE(snapshot.speedLimitMps.has_value());
         CHECK_FALSE(snapshot.acceleration.has_value());
     }
@@ -294,7 +382,7 @@ TEST_CASE("absent value") {
         Publish(*speedLimit, &wrongType);
         DriveFrame(fake, MotionStep{}.At(1000000));
         DriveFrame(fake, MotionStep{}.At(1100000).Mistyped());
-        const TelemetrySnapshot snapshot = g_telemetry.Read();
+        const TelemetrySnapshot snapshot = telemetry.Read();
         CHECK_FALSE(snapshot.speedLimitMps.has_value());
         CHECK_FALSE(snapshot.acceleration.has_value());
     }
@@ -302,27 +390,29 @@ TEST_CASE("absent value") {
 
 TEST_CASE("value then absence") {
     FakeScsApi fake;
-    const ChannelCall* speedLimit = ArrangeChannel(fake, "truck.navigation.speed.limit");
+    Telemetry telemetry;
+    const ChannelCall* speedLimit = ArrangeChannel(fake, telemetry, "truck.navigation.speed.limit");
     REQUIRE(speedLimit != nullptr);
 
     const scs_value_t limit = FloatValue(30.0f);
     Publish(*speedLimit, &limit);
     DriveFrame(fake, MotionStep{}.At(1000000));
     DriveFrame(fake, MotionStep{}.At(1100000).Moving(0.5f, 0.0f, -0.25f));
-    TelemetrySnapshot snapshot = g_telemetry.Read();
+    TelemetrySnapshot snapshot = telemetry.Read();
     REQUIRE(snapshot.speedLimitMps.has_value());
     REQUIRE(snapshot.acceleration.has_value());
 
     Publish(*speedLimit, nullptr);
     DriveFrame(fake, MotionStep{}.At(1200000).WithoutOrientation());
-    snapshot = g_telemetry.Read();
+    snapshot = telemetry.Read();
     CHECK_FALSE(snapshot.speedLimitMps.has_value());
     CHECK_FALSE(snapshot.acceleration.has_value());
 }
 
 TEST_CASE("reset") {
     FakeScsApi fake;
-    const ChannelCall* speedLimit = ArrangeChannel(fake, "truck.navigation.speed.limit");
+    Telemetry telemetry;
+    const ChannelCall* speedLimit = ArrangeChannel(fake, telemetry, "truck.navigation.speed.limit");
     REQUIRE(speedLimit != nullptr);
 
     const scs_value_t limit = FloatValue(20.0f);
@@ -330,47 +420,258 @@ TEST_CASE("reset") {
     DriveFrame(fake, MotionStep{}.At(1000000).Moving(0.1f, 0.0f, 0.2f));
     DriveFrame(fake, MotionStep{}.At(1100000).Moving(0.2f, 0.0f, 0.4f));
     PublishEvent(fake, SCS_TELEMETRY_EVENT_started);
-    REQUIRE(g_telemetry.Read().speedLimitMps.has_value());
-    REQUIRE(g_telemetry.Read().acceleration.has_value());
-    REQUIRE(g_telemetry.DriverActive());
+    REQUIRE(telemetry.Read().speedLimitMps.has_value());
+    REQUIRE(telemetry.Read().acceleration.has_value());
+    REQUIRE(telemetry.Read().driverActive);
 
-    g_telemetry.Reset();
+    telemetry.Reset();
 
-    const TelemetrySnapshot snapshot = g_telemetry.Read();
+    const TelemetrySnapshot snapshot = telemetry.Read();
     CHECK_FALSE(snapshot.speedLimitMps.has_value());
     CHECK_FALSE(snapshot.acceleration.has_value());
-    CHECK_FALSE(g_telemetry.DriverActive());
+    CHECK_FALSE(telemetry.Read().driverActive);
 
     DriveFrame(fake, MotionStep{}.At(1200000).Moving(0.3f, 0.0f, 0.6f));
-    CHECK_FALSE(g_telemetry.Read().acceleration.has_value());
+    CHECK_FALSE(telemetry.Read().acceleration.has_value());
 
     DriveFrame(fake, MotionStep{}.At(1300000).Moving(0.4f, 0.0f, 0.8f));
-    const TelemetrySnapshot resumed = g_telemetry.Read();
+    const TelemetrySnapshot resumed = telemetry.Read();
     REQUIRE(resumed.acceleration.has_value());
     CHECK(resumed.acceleration->x == doctest::Approx(1.0f));
 }
 
 TEST_CASE("driver active") {
     FakeScsApi fake;
-    const ChannelCall* channel = ArrangeChannel(fake, "truck.navigation.speed.limit");
+    Telemetry telemetry;
+    const ChannelCall* channel = ArrangeChannel(fake, telemetry, "truck.navigation.speed.limit");
     REQUIRE(channel != nullptr);
-    CHECK_FALSE(g_telemetry.DriverActive());
+    CHECK_FALSE(telemetry.Read().driverActive);
 
     PublishEvent(fake, SCS_TELEMETRY_EVENT_started);
-    CHECK(g_telemetry.DriverActive());
+    CHECK(telemetry.Read().driverActive);
 
     PublishEvent(fake, SCS_TELEMETRY_EVENT_paused);
-    CHECK_FALSE(g_telemetry.DriverActive());
+    CHECK_FALSE(telemetry.Read().driverActive);
+}
+
+TEST_CASE("lamp channels reach the snapshot") {
+    FakeScsApi fake;
+    Telemetry telemetry;
+    REQUIRE(RegisterTelemetry(fake, telemetry));
+
+    for (const LampChannel& lamp : kLampChannels) {
+        CAPTURE(lamp.name);
+        const ChannelCall* channel = fake.FindChannel(lamp.name);
+        REQUIRE(channel != nullptr);
+        CHECK(channel->index == SCS_U32_NIL);
+        CHECK(channel->type == SCS_VALUE_TYPE_bool);
+        CHECK(channel->context == &telemetry);
+        const scs_value_t on = BoolValue(true);
+        Publish(*channel, &on);
+        CHECK(telemetry.Read().*(lamp.field));
+        const scs_value_t off = BoolValue(false);
+        Publish(*channel, &off);
+        CHECK_FALSE(telemetry.Read().*(lamp.field));
+    }
+}
+
+TEST_CASE("a lamp identifies itself independently of the channel name it is called with") {
+    FakeScsApi fake;
+    Telemetry telemetry;
+    const ChannelCall* channel = ArrangeChannel(fake, telemetry, "truck.light.beam.high");
+    REQUIRE(channel != nullptr);
+    const scs_value_t on = BoolValue(true);
+
+    PublishAs(*channel, SCS_TELEMETRY_TRUCK_CHANNEL_light_low_beam, &on);
+
+    CHECK(telemetry.Read().highBeam);
+    CHECK_FALSE(telemetry.Read().lowBeam);
+}
+
+TEST_CASE("an unreported lamp channel stays off") {
+    FakeScsApi fake;
+    Telemetry telemetry;
+    REQUIRE(RegisterTelemetry(fake, telemetry));
+
+    for (const LampChannel& lamp : kLampChannels) {
+        CAPTURE(lamp.name);
+        const ChannelCall* channel = fake.FindChannel(lamp.name);
+        REQUIRE(channel != nullptr);
+
+        SUBCASE("null value") {
+            Publish(*channel, nullptr);
+        }
+
+        SUBCASE("wrongly typed value") {
+            const scs_value_t mistyped = U32Value(1);
+            Publish(*channel, &mistyped);
+        }
+        CHECK_FALSE(telemetry.Read().*(lamp.field));
+    }
+}
+
+TEST_CASE("a lamp transition wakes the glow animation") {
+    FakeScsApi fake;
+    LampObserver observer;
+    Telemetry telemetry([&observer] { observer(); });
+    observer.telemetry = &telemetry;
+    REQUIRE(RegisterTelemetry(fake, telemetry));
+
+    for (const LampChannel& lamp : kLampChannels) {
+        CAPTURE(lamp.name);
+        const ChannelCall* channel = fake.FindChannel(lamp.name);
+        REQUIRE(channel != nullptr);
+        const int before = observer.calls;
+        const scs_value_t on = BoolValue(true);
+        Publish(*channel, &on);
+        CHECK(observer.calls == before + 1);
+        const scs_value_t off = BoolValue(false);
+        Publish(*channel, &off);
+        CHECK(observer.calls == before + 2);
+    }
+}
+
+TEST_CASE("re-publishing the same lamp state stays silent") {
+    FakeScsApi fake;
+    LampObserver observer;
+    Telemetry telemetry([&observer] { observer(); });
+    const ChannelCall* channel = ArrangeChannel(fake, telemetry, "truck.light.beam.high");
+    REQUIRE(channel != nullptr);
+
+    const scs_value_t on = BoolValue(true);
+    Publish(*channel, &on);
+    REQUIRE(observer.calls == 1);
+
+    Publish(*channel, &on);
+    CHECK(observer.calls == 1);
+
+    Publish(*channel, nullptr);
+    CHECK(observer.calls == 2);
+    Publish(*channel, nullptr);
+    CHECK(observer.calls == 2);
+
+    const scs_value_t mistyped = U32Value(1);
+    Publish(*channel, &mistyped);
+    CHECK(observer.calls == 2);
+
+    const scs_value_t off = BoolValue(false);
+    Publish(*channel, &off);
+    CHECK(observer.calls == 2);
+}
+
+TEST_CASE("resetting the lamps does not wake the glow animation") {
+    FakeScsApi fake;
+    LampObserver observer;
+    Telemetry telemetry([&observer] { observer(); });
+    const ChannelCall* channel = ArrangeChannel(fake, telemetry, "truck.light.parking");
+    REQUIRE(channel != nullptr);
+    const scs_value_t on = BoolValue(true);
+    Publish(*channel, &on);
+    REQUIRE(observer.calls == 1);
+    REQUIRE(telemetry.Read().parkingLights);
+
+    telemetry.Reset();
+
+    CHECK(observer.calls == 1);
+    CHECK_FALSE(telemetry.Read().parkingLights);
+}
+
+TEST_CASE("reset clears every lamp without waking the glow animation") {
+    FakeScsApi fake;
+    LampObserver observer;
+    Telemetry telemetry([&observer] { observer(); });
+    REQUIRE(RegisterTelemetry(fake, telemetry));
+    const scs_value_t on = BoolValue(true);
+    for (const LampChannel& lamp : kLampChannels) {
+        const ChannelCall* channel = fake.FindChannel(lamp.name);
+        REQUIRE(channel != nullptr);
+        Publish(*channel, &on);
+    }
+    const int wakeups = observer.calls;
+    REQUIRE(wakeups == 5);
+
+    telemetry.Reset();
+
+    const TelemetrySnapshot snapshot = telemetry.Read();
+    CHECK_FALSE(snapshot.leftBlinker);
+    CHECK_FALSE(snapshot.rightBlinker);
+    CHECK_FALSE(snapshot.parkingLights);
+    CHECK_FALSE(snapshot.lowBeam);
+    CHECK_FALSE(snapshot.highBeam);
+    CHECK(observer.calls == wakeups);
+}
+
+TEST_CASE("the lamp callback can read the snapshot without deadlocking") {
+    FakeScsApi fake;
+    LampObserver observer;
+    Telemetry telemetry([&observer] { observer(); });
+    observer.telemetry = &telemetry;
+    const ChannelCall* channel = ArrangeChannel(fake, telemetry, "truck.light.lblinker");
+    REQUIRE(channel != nullptr);
+
+    const scs_value_t on = BoolValue(true);
+    Publish(*channel, &on);
+
+    REQUIRE(observer.readInsideCallback);
+    CHECK(observer.observedInsideCallback.leftBlinker);
+}
+
+TEST_CASE("a telemetry without a lamp observer tolerates lamp updates") {
+    FakeScsApi fake;
+    Telemetry telemetry;
+    const ChannelCall* channel = ArrangeChannel(fake, telemetry, "truck.light.rblinker");
+    REQUIRE(channel != nullptr);
+
+    const scs_value_t on = BoolValue(true);
+    Publish(*channel, &on);
+    CHECK(telemetry.Read().rightBlinker);
+}
+
+TEST_CASE("a failed blinker channel logs one grouped warning") {
+    for (const char* rejected : {"truck.light.lblinker", "truck.light.rblinker"}) {
+        CAPTURE(rejected);
+        FakeScsApi fake;
+        fake.rejectNames = {rejected};
+        Telemetry telemetry;
+
+        CHECK(RegisterTelemetry(fake, telemetry));
+        REQUIRE(fake.logLines.size() == 1);
+        CHECK(fake.logLines[0] == "HaulETA: blinker lamp channels are unavailable; the panel edge will not light up with the indicators.");
+    }
+}
+
+TEST_CASE("a failed head lamp channel logs one grouped warning") {
+    for (const char* rejected : {"truck.light.parking", "truck.light.beam.low", "truck.light.beam.high"}) {
+        CAPTURE(rejected);
+        FakeScsApi fake;
+        fake.rejectNames = {rejected};
+        Telemetry telemetry;
+
+        CHECK(RegisterTelemetry(fake, telemetry));
+        REQUIRE(fake.logLines.size() == 1);
+        CHECK(fake.logLines[0] == "HaulETA: head lamp channels are unavailable; the frame will not light up with the headlights.");
+    }
+}
+
+TEST_CASE("every failed head lamp channel still logs one grouped warning") {
+    FakeScsApi fake;
+    fake.rejectNames = {"truck.light.parking", "truck.light.beam.low", "truck.light.beam.high"};
+    Telemetry telemetry;
+
+    CHECK(RegisterTelemetry(fake, telemetry));
+    REQUIRE(fake.logLines.size() == 1);
+    CHECK(fake.logLines[0] == "HaulETA: head lamp channels are unavailable; the frame will not light up with the headlights.");
 }
 
 TEST_CASE("registration failure") {
     FakeScsApi fake;
+    Telemetry telemetry;
     fake.rejectChannels = true;
-    g_fakeApi = &fake;
-    g_telemetry.Reset();
-    CHECK_FALSE(g_telemetry.Register(fake.Value()));
-    CHECK(fake.logLines.size() == 3);
+    CHECK_FALSE(RegisterTelemetry(fake, telemetry));
+    CHECK(fake.logLines.size() == 5);
     for (const std::string& line : fake.logLines) CHECK(line.find("unavailable") != std::string::npos);
+    CHECK(fake.logLines[3] == "HaulETA: blinker lamp channels are unavailable; the panel edge will not light up with the indicators.");
+    CHECK(fake.logLines[4] == "HaulETA: head lamp channels are unavailable; the frame will not light up with the headlights.");
 }
 
 TEST_CASE("g meter jumps on a zero interval") {
@@ -479,42 +780,47 @@ TEST_CASE("g meter clears the reading and the trail on absent input") {
 
 TEST_CASE("first motion frame has no acceleration") {
     FakeScsApi fake;
-    REQUIRE(ArrangeMotion(fake));
+    Telemetry telemetry;
+    REQUIRE(RegisterTelemetry(fake, telemetry));
     DriveFrame(fake, MotionStep{}.At(1000));
-    CHECK_FALSE(g_telemetry.Read().acceleration.has_value());
+    CHECK_FALSE(telemetry.Read().acceleration.has_value());
 }
 
 TEST_CASE("second complete motion frame has acceleration") {
     FakeScsApi fake;
-    REQUIRE(ArrangeMotion(fake));
+    Telemetry telemetry;
+    REQUIRE(RegisterTelemetry(fake, telemetry));
     DriveFrame(fake, MotionStep{}.At(1000));
     DriveFrame(fake, MotionStep{}.At(2000));
-    CHECK(g_telemetry.Read().acceleration.has_value());
+    CHECK(telemetry.Read().acceleration.has_value());
 }
 
 TEST_CASE("a motion frame without orientation has no acceleration") {
     FakeScsApi fake;
-    REQUIRE(ArrangeMotion(fake));
+    Telemetry telemetry;
+    REQUIRE(RegisterTelemetry(fake, telemetry));
     DriveFrame(fake, MotionStep{}.At(1000));
     DriveFrame(fake, MotionStep{}.At(2000).WithoutOrientation());
-    CHECK_FALSE(g_telemetry.Read().acceleration.has_value());
+    CHECK_FALSE(telemetry.Read().acceleration.has_value());
 }
 
 TEST_CASE("a motion frame without body velocity has no acceleration") {
     FakeScsApi fake;
-    REQUIRE(ArrangeMotion(fake));
+    Telemetry telemetry;
+    REQUIRE(RegisterTelemetry(fake, telemetry));
     DriveFrame(fake, MotionStep{}.At(1000));
     DriveFrame(fake, MotionStep{}.At(2000).WithoutVelocity());
-    CHECK_FALSE(g_telemetry.Read().acceleration.has_value());
+    CHECK_FALSE(telemetry.Read().acceleration.has_value());
 }
 
 TEST_CASE("a gap between complete motion frames widens the measured interval") {
     FakeScsApi fake;
-    REQUIRE(ArrangeMotion(fake));
+    Telemetry telemetry;
+    REQUIRE(RegisterTelemetry(fake, telemetry));
     DriveFrame(fake, MotionStep{}.At(1000000).Moving(0.0f, 0.0f, 0.0f));
     DriveFrame(fake, MotionStep{}.At(1100000).WithoutOrientation());
     DriveFrame(fake, MotionStep{}.At(1200000).Moving(4.0f, 0.0f, 0.0f));
-    const TelemetrySnapshot snapshot = g_telemetry.Read();
+    const TelemetrySnapshot snapshot = telemetry.Read();
     REQUIRE(snapshot.acceleration.has_value());
     CHECK(snapshot.acceleration->x == doctest::Approx(20.0f));
     CHECK(snapshot.acceleration->z == doctest::Approx(0.0f));
@@ -522,29 +828,31 @@ TEST_CASE("a gap between complete motion frames widens the measured interval") {
 
 TEST_CASE("the restart flag yields no acceleration and rebases the pair") {
     FakeScsApi fake;
-    REQUIRE(ArrangeMotion(fake));
+    Telemetry telemetry;
+    REQUIRE(RegisterTelemetry(fake, telemetry));
     DriveFrame(fake, MotionStep{}.At(1000000).Moving(1.0f, 0.0f, 0.0f));
     DriveFrame(fake, MotionStep{}.At(1100000).Moving(2.0f, 0.0f, 0.0f));
-    REQUIRE(g_telemetry.Read().acceleration.has_value());
+    REQUIRE(telemetry.Read().acceleration.has_value());
 
     DriveFrame(fake, MotionStep{}.At(1100000).Moving(3.0f, 0.0f, 0.0f).Restarted());
-    CHECK_FALSE(g_telemetry.Read().acceleration.has_value());
+    CHECK_FALSE(telemetry.Read().acceleration.has_value());
 
     DriveFrame(fake, MotionStep{}.At(1200000).Moving(4.0f, 0.0f, 0.0f));
-    CHECK_FALSE(g_telemetry.Read().acceleration.has_value());
+    CHECK_FALSE(telemetry.Read().acceleration.has_value());
 
     DriveFrame(fake, MotionStep{}.At(1300000).Moving(5.0f, 0.0f, 0.0f));
-    const TelemetrySnapshot snapshot = g_telemetry.Read();
+    const TelemetrySnapshot snapshot = telemetry.Read();
     REQUIRE(snapshot.acceleration.has_value());
     CHECK(snapshot.acceleration->x == doctest::Approx(10.0f));
 }
 
 TEST_CASE("the restart flag on an incomplete frame still clears the history") {
     FakeScsApi fake;
-    REQUIRE(ArrangeMotion(fake));
+    Telemetry telemetry;
+    REQUIRE(RegisterTelemetry(fake, telemetry));
     DriveFrame(fake, MotionStep{}.At(1000000).Moving(1.0f, 0.0f, 0.0f));
     DriveFrame(fake, MotionStep{}.At(1100000).Moving(2.0f, 0.0f, 0.0f));
-    REQUIRE(g_telemetry.Read().acceleration.has_value());
+    REQUIRE(telemetry.Read().acceleration.has_value());
 
     SUBCASE("missing orientation") {
         DriveFrame(fake, MotionStep{}.At(1200000).Moving(3.0f, 0.0f, 0.0f).Restarted().WithoutOrientation());
@@ -553,61 +861,64 @@ TEST_CASE("the restart flag on an incomplete frame still clears the history") {
     SUBCASE("missing body velocity") {
         DriveFrame(fake, MotionStep{}.At(1200000).Restarted().WithoutVelocity());
     }
-    CHECK_FALSE(g_telemetry.Read().acceleration.has_value());
+    CHECK_FALSE(telemetry.Read().acceleration.has_value());
 
     DriveFrame(fake, MotionStep{}.At(1300000).Moving(4.0f, 0.0f, 0.0f));
-    CHECK_FALSE(g_telemetry.Read().acceleration.has_value());
+    CHECK_FALSE(telemetry.Read().acceleration.has_value());
 
     DriveFrame(fake, MotionStep{}.At(1400000).Moving(5.0f, 0.0f, 0.0f));
-    const TelemetrySnapshot snapshot = g_telemetry.Read();
+    const TelemetrySnapshot snapshot = telemetry.Read();
     REQUIRE(snapshot.acceleration.has_value());
     CHECK(snapshot.acceleration->x == doctest::Approx(10.0f));
 }
 
 TEST_CASE("a non-increasing physics timestamp yields no acceleration") {
     FakeScsApi fake;
-    REQUIRE(ArrangeMotion(fake));
+    Telemetry telemetry;
+    REQUIRE(RegisterTelemetry(fake, telemetry));
     DriveFrame(fake, MotionStep{}.At(2000000).Moving(1.0f, 0.0f, 0.0f));
     DriveFrame(fake, MotionStep{}.At(2000000).Moving(2.0f, 0.0f, 0.0f));
-    CHECK_FALSE(g_telemetry.Read().acceleration.has_value());
+    CHECK_FALSE(telemetry.Read().acceleration.has_value());
 
     DriveFrame(fake, MotionStep{}.At(1000000).Moving(3.0f, 0.0f, 0.0f));
-    CHECK_FALSE(g_telemetry.Read().acceleration.has_value());
+    CHECK_FALSE(telemetry.Read().acceleration.has_value());
 
     DriveFrame(fake, MotionStep{}.At(2000000).Moving(4.0f, 0.0f, 0.0f));
-    CHECK_FALSE(g_telemetry.Read().acceleration.has_value());
+    CHECK_FALSE(telemetry.Read().acceleration.has_value());
 
     DriveFrame(fake, MotionStep{}.At(2100000).Moving(5.0f, 0.0f, 0.0f));
-    CHECK_FALSE(g_telemetry.Read().acceleration.has_value());
+    CHECK_FALSE(telemetry.Read().acceleration.has_value());
 
     DriveFrame(fake, MotionStep{}.At(2200000).Moving(6.0f, 0.0f, 0.0f));
-    const TelemetrySnapshot snapshot = g_telemetry.Read();
+    const TelemetrySnapshot snapshot = telemetry.Read();
     REQUIRE(snapshot.acceleration.has_value());
     CHECK(snapshot.acceleration->x == doctest::Approx(10.0f));
 }
 
 TEST_CASE("an interval above the timeout yields no acceleration") {
     FakeScsApi fake;
-    REQUIRE(ArrangeMotion(fake));
+    Telemetry telemetry;
+    REQUIRE(RegisterTelemetry(fake, telemetry));
     DriveFrame(fake, MotionStep{}.At(1000000).Moving(1.0f, 0.0f, 0.0f));
     DriveFrame(fake, MotionStep{}.At(1260000).Moving(2.0f, 0.0f, 0.0f));
-    CHECK_FALSE(g_telemetry.Read().acceleration.has_value());
+    CHECK_FALSE(telemetry.Read().acceleration.has_value());
 
     DriveFrame(fake, MotionStep{}.At(1270000).Moving(3.0f, 0.0f, 0.0f));
-    CHECK_FALSE(g_telemetry.Read().acceleration.has_value());
+    CHECK_FALSE(telemetry.Read().acceleration.has_value());
 
     DriveFrame(fake, MotionStep{}.At(1370000).Moving(4.0f, 0.0f, 0.0f));
-    const TelemetrySnapshot snapshot = g_telemetry.Read();
+    const TelemetrySnapshot snapshot = telemetry.Read();
     REQUIRE(snapshot.acceleration.has_value());
     CHECK(snapshot.acceleration->x == doctest::Approx(10.0f));
 }
 
 TEST_CASE("a straight line at constant speed has no acceleration") {
     FakeScsApi fake;
-    REQUIRE(ArrangeMotion(fake));
+    Telemetry telemetry;
+    REQUIRE(RegisterTelemetry(fake, telemetry));
     DriveFrame(fake, MotionStep{}.At(1000000).Moving(0.0f, 0.0f, -20.0f));
     DriveFrame(fake, MotionStep{}.At(1100000).Moving(0.0f, 0.0f, -20.0f));
-    const TelemetrySnapshot snapshot = g_telemetry.Read();
+    const TelemetrySnapshot snapshot = telemetry.Read();
     REQUIRE(snapshot.acceleration.has_value());
     CHECK(snapshot.acceleration->x == doctest::Approx(0.0f));
     CHECK(snapshot.acceleration->z == doctest::Approx(0.0f));
@@ -615,10 +926,11 @@ TEST_CASE("a straight line at constant speed has no acceleration") {
 
 TEST_CASE("straight-line acceleration matches the velocity change over the measured interval") {
     FakeScsApi fake;
-    REQUIRE(ArrangeMotion(fake));
+    Telemetry telemetry;
+    REQUIRE(RegisterTelemetry(fake, telemetry));
     DriveFrame(fake, MotionStep{}.At(1000000).Moving(0.0f, 0.0f, -10.0f));
     DriveFrame(fake, MotionStep{}.At(1100000).Moving(0.0f, 0.0f, -14.0f));
-    const TelemetrySnapshot snapshot = g_telemetry.Read();
+    const TelemetrySnapshot snapshot = telemetry.Read();
     REQUIRE(snapshot.acceleration.has_value());
     CHECK(snapshot.acceleration->x == doctest::Approx(0.0f));
     CHECK(snapshot.acceleration->z == doctest::Approx(-40.0f));
@@ -645,10 +957,11 @@ TEST_CASE("a steady bend produces both truth-table accelerations") {
         CAPTURE(row.earlierHeading);
         CAPTURE(row.currentHeading);
         FakeScsApi fake;
-        REQUIRE(ArrangeMotion(fake));
+        Telemetry telemetry;
+        REQUIRE(RegisterTelemetry(fake, telemetry));
         DriveFrame(fake, MotionStep{}.At(1000000).Moving(0.0f, 0.0f, -20.0f).Turned(row.earlierHeading));
         DriveFrame(fake, MotionStep{}.At(1100000).Moving(0.0f, 0.0f, -20.0f).Turned(row.currentHeading));
-        const TelemetrySnapshot snapshot = g_telemetry.Read();
+        const TelemetrySnapshot snapshot = telemetry.Read();
         REQUIRE(snapshot.acceleration.has_value());
         CHECK(snapshot.acceleration->x == doctest::Approx(row.expectedRight));
         CHECK(snapshot.acceleration->z == doctest::Approx(row.expectedBack));
@@ -665,10 +978,11 @@ TEST_CASE("a quarter turn rotates the earlier velocity by ninety degrees") {
         CAPTURE(row.earlierHeading);
         CAPTURE(row.currentHeading);
         FakeScsApi fake;
-        REQUIRE(ArrangeMotion(fake));
+        Telemetry telemetry;
+        REQUIRE(RegisterTelemetry(fake, telemetry));
         DriveFrame(fake, MotionStep{}.At(1000000).Moving(0.0f, 0.0f, -20.0f).Turned(row.earlierHeading));
         DriveFrame(fake, MotionStep{}.At(1100000).Moving(0.0f, 0.0f, 0.0f).Turned(row.currentHeading));
-        const TelemetrySnapshot snapshot = g_telemetry.Read();
+        const TelemetrySnapshot snapshot = telemetry.Read();
         REQUIRE(snapshot.acceleration.has_value());
         CHECK(std::hypot(snapshot.acceleration->x, snapshot.acceleration->z) == doctest::Approx(200.0f));
     }
@@ -676,10 +990,11 @@ TEST_CASE("a quarter turn rotates the earlier velocity by ninety degrees") {
 
 TEST_CASE("a quarter turn produces the expected acceleration components") {
     FakeScsApi fake;
-    REQUIRE(ArrangeMotion(fake));
+    Telemetry telemetry;
+    REQUIRE(RegisterTelemetry(fake, telemetry));
     DriveFrame(fake, MotionStep{}.At(1000000).Moving(0.0f, 0.0f, -20.0f).Turned(0.0f));
     DriveFrame(fake, MotionStep{}.At(1100000).Moving(0.0f, 0.0f, 0.0f).Turned(0.25f));
-    const TelemetrySnapshot snapshot = g_telemetry.Read();
+    const TelemetrySnapshot snapshot = telemetry.Read();
     REQUIRE(snapshot.acceleration.has_value());
     CHECK(snapshot.acceleration->x == doctest::Approx(-200.0f));
     CHECK(snapshot.acceleration->z == doctest::Approx(0.0f));
@@ -687,10 +1002,11 @@ TEST_CASE("a quarter turn produces the expected acceleration components") {
 
 TEST_CASE("a pitch change rotates the earlier velocity about the right axis") {
     FakeScsApi fake;
-    REQUIRE(ArrangeMotion(fake));
+    Telemetry telemetry;
+    REQUIRE(RegisterTelemetry(fake, telemetry));
     DriveFrame(fake, MotionStep{}.At(1000000).Moving(0.0f, 10.0f, -20.0f).Rolled(0.0f, 0.0f));
     DriveFrame(fake, MotionStep{}.At(1100000).Moving(0.0f, 10.0f, 0.0f).Rolled(0.25f, 0.0f));
-    const TelemetrySnapshot snapshot = g_telemetry.Read();
+    const TelemetrySnapshot snapshot = telemetry.Read();
     REQUIRE(snapshot.acceleration.has_value());
     CHECK(snapshot.acceleration->x == doctest::Approx(0.0f));
     CHECK(snapshot.acceleration->z == doctest::Approx(100.0f));
@@ -698,10 +1014,11 @@ TEST_CASE("a pitch change rotates the earlier velocity about the right axis") {
 
 TEST_CASE("a roll change rotates the earlier velocity about the back axis") {
     FakeScsApi fake;
-    REQUIRE(ArrangeMotion(fake));
+    Telemetry telemetry;
+    REQUIRE(RegisterTelemetry(fake, telemetry));
     DriveFrame(fake, MotionStep{}.At(1000000).Moving(0.0f, 10.0f, -20.0f).Rolled(0.0f, 0.0f));
     DriveFrame(fake, MotionStep{}.At(1100000).Moving(0.0f, 10.0f, -20.0f).Rolled(0.0f, 0.25f));
-    const TelemetrySnapshot snapshot = g_telemetry.Read();
+    const TelemetrySnapshot snapshot = telemetry.Read();
     REQUIRE(snapshot.acceleration.has_value());
     CHECK(snapshot.acceleration->x == doctest::Approx(-100.0f));
     CHECK(snapshot.acceleration->z == doctest::Approx(0.0f));
@@ -719,10 +1036,11 @@ TEST_CASE("a sustained turn sampled in body axes reports a steady reading") {
         CAPTURE(earlierHeading);
         CAPTURE(currentHeading);
         FakeScsApi fake;
-        REQUIRE(ArrangeMotion(fake));
+        Telemetry telemetry;
+        REQUIRE(RegisterTelemetry(fake, telemetry));
         DriveFrame(fake, MotionStep{}.At(1000000).Moving(0.0f, 0.0f, -20.0f).Turned(earlierHeading));
         DriveFrame(fake, MotionStep{}.At(1100000).Moving(0.0f, 0.0f, -20.0f).Turned(currentHeading));
-        const TelemetrySnapshot snapshot = g_telemetry.Read();
+        const TelemetrySnapshot snapshot = telemetry.Read();
         REQUIRE(snapshot.acceleration.has_value());
         CHECK(snapshot.acceleration->x == doctest::Approx(kExpectedRight));
         CHECK(snapshot.acceleration->z == doctest::Approx(kExpectedBack));
