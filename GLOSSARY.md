@@ -29,3 +29,7 @@ _Avoid_: physics time, simulation time, render time, wall clock
 **Main panel**:
 The plugin's main overlay, carrying the speed limit and, unless the G-meter is separated or hidden, the G-meter.
 _Avoid_: dashboard, HUD, widget
+
+**Panel glow**:
+The illuminated edge around the plugin's overlay panels, following the vehicle's exterior lamps: an amber wash while an indicator flashes, white for parking lights and low beams, blue for high beams.
+_Avoid_: glow effect, halo, backlight
