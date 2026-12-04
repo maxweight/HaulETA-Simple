@@ -188,21 +188,22 @@ private:
 namespace {
 constexpr wchar_t kVersionTitle[] = L"HaulETA Simple 0.1.10";
 
-constexpr int kPanelWidth = 788;
+constexpr int kSpeedColumnWidth = 72;
+constexpr int kGMeterColumnWidth = 116;
+constexpr int kPanelWidth = kSpeedColumnWidth + kGMeterColumnWidth;
 constexpr int kPanelHeight = 104;
 constexpr double kPanelRadius = 18.0;
 constexpr int kDividerTop = 12;
 constexpr int kDividerBottom = kPanelHeight - 12;
-constexpr int kDividerSpeed = 72;
+constexpr int kDividerX = kSpeedColumnWidth;
 
 constexpr int kSpeedSignX = 12;
 constexpr int kSpeedSignY = 16;
 constexpr int kSpeedSignSize = 48;
 
-constexpr int kDividerClock = 672;
 constexpr int kGBezelRadius = 31;
 constexpr double kGFaceRadius = 28.0;
-constexpr int kGCenterX = kDividerClock + 6 + kGBezelRadius;
+constexpr int kGCenterX = kDividerX + 6 + kGBezelRadius;
 constexpr int kGCenterY = 61;
 constexpr int kGTextLeft = kGCenterX + kGBezelRadius + 3;
 constexpr double kGFullScale = 0.5;
@@ -211,8 +212,8 @@ constexpr double kGComfortCaution = 0.30;
 constexpr UINT_PTR kGMeterTimerId = 3;
 constexpr UINT kGMeterIntervalMs = 50;
 
-constexpr int kGCardLeft = kDividerClock + 2;
-constexpr int kGCardWidth = kPanelWidth - kGCardLeft;
+constexpr int kGCardLeft = kDividerX + 2;
+constexpr int kGCardWidth = kGMeterColumnWidth - 2;
 constexpr int kCardGap = 24;
 
 constexpr int kCarbonTextureId = 101;
@@ -910,7 +911,7 @@ void BuildSurface(Surface& s, int width, int height) {
 }
 
 int MainPanelWidth() {
-    return GMeterInPanel() ? kPanelWidth : kDividerClock;
+    return GMeterInPanel() ? kPanelWidth : kDividerX;
 }
 
 void LoadPanelAssets() {
@@ -1099,7 +1100,7 @@ void DrawGMeterDial(HDC dc) {
     FillShape(cx - 1, cy - F, cx + 1, cy + F,
         [=](double px, double py) { return SdSegment(px, py, cx, cy - F + 3, cx, cy + F - 3, 0.5); }, Solid(g_pal.tick), 0.22);
 
-    DrawHeading(dc, g_fonts.label, g_txt->gForce, RECT{kDividerClock + 2, 6, kPanelWidth - 6, 24}, DT_CENTER);
+    DrawHeading(dc, g_fonts.label, g_txt->gForce, RECT{kDividerX + 2, 6, kPanelWidth - 6, 24}, DT_CENTER);
     DrawHeading(dc, g_fonts.smallLabel, g_txt->peak, RECT{kGTextLeft, 62, kPanelWidth - 8, 76}, DT_LEFT);
 }
 
@@ -1147,7 +1148,7 @@ void DrawDividerAt(int x) {
 }
 
 void DrawDividers() {
-    for (int x : {kDividerSpeed, kDividerClock}) DrawDividerAt(x);
+    DrawDividerAt(kDividerX);
 }
 
 void RenderPanel(const TelemetrySnapshot& snapshot) {
@@ -1159,7 +1160,7 @@ void RenderPanel(const TelemetrySnapshot& snapshot) {
     DrawSpeedLimitSign(dc, kSpeedSignX, kSpeedSignY, kSpeedSignSize, snapshot);
     DrawGMeterDial(dc);
 
-    DrawTextIn(dc, g_fonts.unit, Ref(g_pal.textLabel), SpeedUnitText(), RECT{4, 68, kDividerSpeed - 4, 90}, DT_CENTER);
+    DrawTextIn(dc, g_fonts.unit, Ref(g_pal.textLabel), SpeedUnitText(), RECT{4, 68, kSpeedColumnWidth - 4, 90}, DT_CENTER);
 
     GdiFlush();
 
@@ -1174,8 +1175,7 @@ void CopyColumns(Surface& s, int x0, int x1, int to) {
 }
 
 void AssembleMainPanel() {
-    const int right = GMeterInPanel() ? kPanelWidth : kDividerClock;
-    CopyColumns(g_mainSurface, 0, right, 0);
+    CopyColumns(g_mainSurface, 0, MainPanelWidth(), 0);
 }
 
 void FinishSurface(Surface& s) {
@@ -1457,7 +1457,7 @@ void RefreshOverlayState(bool force = false) {
 
     const int cardY = mainY - kPanelHeight - kCardGap;
     PlaceWindow(g_gWindow, g_gSurface,
-        g_gPosition.saved ? g_gPosition.x : mainX + g_mainSurface.width - kGCardWidth,
+        g_gPosition.saved ? g_gPosition.x : mainX + kPanelWidth - kGCardWidth,
         g_gPosition.saved ? g_gPosition.y : cardY, place, show && GMeterCardShown(), left, top, clientWidth, clientHeight);
 }
 
