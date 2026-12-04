@@ -395,6 +395,9 @@ struct UiText {
     const wchar_t* unitKmhOption;
     const wchar_t* unitMphOption;
     const wchar_t* mph;
+    const wchar_t* accelerationUnits;
+    const wchar_t* unitGOption;
+    const wchar_t* unitMps2Option;
     const wchar_t* showTitle;
     const wchar_t* showGMeter;
     const wchar_t* preview;
@@ -406,37 +409,43 @@ constexpr UiText kTexts[] = {
         L"G-FORCE", L"MAX", L"km/h", L"Window transparency",
         L"Background", L"Language", L"Dark (carbon)", L"Light",
         L"Separate elements", L"G-meter as a separate element", L"Move: Ctrl+F11, then drag with the mouse", L"Settings",
-        L"Units", L"Kilometres per hour · km/h", L"Miles per hour · mph", L"mph",
+        L"Speed units", L"Kilometres per hour · km/h", L"Miles per hour · mph", L"mph",
+        L"Acceleration units", L"Standard gravity · g", L"Metres per second squared · m/s²",
         L"Show", L"G-meter", L"Preview", L"Done"},
     {L"Magyar",
         L"G-ERŐ", L"MAX", L"km/h", L"Ablak átlátszósága",
         L"Háttér", L"Nyelv", L"Sötét (karbon)", L"Világos",
         L"Külön elemek", L"G-méter külön elemként", L"Áthelyezés: Ctrl+F11, majd húzd az egérrel", L"Beállítások",
-        L"Mértékegység", L"Kilométer per óra · km/h", L"Mérföld per óra · mph", L"mph",
+        L"Sebesség mértékegysége", L"Kilométer per óra · km/h", L"Mérföld per óra · mph", L"mph",
+        L"Gyorsulás mértékegysége", L"Normál nehézségi gyorsulás · g", L"Méter per szekundum négyzet · m/s²",
         L"Megjelenítés", L"G-méter", L"Előnézet", L"Kész"},
     {L"Русский",
         L"ПЕРЕГРУЗКА", L"МАКС", L"км/ч", L"Прозрачность окна",
         L"Фон", L"Язык", L"Тёмный (карбон)", L"Светлый",
         L"Отдельные элементы", L"G-метр отдельным элементом", L"Перемещение: Ctrl+F11, затем перетащите мышью", L"Настройки",
-        L"Единицы", L"Километры в час · км/ч", L"Мили в час · миль/ч", L"миль/ч",
+        L"Единицы скорости", L"Километры в час · км/ч", L"Мили в час · миль/ч", L"миль/ч",
+        L"Единицы ускорения", L"Ускорение свободного падения · g", L"Метры в секунду в квадрате · m/s²",
         L"Показывать", L"G-метр", L"Предпросмотр", L"Готово"},
     {L"Türkçe",
         L"G-KUVVETİ", L"MAKS", L"km/s", L"Pencere saydamlığı",
         L"Arka plan", L"Dil", L"Koyu (karbon)", L"Açık",
         L"Ayrı öğeler", L"G-metre ayrı öğe olarak", L"Taşıma: Ctrl+F11, ardından fareyle sürükleyin", L"Ayarlar",
-        L"Birimler", L"Kilometre/saat · km/s", L"Mil/saat · mph", L"mph",
+        L"Hız birimleri", L"Kilometre/saat · km/s", L"Mil/saat · mph", L"mph",
+        L"İvme birimleri", L"Standart yerçekimi · g", L"Metre bölü saniye kare · m/s²",
         L"Göster", L"G-metre", L"Önizleme", L"Tamam"},
     {L"Deutsch",
         L"G-KRAFT", L"MAX", L"km/h", L"Fenstertransparenz",
         L"Hintergrund", L"Sprache", L"Dunkel (Carbon)", L"Hell",
         L"Separate Elemente", L"G-Meter als separates Element", L"Verschieben: Strg+F11, dann mit der Maus ziehen", L"Einstellungen",
-        L"Einheiten", L"Kilometer pro Stunde · km/h", L"Meilen pro Stunde · mph", L"mph",
+        L"Geschwindigkeitseinheiten", L"Kilometer pro Stunde · km/h", L"Meilen pro Stunde · mph", L"mph",
+        L"Beschleunigungseinheiten", L"Fallbeschleunigung · g", L"Meter pro Sekunde im Quadrat · m/s²",
         L"Anzeigen", L"G-Meter", L"Vorschau", L"Fertig"},
     {L"Polski",
         L"SIŁA G", L"MAKS", L"km/h", L"Przezroczystość okna",
         L"Tło", L"Język", L"Ciemny (karbon)", L"Jasny",
         L"Osobne elementy", L"G-metr jako osobny element", L"Przenoszenie: Ctrl+F11, potem przeciągnij myszą", L"Ustawienia",
-        L"Jednostki", L"Kilometry na godzinę · km/h", L"Mile na godzinę · mph", L"mph",
+        L"Jednostki prędkości", L"Kilometry na godzinę · km/h", L"Mile na godzinę · mph", L"mph",
+        L"Jednostki przyspieszenia", L"Przyspieszenie ziemskie · g", L"Metry na sekundę do kwadratu · m/s²",
         L"Pokaż", L"G-metr", L"Podgląd", L"Gotowe"},
 };
 constexpr int kLanguageCount = static_cast<int>(sizeof(kTexts) / sizeof(kTexts[0]));
@@ -445,9 +454,20 @@ static_assert(sizeof(kLanguageCodes) / sizeof(kLanguageCodes[0]) == sizeof(kText
 int g_language = 0;
 const UiText* g_txt = &kTexts[0];
 
+enum class AccelerationUnit { G, MetersPerSecondSquared };
+
 bool g_useMph = false;
+AccelerationUnit g_accelerationUnit = AccelerationUnit::G;
 double SpeedInUnits(double metresPerSecond, bool useMph) { return metresPerSecond * (useMph ? 2.2369362921 : 3.6); }
 const wchar_t* SpeedUnitText(const UiText* text, bool useMph) { return useMph ? text->mph : text->kmh; }
+double AccelerationInUnits(double g, AccelerationUnit unit) {
+    return unit == AccelerationUnit::MetersPerSecondSquared ? g * kGravity : g;
+}
+void FormatAccelerationValue(wchar_t* buffer, size_t count, double g, AccelerationUnit unit) {
+    _snwprintf_s(buffer, count, _TRUNCATE,
+        unit == AccelerationUnit::MetersPerSecondSquared ? L"%.1f" : L"%.2f",
+        AccelerationInUnits(g, unit));
+}
 constexpr Rgb kGood{88, 214, 140};
 constexpr Rgb kCaution{255, 184, 64};
 constexpr Rgb kWarning{255, 84, 84};
@@ -458,7 +478,7 @@ constexpr UINT kOpacityHotkeyId = 2;
 constexpr int kMaxTransparency = 80;
 constexpr int kDefaultTransparency = 4;
 constexpr int kOpacityMenuWidth = 760;
-constexpr int kOpacityMenuHeight = 620;
+constexpr int kOpacityMenuHeight = 712;
 constexpr double kPi = 3.14159265358979323846;
 
 std::atomic<bool> g_running{false};
@@ -512,6 +532,33 @@ std::wstring SettingsPath() {
     return folder + L"\\settings.ini";
 }
 
+bool AppearanceSettingEquals(const wchar_t* file, const wchar_t* key, const wchar_t* fallback, const wchar_t* expected) {
+    wchar_t value[16]{};
+    GetPrivateProfileStringW(L"appearance", key, fallback, value, _countof(value), file);
+    return _wcsicmp(value, expected) == 0;
+}
+
+void SaveAppearanceSettingTo(const wchar_t* file, const wchar_t* key, const wchar_t* value) {
+    WritePrivateProfileStringW(L"appearance", key, value, file);
+}
+
+void SaveAppearanceSetting(const wchar_t* key, const wchar_t* value) {
+    const auto path = SettingsPath();
+    if (path.empty()) return;
+    SaveAppearanceSettingTo(path.c_str(), key, value);
+}
+
+AccelerationUnit LoadAccelerationUnitFrom(const wchar_t* file) {
+    return AppearanceSettingEquals(file, L"acceleration_units", L"g", L"ms2")
+        ? AccelerationUnit::MetersPerSecondSquared
+        : AccelerationUnit::G;
+}
+
+void SaveAccelerationUnitTo(const wchar_t* file, AccelerationUnit unit) {
+    SaveAppearanceSettingTo(file, L"acceleration_units",
+        unit == AccelerationUnit::MetersPerSecondSquared ? L"ms2" : L"g");
+}
+
 void LoadSettings() {
     const auto path = SettingsPath();
     if (path.empty()) return;
@@ -533,9 +580,8 @@ void LoadSettings() {
     g_gPosition = readPosition(L"gmeter");
     g_gmeterSeparate = GetPrivateProfileIntW(L"layout", L"gmeter_separate", 0, file) != 0;
     g_showGMeter = GetPrivateProfileIntW(L"layout", L"show_gmeter", 1, file) != 0;
-    wchar_t units[16]{};
-    GetPrivateProfileStringW(L"appearance", L"units", L"kmh", units, _countof(units), file);
-    g_useMph = _wcsicmp(units, L"mph") == 0;
+    g_useMph = AppearanceSettingEquals(file, L"units", L"kmh", L"mph");
+    g_accelerationUnit = LoadAccelerationUnitFrom(file);
     g_pal = GetPrivateProfileIntW(L"appearance", L"theme", 0, file) == 1 ? kLightPalette : kDarkPalette;
     wchar_t code[16]{};
     GetPrivateProfileStringW(L"appearance", L"language", L"en", code, _countof(code), file);
@@ -573,9 +619,12 @@ void SaveLayout() {
 }
 
 void SaveUnits() {
-    const auto path = SettingsPath();
-    if (path.empty()) return;
-    WritePrivateProfileStringW(L"appearance", L"units", g_useMph ? L"mph" : L"kmh", path.c_str());
+    SaveAppearanceSetting(L"units", g_useMph ? L"mph" : L"kmh");
+}
+
+void SaveAccelerationUnits() {
+    SaveAppearanceSetting(L"acceleration_units",
+        g_accelerationUnit == AccelerationUnit::MetersPerSecondSquared ? L"ms2" : L"g");
 }
 
 void SaveTheme() {
@@ -720,6 +769,7 @@ struct PanelPaint {
     Palette palette = kDarkPalette;
     const UiText* text = &kTexts[0];
     bool useMph = false;
+    AccelerationUnit accelerationUnit = AccelerationUnit::G;
     bool dragMode = false;
     PanelFonts fonts;
     const Texture* carbon = nullptr;
@@ -1131,8 +1181,8 @@ void DrawGMeterDynamic(HDC dc, PixelTarget target, const PanelPaint& paint, cons
     wchar_t peak[16] = L"--";
     Rgb currentColor = paint.palette.textLabel;
     if (available) {
-        _snwprintf_s(current, _countof(current), _TRUNCATE, L"%.2f", reading.magnitude);
-        _snwprintf_s(peak, _countof(peak), _TRUNCATE, L"%.2f", reading.peak);
+        FormatAccelerationValue(current, _countof(current), reading.magnitude, paint.accelerationUnit);
+        FormatAccelerationValue(peak, _countof(peak), reading.peak, paint.accelerationUnit);
         currentColor = GComfortColor(reading.magnitude);
     }
     DrawTextIn(dc, paint.fonts.gForceValue, Ref(currentColor), current, RECT{kGTextLeft, 34, kPanelWidth - 6, 58}, DT_LEFT);
@@ -1261,6 +1311,7 @@ struct MainPanelRequest {
     bool showGMeter = true;
     bool gMeterSeparate = false;
     bool useMph = false;
+    AccelerationUnit accelerationUnit = AccelerationUnit::G;
     int language = 0;
     bool dragMode = false;
     std::optional<float> speedLimitMps;
@@ -1337,6 +1388,7 @@ private:
     bool backgroundLight = false;
     std::optional<PanelBaseKey> panelBaseKey;
     std::optional<GForceReading> lastReading;
+    std::optional<AccelerationUnit> lastAccelerationUnit;
     std::optional<GlowLevels> lastGlow;
     std::optional<bool> lastDragMode;
 };
@@ -1383,6 +1435,7 @@ PanelPaint MainPanelCompositor::MakePaint(const MainPanelRequest& request) const
     paint.palette = request.lightTheme ? kLightPalette : kDarkPalette;
     paint.text = &kTexts[std::clamp(request.language, 0, kLanguageCount - 1)];
     paint.useMph = request.useMph;
+    paint.accelerationUnit = request.accelerationUnit;
     paint.dragMode = request.dragMode;
     paint.fonts = fonts;
     paint.carbon = &carbonTexture;
@@ -1423,9 +1476,10 @@ PanelFrames MainPanelCompositor::Render(const MainPanelRequest& request) {
     }
 
     const bool readingChanged = !lastReading || !(*lastReading == request.gForce);
+    const bool accelerationUnitChanged = !lastAccelerationUnit || *lastAccelerationUnit != request.accelerationUnit;
     const bool glowChanged = !lastGlow || !(*lastGlow == request.glow);
     const bool dragChanged = !lastDragMode || *lastDragMode != request.dragMode;
-    const bool dynamicDirty = request.showGMeter && readingChanged;
+    const bool dynamicDirty = request.showGMeter && (readingChanged || accelerationUnitChanged);
     const bool panelDirty = baseDirty || surfacesDirty || cardSurfacesDirty;
     const bool mainUpdated = panelDirty || glowChanged || dragChanged ||
         (dynamicDirty && !request.gMeterSeparate);
@@ -1444,6 +1498,7 @@ PanelFrames MainPanelCompositor::Render(const MainPanelRequest& request) {
         UpdateSurfaceFrame(cardSurface, canvas.pixels, paint, request.glow, layout.CardOffset(), kPanelWidth);
 
     lastReading = request.gForce;
+    lastAccelerationUnit = request.accelerationUnit;
     lastGlow = request.glow;
     lastDragMode = request.dragMode;
 
@@ -1476,6 +1531,7 @@ MainPanelRequest BuildMainPanelRequest(const TelemetrySnapshot& snapshot) {
     request.showGMeter = g_showGMeter;
     request.gMeterSeparate = g_gmeterSeparate;
     request.useMph = g_useMph;
+    request.accelerationUnit = g_accelerationUnit;
     request.language = g_language;
     request.dragMode = g_dragMode;
     request.speedLimitMps = snapshot.speedLimitMps;
@@ -1745,10 +1801,10 @@ constexpr int kMenuPad = 24;
 constexpr int kMenuColumnWidth = 340;
 constexpr int kMenuRightX = kOpacityMenuWidth - kMenuPad - kMenuColumnWidth;
 constexpr int kMenuHeaderHeight = 72;
-constexpr int kMenuFooterTop = 548;
+constexpr int kMenuFooterTop = 640;
 constexpr int kMenuOptionStep = 42;
 
-enum MenuFieldId { kFieldTheme, kFieldLanguage, kFieldUnits, kFieldCount };
+enum MenuFieldId { kFieldTheme, kFieldLanguage, kFieldUnits, kFieldAccelerationUnits, kFieldCount };
 enum MenuCheckId { kCheckShowG, kCheckSeparateG, kCheckCount };
 constexpr int kMenuCheckTop = 114;
 constexpr int kMenuCheckStep = 44;
@@ -1794,15 +1850,28 @@ RECT MenuOptionRect(int f, int i) {
     return {list.left + 6, top, list.right - 6, top + kMenuOptionStep - 2};
 }
 const wchar_t* MenuFieldLabel(int f) {
-    return f == kFieldTheme ? g_txt->background : f == kFieldLanguage ? g_txt->language : g_txt->units;
+    switch (f) {
+    case kFieldTheme: return g_txt->background;
+    case kFieldLanguage: return g_txt->language;
+    case kFieldUnits: return g_txt->units;
+    default: return g_txt->accelerationUnits;
+    }
 }
 const wchar_t* MenuOptionText(int f, int i) {
-    if (f == kFieldTheme) return i ? g_txt->themeLight : g_txt->themeDark;
-    if (f == kFieldLanguage) return kTexts[i].languageName;
-    return i ? g_txt->unitMphOption : g_txt->unitKmhOption;
+    switch (f) {
+    case kFieldTheme: return i ? g_txt->themeLight : g_txt->themeDark;
+    case kFieldLanguage: return kTexts[i].languageName;
+    case kFieldUnits: return i ? g_txt->unitMphOption : g_txt->unitKmhOption;
+    default: return i ? g_txt->unitMps2Option : g_txt->unitGOption;
+    }
 }
 int MenuSelected(int f) {
-    return f == kFieldTheme ? (g_pal.light ? 1 : 0) : f == kFieldLanguage ? g_language : (g_useMph ? 1 : 0);
+    switch (f) {
+    case kFieldTheme: return g_pal.light ? 1 : 0;
+    case kFieldLanguage: return g_language;
+    case kFieldUnits: return g_useMph ? 1 : 0;
+    default: return g_accelerationUnit == AccelerationUnit::MetersPerSecondSquared ? 1 : 0;
+    }
 }
 bool* MenuCheckFlag(int c) {
     switch (c) {
@@ -2031,9 +2100,15 @@ void MenuChoose(int field, int option) {
     } else if (field == kFieldLanguage) {
         ApplyLanguage(option);
         SaveTheme();
-    } else {
+    } else if (field == kFieldUnits) {
         g_useMph = option == 1;
         SaveUnits();
+        PresentAll();
+    } else {
+        g_accelerationUnit = option == 1
+            ? AccelerationUnit::MetersPerSecondSquared
+            : AccelerationUnit::G;
+        SaveAccelerationUnits();
         PresentAll();
     }
 }
