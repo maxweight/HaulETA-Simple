@@ -28,4 +28,4 @@ $env:PATH = (Split-Path -Parent $vswhere) + ';' + $env:PATH
 $cmd = 'call "{0}" >nul && cd /d "{1}" && {2} && {3}' -f $vcvars, $root, $rc, $compile
 & $env:ComSpec /d /s /c $cmd
 if ($LASTEXITCODE -ne 0) { throw "Build failed with exit code $LASTEXITCODE" }
-Write-Host "Built HaulETA Simple v0.1.10: $output"
+Write-Host "Built HaulETA Simple v0.2.0-beta.1: $output"

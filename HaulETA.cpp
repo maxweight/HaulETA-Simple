@@ -186,7 +186,7 @@ private:
 };
 
 namespace {
-constexpr wchar_t kVersionTitle[] = L"HaulETA Simple 0.1.10";
+constexpr wchar_t kVersionTitle[] = L"HaulETA Simple 0.2.0-beta.1";
 
 constexpr int kSpeedColumnWidth = 72;
 constexpr int kGMeterColumnWidth = 116;
