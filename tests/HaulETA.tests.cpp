@@ -261,7 +261,7 @@ TEST_CASE("acceleration in display units") {
     FormatAccelerationValue(buffer, _countof(buffer), 0.154, AccelerationUnit::G);
     CHECK(std::wstring(buffer) == L"0.15");
     FormatAccelerationValue(buffer, _countof(buffer), 0.154, AccelerationUnit::MetersPerSecondSquared);
-    CHECK(std::wstring(buffer) == L"1.5");
+    CHECK(std::wstring(buffer) == L"1.51");
 }
 
 TEST_CASE("registration") {
