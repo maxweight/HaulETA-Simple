@@ -407,8 +407,9 @@ void LoadSettings() {
     g_position.x = GetPrivateProfileIntW(L"simple", L"x", legacyX, file);
     g_position.y = GetPrivateProfileIntW(L"simple", L"y", legacyY, file);
     g_position.saved = GetPrivateProfileIntW(L"simple", L"saved", legacySaved, file) != 0;
-    g_transparency = std::clamp(static_cast<int>(GetPrivateProfileIntW(L"transparency", L"eta",
-        kDefaultTransparency, file)), 0, kMaxTransparency);
+    const int legacyTransparency = GetPrivateProfileIntW(L"transparency", L"eta", kDefaultTransparency, file);
+    g_transparency = std::clamp(static_cast<int>(GetPrivateProfileIntW(L"transparency", L"slider",
+        legacyTransparency, file)), 0, kMaxTransparency);
     auto readPosition = [file](const wchar_t* section) {
         return WindowPosition{static_cast<int>(GetPrivateProfileIntW(section, L"x", 0, file)),
             static_cast<int>(GetPrivateProfileIntW(section, L"y", 0, file)),
@@ -474,7 +475,7 @@ void SaveTransparency() {
     if (path.empty()) return;
     wchar_t value[16]{};
     _itow_s(g_transparency, value, 10);
-    WritePrivateProfileStringW(L"transparency", L"eta", value, path.c_str());
+    WritePrivateProfileStringW(L"transparency", L"slider", value, path.c_str());
 }
 
 void PresentAll(bool rebuild = true, bool gMeterOnly = false);

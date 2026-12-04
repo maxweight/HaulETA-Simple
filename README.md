@@ -75,7 +75,7 @@ y=1333
 saved=1
 ; transparency in percent, 0-80
 [transparency]
-eta=4
+slider=4
 ; theme: 0 = dark, 1 = light / language: hu, en, ru, tr, de, pl / units: kmh or mph
 [appearance]
 theme=0
