@@ -315,7 +315,33 @@ constexpr int kMetalGMeterTextureId = 105;
 constexpr int kGlowMargin = 14;
 constexpr UINT kGlowMessage = WM_APP + 1;
 constexpr UINT_PTR kGlowTimerId = 2;
+}
 
+class MainPanelLayout {
+public:
+    MainPanelLayout(bool showGMeter, bool separate)
+        : mainWidth(showGMeter && !separate ? kPanelWidth : kSpeedColumnWidth),
+          cardShown(showGMeter && separate) {}
+
+    int MainWidth() const { return mainWidth; }
+    int MainHeight() const { return kPanelHeight; }
+    int MainWindowWidth() const { return mainWidth + 2 * kGlowMargin; }
+    int MainWindowHeight() const { return kPanelHeight + 2 * kGlowMargin; }
+    int CardWidth() const { return kGCardWidth; }
+    int CardHeight() const { return kPanelHeight; }
+    int CardWindowWidth() const { return kGCardWidth + 2 * kGlowMargin; }
+    int CardWindowHeight() const { return kPanelHeight + 2 * kGlowMargin; }
+    int CardGap() const { return kCardGap; }
+    int CardOffset() const { return kGCardLeft; }
+    int GlowMargin() const { return kGlowMargin; }
+    bool CardShown() const { return cardShown; }
+
+private:
+    int mainWidth = kSpeedColumnWidth;
+    bool cardShown = false;
+};
+
+namespace {
 struct Rgb { int r, g, b; };
 
 struct Palette {
@@ -443,7 +469,6 @@ bool g_gmeterSeparate = false;
 bool g_showGMeter = true;
 HWND g_gWindow = nullptr;
 
-bool GMeterInPanel() { return g_showGMeter && !g_gmeterSeparate; }
 bool GMeterCardShown() { return g_showGMeter && g_gmeterSeparate; }
 
 struct Fonts {
@@ -930,7 +955,7 @@ void BuildSurface(Surface& s, int width, int height) {
 }
 
 int MainPanelWidth() {
-    return GMeterInPanel() ? kPanelWidth : kSpeedColumnWidth;
+    return MainPanelLayout(g_showGMeter, g_gmeterSeparate).MainWidth();
 }
 
 void LoadPanelAssets() {
@@ -943,9 +968,10 @@ void LoadPanelAssets() {
         for (uint32_t p : g_diffuser.pixels) g_diffuserMean += ((p >> 16) & 255) + ((p >> 8) & 255) + (p & 255);
         g_diffuserMean /= 3.0 * g_diffuser.pixels.size();
     }
+    const MainPanelLayout layout(g_showGMeter, g_gmeterSeparate);
     g_background = BuildBackground(kPanelWidth);
-    BuildSurface(g_mainSurface, MainPanelWidth(), kPanelHeight);
-    BuildSurface(g_gSurface, kGCardWidth, kPanelHeight);
+    BuildSurface(g_mainSurface, layout.MainWidth(), layout.MainHeight());
+    BuildSurface(g_gSurface, layout.CardWidth(), layout.CardHeight());
 }
 
 bool EnsureCanvas() {
@@ -1160,7 +1186,7 @@ void CopyColumns(Surface& s, int x0, int x1, int to) {
 }
 
 void AssembleMainPanel() {
-    CopyColumns(g_mainSurface, 0, MainPanelWidth(), 0);
+    CopyColumns(g_mainSurface, 0, MainPanelLayout(g_showGMeter, g_gmeterSeparate).MainWidth(), 0);
 }
 
 void FinishSurface(Surface& s, const GlowLevels& glow) {
@@ -1255,7 +1281,7 @@ void PresentAll(bool rebuild, bool gMeterOnly) {
         ShowSurface(g_mainSurface, g_window.load(), g_glowTimer.state.Levels());
     }
     if (GMeterCardShown()) {
-        CopyColumns(g_gSurface, kGCardLeft, kPanelWidth, 0);
+        CopyColumns(g_gSurface, MainPanelLayout(g_showGMeter, g_gmeterSeparate).CardOffset(), kPanelWidth, 0);
         ShowSurface(g_gSurface, g_gWindow, g_glowTimer.state.Levels());
     }
 }
@@ -1444,9 +1470,10 @@ void RefreshOverlayState(bool force = false) {
     PlaceWindow(window, g_mainSurface, mainX, mainY, place, show, left, top, clientWidth, clientHeight);
     g_overlayVisible = show;
 
-    const int cardY = mainY - kPanelHeight - kCardGap;
+    const MainPanelLayout layout(g_showGMeter, g_gmeterSeparate);
+    const int cardY = mainY - layout.MainHeight() - layout.CardGap();
     PlaceWindow(g_gWindow, g_gSurface,
-        g_gPosition.saved ? g_gPosition.x : mainX + kGCardLeft,
+        g_gPosition.saved ? g_gPosition.x : mainX + layout.CardOffset(),
         g_gPosition.saved ? g_gPosition.y : cardY, place, show && GMeterCardShown(), left, top, clientWidth, clientHeight);
 }
 
@@ -1465,7 +1492,8 @@ void SetWindowMovable(bool movable) {
 }
 
 void ApplyLayout() {
-    BuildSurface(g_mainSurface, MainPanelWidth(), kPanelHeight);
+    const MainPanelLayout layout(g_showGMeter, g_gmeterSeparate);
+    BuildSurface(g_mainSurface, layout.MainWidth(), layout.MainHeight());
     RefreshOverlayState(true);
     PresentAll();
 }

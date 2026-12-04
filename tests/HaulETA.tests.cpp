@@ -1255,3 +1255,31 @@ TEST_CASE("a shape clips against the size of its target") {
     CHECK(tall[1] == 0xA5A5A5A5u);
     CHECK(tall[6] == 0xA5A5A5A5u);
 }
+
+TEST_CASE("the layout sizes the main panel and the g meter card") {
+    const MainPanelLayout combined(true, false);
+    CHECK(combined.MainWidth() == 188);
+    CHECK(combined.MainHeight() == 104);
+    CHECK(combined.MainWindowWidth() == 216);
+    CHECK(combined.MainWindowHeight() == 132);
+    CHECK(combined.CardWidth() == 114);
+    CHECK(combined.CardWindowWidth() == 142);
+    CHECK(combined.CardGap() == 24);
+    CHECK(combined.CardOffset() == 74);
+    CHECK(combined.GlowMargin() == 14);
+    CHECK_FALSE(combined.CardShown());
+
+    const MainPanelLayout separated(true, true);
+    CHECK(separated.MainWidth() == 72);
+    CHECK(separated.MainWindowWidth() == 100);
+    CHECK(separated.CardWidth() == 114);
+    CHECK(separated.CardShown());
+
+    const MainPanelLayout hidden(false, false);
+    CHECK(hidden.MainWidth() == 72);
+    CHECK_FALSE(hidden.CardShown());
+
+    const MainPanelLayout hiddenSeparated(false, true);
+    CHECK(hiddenSeparated.MainWidth() == 72);
+    CHECK_FALSE(hiddenSeparated.CardShown());
+}
