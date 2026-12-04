@@ -6,7 +6,7 @@
 
 This repository (`maxweight/HaulETA-Simple`) is an independent, heavily customized fork of [Sosan992/HaulETA-Simple](https://github.com/Sosan992/HaulETA-Simple) and does not track upstream releases.
 
-HaulETA Simple displays the current speed limit and the G-forces acting on the cab in one compact panel. The frame reacts to headlights and indicators with a back-lit edge glow, supports dark and light themes, allows detaching the G-meter into a separate card, and provides six languages.
+HaulETA Simple displays the current speed limit and the G-forces acting on the cab in one compact main panel. The panel edge reacts to headlights and indicators with a back-lit edge glow, supports dark and light themes, allows separating the G-meter into a separate card, and provides six languages.
 
 ![HaulETA Simple preview](docs/preview.png)
 
@@ -18,13 +18,13 @@ HaulETA Simple displays the current speed limit and the G-forces acting on the c
 
 | | |
 |---|---|
-| **Speed limit** | Current speed limit from the GPS as a road-sign style badge. |
-| **G-meter** | Round dial showing cab lateral and longitudinal G-forces derived from truck velocity and orientation (including turning centripetal acceleration), with a fading trail, current value, and held peak coloured by passenger comfort. |
-| **Headlight glow** | The panel edge glows faint white with parking lights, brighter white with low beam, and blue with high beam. |
-| **Indicator glow** | The left or right side of the panel pulses amber in step with the blinker (both sides for hazard lights). |
+| **Speed limit** | Current speed limit from the GPS as a road-sign style speed limit badge. |
+| **G-meter** | Round dial showing cab lateral and longitudinal G-forces computed from vehicle body velocity and orientation (including turning centripetal acceleration), with a fading trail, current value, and held peak coloured by passenger comfort. |
+| **Headlight edge glow** | The panel edge glows faint white with parking lights, brighter white with low beam, and blue with high beam. |
+| **Indicator edge glow** | The left or right side of the panel pulses amber in step with the indicator (both sides for hazard lights). |
 | **Themes** | *Dark (carbon)*: carbon fibre and brushed metal. *Light*: white paper card with soft shadow, violet accents, and a violet frame around the G-meter face. |
-| **Detachable G-meter** | Show the G-meter as a separate card anywhere on screen; the main panel shrinks to the speed limit column. |
-| **Show / hide** | Switch the G-meter on and off; the panel adapts automatically. |
+| **Separate G-meter** | Show the G-meter as a separate card anywhere on screen; the main panel shrinks to the speed limit column. |
+| **Show / hide** | Show or hide the G-meter; the main panel adapts automatically. |
 | **km/h or mph** | Speed limit in kilometres per hour or miles per hour. |
 | **Languages** | English (default), Magyar, Русский, Türkçe, Deutsch, Polski. |
 | **TM Real Walk aware** | With the TM Real Walk plugin, the panels hide while walking outside the truck and return when sitting back inside. |
@@ -49,7 +49,7 @@ HaulETA Simple displays the current speed limit and the G-forces acting on the c
 
 ## Usage
 
-The panel appears when driving starts and hides while the game is paused or minimized.
+The main panel appears when driving starts and hides while the game is paused or minimized.
 
 | Hotkey | Action |
 |---|---|
@@ -66,8 +66,8 @@ A minimalist yellow-and-black window drawn directly by the plugin. Drag by the h
 - **Background** – Dark (carbon) or Light
 - **Language** – English, Magyar, Русский, Türkçe, Deutsch, Polski
 - **Units** – Kilometres per hour · km/h, or Miles per hour · mph
-- **Show** – G-meter visibility
-- **Separate elements** – G-meter as a separate card
+- **Show** – show or hide the G-meter
+- **Separate elements** – G-meter as a separate element
 - **Preview** – live speed limit badge in the selected units
 
 Every panel stays clamped inside the game window. Settings are stored in `%LOCALAPPDATA%\HaulETA-Simple\settings.ini`:
@@ -101,11 +101,11 @@ HaulETA Simple is a native plugin for the official **SCS Telemetry SDK**. The pl
 | Telemetry channel / event | Used for |
 |---|---|
 | `truck.navigation.speed.limit` | Speed limit badge |
-| `truck.local.velocity.linear`, `truck.world.placement`, `frame_start` / `frame_end` | G-meter (`VehicleBodyAcceleration` computed from velocity, orientation, and physics timestamps to include turning centripetal acceleration) |
+| `truck.local.velocity.linear`, `truck.world.placement`, `frame_start` / `frame_end` | G-meter (`VehicleBodyAcceleration` computed from `VehicleBodyVelocity`, orientation, and physics timestamps to include turning centripetal acceleration) |
 | `truck.light.parking`, `truck.light.beam.low`, `truck.light.beam.high` | Headlight edge glow |
 | `truck.light.lblinker`, `truck.light.rblinker` | Indicator edge glow |
 
-The overlay renders layered Windows windows with GDI into 32-bit bitmaps (anti-aliased signed-distance shapes and per-pixel alpha via `UpdateLayeredWindow`).
+The panels render as layered Windows windows with GDI into 32-bit bitmaps (anti-aliased signed-distance shapes and per-pixel alpha via `UpdateLayeredWindow`).
 
 ## Building from source
 
