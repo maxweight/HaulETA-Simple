@@ -1672,3 +1672,65 @@ TEST_CASE("acceleration unit menu field exposes two options in every language") 
     g_txt = savedTxt;
     g_accelerationUnit = savedAccelerationUnit;
 }
+
+TEST_CASE("combined main panel has no vertical divider while preserving the g meter card") {
+    MainPanelCompositor compositor;
+    MainPanelRequest request;
+    request.gForce.available = true;
+    request.gForce.bodyG = Vec2{-0.2f, 0.15f};
+    request.gForce.magnitude = 0.25;
+    request.gForce.peak = 0.35;
+    request.gForce.trail = {Vec2{0.0f, 0.0f}, Vec2{-0.2f, 0.15f}};
+
+    for (bool light : {false, true}) {
+        request.lightTheme = light;
+        request.gMeterSeparate = false;
+        const PanelFrames combined = compositor.Render(request);
+        REQUIRE(combined.main.Active());
+        const int combinedWindowWidth = combined.main.WindowWidth();
+        const std::vector<uint32_t> combinedPixels(combined.main.Pixels(),
+            combined.main.Pixels() + static_cast<size_t>(combinedWindowWidth) * combined.main.WindowHeight());
+        auto combinedPixel = [&](int x, int y) {
+            return combinedPixels[static_cast<size_t>(y) * combinedWindowWidth + x];
+        };
+
+        for (int y = 12; y < 92; ++y) {
+            const uint32_t left = combinedPixel(14 + 71, 14 + y);
+            const uint32_t divider = combinedPixel(14 + 72, 14 + y);
+            if (light) {
+                CHECK(divider == left);
+            } else {
+                for (int shift : {16, 8, 0}) {
+                    const int leftCh = static_cast<int>((left >> shift) & 255);
+                    const int divCh = static_cast<int>((divider >> shift) & 255);
+                    CHECK(divCh >= leftCh);
+                    CHECK(divCh <= leftCh + 1);
+                }
+            }
+        }
+        for (int y = 12; y < 26; ++y) {
+            const uint32_t left = combinedPixel(14 + 71, 14 + y);
+            const uint32_t highlight = combinedPixel(14 + 73, 14 + y);
+            if (light) {
+                CHECK(highlight == left);
+            } else {
+                for (int shift : {16, 8, 0}) {
+                    const int leftCh = static_cast<int>((left >> shift) & 255);
+                    const int hiCh = static_cast<int>((highlight >> shift) & 255);
+                    CHECK(hiCh >= leftCh);
+                    CHECK(hiCh <= leftCh + 1);
+                }
+            }
+        }
+
+        request.gMeterSeparate = true;
+        const PanelFrames separated = compositor.Render(request);
+        REQUIRE(separated.gCard.Active());
+        for (int y = 20; y < 84; ++y) {
+            for (int x = 4; x < 108; ++x) {
+                CHECK(WindowPixel(separated.gCard, 14 + x, 14 + y) ==
+                    combinedPixel(14 + 74 + x, 14 + y));
+            }
+        }
+    }
+}

@@ -294,8 +294,6 @@ constexpr int kGMeterColumnWidth = 116;
 constexpr int kPanelWidth = kSpeedColumnWidth + kGMeterColumnWidth;
 constexpr int kPanelHeight = 104;
 constexpr double kPanelRadius = 18.0;
-constexpr int kDividerTop = 12;
-constexpr int kDividerBottom = kPanelHeight - 12;
 
 constexpr int kSpeedSignX = 12;
 constexpr int kSpeedSignY = 16;
@@ -367,13 +365,12 @@ struct Palette {
     Rgb accent;
     Rgb tick;
     double shadowAlpha;
-    double dividerDark, dividerLight;
     Rgb rim; double rimAlpha;
 };
 constexpr Palette kDarkPalette{false, {140, 156, 168}, {64, 196, 255},
-    {206, 214, 220}, 0.55, 0.35, 0.10, {255, 255, 255}, 0.16};
+    {206, 214, 220}, 0.55, {255, 255, 255}, 0.16};
 constexpr Palette kLightPalette{true, {126, 126, 140}, {108, 76, 245},
-    {72, 72, 88}, 0.20, 0.10, 0.75, {0, 0, 0}, 0.07};
+    {72, 72, 88}, 0.20, {0, 0, 0}, 0.07};
 Palette g_pal = kDarkPalette;
 constexpr int kPaperTextureId = 106;
 
@@ -1189,24 +1186,11 @@ void DrawGMeterDynamic(HDC dc, PixelTarget target, const PanelPaint& paint, cons
     GdiFlush();
 }
 
-void DrawDividerAt(PixelTarget target, int x, const Palette& palette) {
-    for (int y = kDividerTop; y < kDividerBottom; ++y) {
-        const double fade = std::sin(kPi * (y - kDividerTop + 0.5) / (kDividerBottom - kDividerTop));
-        BlendPixel(target, x, y, {0, 0, 0}, palette.dividerDark * fade);
-        BlendPixel(target, x + 1, y, {255, 255, 255}, palette.dividerLight * fade);
-    }
-}
-
-void DrawDividers(PixelTarget target, const Palette& palette) {
-    DrawDividerAt(target, kSpeedColumnWidth, palette);
-}
-
 void PaintPanelBase(HDC dc, uint32_t* canvasPixels, const PanelPaint& paint, const std::vector<uint32_t>& background,
     std::optional<float> speedLimitMps, std::vector<uint32_t>& panelBase) {
     const PixelTarget target{canvasPixels, kPanelWidth, kPanelHeight};
     std::copy(background.begin(), background.end(), canvasPixels);
 
-    DrawDividers(target, paint.palette);
     DrawSpeedLimitSign(dc, target, paint, kSpeedSignX, kSpeedSignY, kSpeedSignSize, speedLimitMps);
     DrawGMeterDial(dc, target, paint);
 
