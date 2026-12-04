@@ -1263,6 +1263,21 @@ TEST_CASE("the layout sizes the main panel and the g meter card") {
     const MainPanelLayout hiddenSeparated(false, true);
     CHECK(hiddenSeparated.MainWidth() == 72);
     CHECK_FALSE(hiddenSeparated.CardShown());
+
+    const MainPanelLayout compactCombined(true, false, GMeterDisplayMode::Compact);
+    CHECK(compactCombined.MainWidth() == 188);
+    CHECK(compactCombined.CardWidth() == 114);
+    CHECK(compactCombined.CardOffset() == 74);
+    CHECK_FALSE(compactCombined.CardShown());
+
+    const MainPanelLayout compactSeparated(true, true, GMeterDisplayMode::Compact);
+    CHECK(compactSeparated.MainWidth() == 72);
+    CHECK(compactSeparated.CardWidth() == 114);
+    CHECK(compactSeparated.CardShown());
+
+    const MainPanelLayout detailedCombined(true, false, GMeterDisplayMode::Detailed);
+    CHECK(detailedCombined.MainWidth() >= 188);
+    CHECK(detailedCombined.CardWidth() >= 114);
 }
 
 TEST_CASE("the compositor reports the frames it presents") {
@@ -1625,6 +1640,231 @@ TEST_CASE("switching acceleration units updates the g meter") {
     CHECK(combinedSwitched.main.Updated());
 }
 
+TEST_CASE("switching g meter display mode updates the compositor across themes") {
+    MainPanelCompositor compositor;
+    MainPanelRequest request;
+    request.gForce.available = true;
+    request.gForce.bodyG = Vec2{-0.16f, 0.06f};
+    request.gForce.magnitude = 0.17;
+    request.gForce.peak = 0.20;
+    request.gForce.trail = {Vec2{0.0f, 0.0f}, Vec2{-0.16f, 0.06f}};
+
+    for (bool light : {false, true}) {
+        request.lightTheme = light;
+        request.gMeterSeparate = false;
+        request.gMeterDisplayMode = GMeterDisplayMode::Classic;
+        const PanelFrames classic = compositor.Render(request);
+        CHECK(classic.main.Updated());
+        CHECK(IsPremultiplied(classic.main));
+
+        request.gMeterDisplayMode = GMeterDisplayMode::Compact;
+        const PanelFrames compact = compositor.Render(request);
+        CHECK(compact.main.Updated());
+        CHECK(IsPremultiplied(compact.main));
+
+        request.gMeterDisplayMode = GMeterDisplayMode::Detailed;
+        const PanelFrames detailed = compositor.Render(request);
+        CHECK(detailed.main.Updated());
+        CHECK(IsPremultiplied(detailed.main));
+
+        request.gMeterSeparate = true;
+        request.gMeterDisplayMode = GMeterDisplayMode::Classic;
+        const PanelFrames sepClassic = compositor.Render(request);
+        CHECK(sepClassic.gCard.Active());
+        CHECK(sepClassic.gCard.Updated());
+        CHECK(IsPremultiplied(sepClassic.gCard));
+
+        request.gMeterDisplayMode = GMeterDisplayMode::Compact;
+        const PanelFrames sepCompact = compositor.Render(request);
+        CHECK(sepCompact.gCard.Active());
+        CHECK(sepCompact.gCard.Updated());
+        CHECK(IsPremultiplied(sepCompact.gCard));
+    }
+}
+
+TEST_CASE("compact mode renders flush header, unsigned lat lon values, and matches detached g meter card") {
+    MainPanelCompositor compositor;
+    MainPanelRequest request;
+    request.gForce.available = true;
+    request.gForce.bodyG = Vec2{-0.16f, 0.06f};
+    request.gForce.magnitude = 0.17;
+    request.gForce.peak = 0.20;
+    request.gForce.trail = {Vec2{0.0f, 0.0f}, Vec2{-0.16f, 0.06f}};
+
+    auto capture = [](const SurfaceFrame& frame) {
+        return std::vector<uint32_t>(frame.Pixels(),
+            frame.Pixels() + static_cast<size_t>(frame.WindowWidth()) * frame.WindowHeight());
+    };
+    auto regionEqual = [](const std::vector<uint32_t>& a, const std::vector<uint32_t>& b,
+        int width, int left, int top, int right, int bottom) {
+        for (int y = top; y < bottom; ++y) {
+            for (int x = left; x < right; ++x) {
+                const size_t idx = static_cast<size_t>(14 + y) * width + (14 + x);
+                if (a[idx] != b[idx]) return false;
+            }
+        }
+        return true;
+    };
+
+    for (bool light : {false, true}) {
+        request.lightTheme = light;
+        request.gMeterSeparate = false;
+        request.accelerationUnit = AccelerationUnit::G;
+        request.gMeterDisplayMode = GMeterDisplayMode::Classic;
+        const PanelFrames classicFrame = compositor.Render(request);
+        const int w = classicFrame.main.WindowWidth();
+        const std::vector<uint32_t> classic = capture(classicFrame.main);
+
+        request.gMeterDisplayMode = GMeterDisplayMode::Compact;
+        const PanelFrames compactFrame = compositor.Render(request);
+        REQUIRE(compactFrame.main.WindowWidth() == w);
+        const std::vector<uint32_t> compact = capture(compactFrame.main);
+
+        for (int y = 32; y <= 90; ++y) {
+            for (int x = 80; x <= 138; ++x) {
+                const int dx = x - 109;
+                const int dy = y - 61;
+                if (dx * dx + dy * dy <= 28 * 28) {
+                    const size_t idx = static_cast<size_t>(14 + y) * w + (14 + x);
+                    CHECK(compact[idx] == classic[idx]);
+                }
+            }
+        }
+
+        CHECK_FALSE(regionEqual(classic, compact, w, 78, 6, 182, 24));
+        CHECK_FALSE(regionEqual(classic, compact, w, 143, 28, 182, 92));
+
+        bool hasCyanLat = false;
+        for (int y = 40; y < 60; ++y) {
+            for (int x = 143; x < 182; ++x) {
+                const uint32_t p = compact[static_cast<size_t>(14 + y) * w + (14 + x)];
+                const int r = static_cast<int>((p >> 16) & 255);
+                const int g = static_cast<int>((p >> 8) & 255);
+                const int b = static_cast<int>(p & 255);
+                if (b > r + 25 && g > r + 15) hasCyanLat = true;
+            }
+        }
+        CHECK(hasCyanLat);
+
+        bool hasPurpleLon = false;
+        for (int y = 70; y < 92; ++y) {
+            for (int x = 143; x < 182; ++x) {
+                const uint32_t p = compact[static_cast<size_t>(14 + y) * w + (14 + x)];
+                const int r = static_cast<int>((p >> 16) & 255);
+                const int g = static_cast<int>((p >> 8) & 255);
+                const int b = static_cast<int>(p & 255);
+                if (b > g + 25) hasPurpleLon = true;
+            }
+        }
+        CHECK(hasPurpleLon);
+
+        MainPanelRequest flipped = request;
+        flipped.gForce.bodyG = Vec2{0.16f, -0.06f};
+        flipped.gForce.trail = {Vec2{0.0f, 0.0f}, Vec2{0.16f, -0.06f}};
+        const std::vector<uint32_t> compactFlipped = capture(compositor.Render(flipped).main);
+        CHECK(regionEqual(compact, compactFlipped, w, 143, 28, 182, 92));
+
+        MainPanelRequest ms2Request = request;
+        ms2Request.accelerationUnit = AccelerationUnit::MetersPerSecondSquared;
+        const std::vector<uint32_t> compactMs2 = capture(compositor.Render(ms2Request).main);
+        CHECK_FALSE(regionEqual(compact, compactMs2, w, 130, 6, 182, 24));
+        CHECK_FALSE(regionEqual(compact, compactMs2, w, 143, 40, 182, 92));
+
+        request.gMeterSeparate = true;
+        const PanelFrames separated = compositor.Render(request);
+        REQUIRE(separated.gCard.Active());
+        for (int y = 6; y < 94; ++y) {
+            for (int x = 4; x < 108; ++x) {
+                if ((y < 18 || y >= 86) && (x < 18 || x >= 96)) continue;
+                CHECK(WindowPixel(separated.gCard, 14 + x, 14 + y) ==
+                    compact[static_cast<size_t>(14 + y) * w + (14 + 74 + x)]);
+            }
+        }
+    }
+}
+
+TEST_CASE("settings preview reflects theme, visibility, separation, display mode, and units") {
+    const Palette savedPal = g_pal;
+    const bool savedShowGMeter = g_showGMeter;
+    const bool savedSeparate = g_gmeterSeparate;
+    const GMeterDisplayMode savedMode = g_gmeterDisplayMode;
+    const bool savedUseMph = g_useMph;
+    const AccelerationUnit savedAccelUnit = g_accelerationUnit;
+    const int savedLanguage = g_language;
+    const UiText* savedTxt = g_txt;
+    const int savedOpen = g_menuOpen;
+    const int savedHot = g_menuHot;
+
+    CreateFonts();
+    g_menuOpen = -1;
+    g_menuHot = kHitNone;
+    g_language = 0;
+    g_txt = &kTexts[0];
+
+    TelemetrySnapshot snapshot;
+    snapshot.speedLimitMps = 25.0f;
+
+    auto capturePreview = [&]() {
+        RenderMenu(snapshot);
+        REQUIRE(g_menuCanvas.pixels != nullptr);
+        std::vector<uint32_t> out;
+        out.reserve(static_cast<size_t>(kMenuColumnWidth) * (kMenuTileBottom - kMenuTileTop));
+        for (int y = kMenuTileTop + 2; y < kMenuTileBottom - 2; ++y) {
+            for (int x = kMenuRightX + 2; x < kMenuRightX + kMenuColumnWidth - 2; ++x) {
+                out.push_back(g_menuCanvas.pixels[static_cast<size_t>(y) * kOpacityMenuWidth + x]);
+            }
+        }
+        return out;
+    };
+
+    g_pal = kDarkPalette;
+    g_showGMeter = true;
+    g_gmeterSeparate = false;
+    g_gmeterDisplayMode = GMeterDisplayMode::Classic;
+    g_useMph = false;
+    g_accelerationUnit = AccelerationUnit::G;
+    const std::vector<uint32_t> base = capturePreview();
+
+    g_pal = kLightPalette;
+    const std::vector<uint32_t> light = capturePreview();
+    CHECK(light != base);
+
+    g_pal = kDarkPalette;
+    g_gmeterDisplayMode = GMeterDisplayMode::Compact;
+    const std::vector<uint32_t> compact = capturePreview();
+    CHECK(compact != base);
+
+    g_accelerationUnit = AccelerationUnit::MetersPerSecondSquared;
+    const std::vector<uint32_t> ms2 = capturePreview();
+    CHECK(ms2 != compact);
+
+    g_useMph = true;
+    const std::vector<uint32_t> mph = capturePreview();
+    CHECK(mph != ms2);
+
+    g_gmeterSeparate = true;
+    const std::vector<uint32_t> separated = capturePreview();
+    CHECK(separated != mph);
+
+    g_showGMeter = false;
+    const std::vector<uint32_t> hidden = capturePreview();
+    CHECK(hidden != separated);
+
+    DestroyCanvas(g_menuCanvas);
+    DestroyFonts();
+
+    g_pal = savedPal;
+    g_showGMeter = savedShowGMeter;
+    g_gmeterSeparate = savedSeparate;
+    g_gmeterDisplayMode = savedMode;
+    g_useMph = savedUseMph;
+    g_accelerationUnit = savedAccelUnit;
+    g_language = savedLanguage;
+    g_txt = savedTxt;
+    g_menuOpen = savedOpen;
+    g_menuHot = savedHot;
+}
+
 TEST_CASE("acceleration unit preference round-trips and defaults to g") {
     wchar_t tempDir[MAX_PATH]{};
     REQUIRE(GetTempPathW(MAX_PATH, tempDir) > 0);
@@ -1645,8 +1885,31 @@ TEST_CASE("acceleration unit preference round-trips and defaults to g") {
     DeleteFileW(iniPath.c_str());
 }
 
+TEST_CASE("g meter display mode preference round-trips and defaults to classic") {
+    wchar_t tempDir[MAX_PATH]{};
+    REQUIRE(GetTempPathW(MAX_PATH, tempDir) > 0);
+    const std::wstring iniPath = std::wstring(tempDir) + L"HaulETA_test_gmeter_display.ini";
+    DeleteFileW(iniPath.c_str());
+
+    CHECK(LoadGMeterDisplayModeFrom(iniPath.c_str()) == GMeterDisplayMode::Classic);
+
+    WritePrivateProfileStringW(L"layout", L"gmeter_display", L"unknown", iniPath.c_str());
+    CHECK(LoadGMeterDisplayModeFrom(iniPath.c_str()) == GMeterDisplayMode::Classic);
+
+    SaveGMeterDisplayModeTo(iniPath.c_str(), GMeterDisplayMode::Compact);
+    CHECK(LoadGMeterDisplayModeFrom(iniPath.c_str()) == GMeterDisplayMode::Compact);
+
+    SaveGMeterDisplayModeTo(iniPath.c_str(), GMeterDisplayMode::Detailed);
+    CHECK(LoadGMeterDisplayModeFrom(iniPath.c_str()) == GMeterDisplayMode::Detailed);
+
+    SaveGMeterDisplayModeTo(iniPath.c_str(), GMeterDisplayMode::Classic);
+    CHECK(LoadGMeterDisplayModeFrom(iniPath.c_str()) == GMeterDisplayMode::Classic);
+
+    DeleteFileW(iniPath.c_str());
+}
+
 TEST_CASE("acceleration unit menu field exposes two options in every language") {
-    CHECK(kFieldCount == 4);
+    CHECK(kFieldCount == 5);
     CHECK(MenuOptionCount(kFieldAccelerationUnits) == 2);
 
     const UiText* savedTxt = g_txt;
@@ -1671,6 +1934,65 @@ TEST_CASE("acceleration unit menu field exposes two options in every language") 
 
     g_txt = savedTxt;
     g_accelerationUnit = savedAccelerationUnit;
+}
+
+TEST_CASE("g meter display menu field exposes three options in every language and disables when hidden") {
+    CHECK(MenuOptionCount(kFieldGMeterDisplay) == 3);
+
+    const UiText* savedTxt = g_txt;
+    const GMeterDisplayMode savedMode = g_gmeterDisplayMode;
+    const bool savedShowGMeter = g_showGMeter;
+    const int savedOpen = g_menuOpen;
+
+    for (int i = 0; i < kLanguageCount; ++i) {
+        g_txt = &kTexts[i];
+        CHECK(MenuFieldLabel(kFieldGMeterDisplay) != nullptr);
+        CHECK(std::wstring(MenuFieldLabel(kFieldGMeterDisplay)).size() > 0);
+        const std::wstring opt0 = MenuOptionText(kFieldGMeterDisplay, 0);
+        const std::wstring opt1 = MenuOptionText(kFieldGMeterDisplay, 1);
+        const std::wstring opt2 = MenuOptionText(kFieldGMeterDisplay, 2);
+        CHECK(opt0.size() > 0);
+        CHECK(opt1.size() > 0);
+        CHECK(opt2.size() > 0);
+        CHECK(opt0 != opt1);
+        CHECK(opt1 != opt2);
+        CHECK(opt0 != opt2);
+    }
+
+    g_gmeterDisplayMode = GMeterDisplayMode::Classic;
+    CHECK(MenuSelected(kFieldGMeterDisplay) == 0);
+    g_gmeterDisplayMode = GMeterDisplayMode::Compact;
+    CHECK(MenuSelected(kFieldGMeterDisplay) == 1);
+    g_gmeterDisplayMode = GMeterDisplayMode::Detailed;
+    CHECK(MenuSelected(kFieldGMeterDisplay) == 2);
+
+    const RECT showRect = MenuCheckRect(kCheckShowG);
+    const RECT fieldRect = MenuFieldRect(kFieldGMeterDisplay);
+    const RECT separateRect = MenuCheckRect(kCheckSeparateG);
+    CHECK(fieldRect.left == kMenuRightX);
+    CHECK(fieldRect.top > showRect.bottom);
+    CHECK(fieldRect.bottom < separateRect.top);
+
+    const int cx = (fieldRect.left + fieldRect.right) / 2;
+    const int cy = (fieldRect.top + fieldRect.bottom) / 2;
+
+    g_menuOpen = -1;
+    g_showGMeter = true;
+    CHECK(MenuFieldEnabled(kFieldGMeterDisplay));
+    CHECK(MenuHitTest(cx, cy) == kHitField + kFieldGMeterDisplay);
+
+    g_showGMeter = false;
+    CHECK_FALSE(MenuFieldEnabled(kFieldGMeterDisplay));
+    CHECK(MenuHitTest(cx, cy) == kHitNone);
+
+    const RECT optRect = MenuOptionRect(kFieldGMeterDisplay, 0);
+    g_menuOpen = kFieldGMeterDisplay;
+    CHECK(MenuHitTest((optRect.left + optRect.right) / 2, (optRect.top + optRect.bottom) / 2) == kHitNone);
+
+    g_txt = savedTxt;
+    g_gmeterDisplayMode = savedMode;
+    g_showGMeter = savedShowGMeter;
+    g_menuOpen = savedOpen;
 }
 
 TEST_CASE("combined main panel has no vertical divider while preserving the g meter card") {
