@@ -11,7 +11,9 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <cwchar>
+#include <functional>
 #include <optional>
 #include <string>
 #include <mutex>
@@ -138,6 +140,11 @@ struct TelemetrySnapshot {
     std::optional<float> speedLimitMps;
     std::optional<Vec2> acceleration;
     bool driverActive = false;
+    bool leftBlinker = false;
+    bool rightBlinker = false;
+    bool parkingLights = false;
+    bool lowBeam = false;
+    bool highBeam = false;
 };
 
 class VehicleBodyAcceleration {
@@ -167,6 +174,7 @@ struct ScsApi {
 
 class Telemetry {
 public:
+    explicit Telemetry(std::function<void()> onLampsChanged = {});
     bool Register(const ScsApi& api);
     TelemetrySnapshot Read() const;
     void Reset();
@@ -185,7 +193,10 @@ private:
         const scs_context_t context);
     static void SCSAPIFUNC StoreFrameEnd(const scs_event_t event, const void* eventInfo,
         const scs_context_t context);
+    static void SCSAPIFUNC StoreLamp(const scs_string_t name, const scs_u32_t index,
+        const scs_value_t* value, const scs_context_t context);
 
+    void SetLamp(const char* name, bool lit);
     void SetDriverActive(bool active);
     void PublishSpeedLimit(std::optional<float> speedLimitMps);
     void BeginMotionFrame(scs_timestamp_t physicsMicroseconds, bool timerRestart);
@@ -194,6 +205,7 @@ private:
     void EndMotionFrame();
 
     mutable std::mutex mutex;
+    std::function<void()> onLampsChanged;
     TelemetrySnapshot snapshot;
     VehicleBodyAcceleration vehicleBodyAcceleration;
     MotionFrame pendingFrame;
@@ -346,12 +358,6 @@ constexpr int kDefaultTransparency = 4;
 constexpr int kOpacityMenuWidth = 760;
 constexpr int kOpacityMenuHeight = 620;
 constexpr double kPi = 3.14159265358979323846;
-
-std::atomic<bool> g_leftBlinkerLit{false};
-std::atomic<bool> g_rightBlinkerLit{false};
-std::atomic<bool> g_parkingLights{false};
-std::atomic<bool> g_lowBeam{false};
-std::atomic<bool> g_highBeam{false};
 
 std::atomic<bool> g_running{false};
 std::atomic<bool> g_onFoot{false};
@@ -506,28 +512,17 @@ struct ChannelRegistration {
     const char* failureMessage;
 };
 
-Telemetry g_telemetry;
-
 template <typename T, typename Convert>
 std::optional<T> ReadOptional(const scs_value_t* value, scs_value_type_t type, Convert convert) {
     if (!value || value->type != type) return std::nullopt;
     return std::optional<T>{convert(*value)};
 }
 
-void StoreLamp(const scs_string_t, const scs_u32_t, const scs_value_t* value, const scs_context_t context) {
-    auto* state = static_cast<std::atomic<bool>*>(context);
-    if (!state) return;
-    const bool on = value && value->type == SCS_VALUE_TYPE_bool && value->value_bool.value != 0;
-    if (state->exchange(on) == on) return;
+void WakeGlowAnimation() {
     if (HWND window = g_window.load()) PostMessageW(window, kGlowMessage, 0, 0);
 }
 
-void StoreBlinker(const scs_string_t, const scs_u32_t, const scs_value_t* value, const scs_context_t context) {
-    const bool lit = value && value->type == SCS_VALUE_TYPE_bool && value->value_bool.value != 0;
-    auto& state = context ? g_rightBlinkerLit : g_leftBlinkerLit;
-    if (state.exchange(lit) == lit) return;
-    if (HWND window = g_window.load()) PostMessageW(window, kGlowMessage, 0, 0);
-}
+Telemetry g_telemetry(WakeGlowAnimation);
 
 bool FontInstalled(const wchar_t* face) {
     LOGFONTW query{};
@@ -904,19 +899,20 @@ double GlowLevelAt(const Surface& s, int windowX) {
     return std::max(g_glowLeft * s.leftSide[windowX], g_glowRight * s.rightSide[windowX]);
 }
 
-void LightTargets(double& white, double& blue) {
+void LightTargets(const TelemetrySnapshot& snapshot, double& white, double& blue) {
     white = 0.0;
     blue = 0.0;
-    if (g_highBeam.load()) blue = kHighBeamGlow;
-    else if (g_lowBeam.load()) white = kLowBeamGlow;
-    else if (g_parkingLights.load()) white = kParkingGlow;
+    if (snapshot.highBeam) blue = kHighBeamGlow;
+    else if (snapshot.lowBeam) white = kLowBeamGlow;
+    else if (snapshot.parkingLights) white = kParkingGlow;
 }
 
 bool GlowSettled() {
+    const TelemetrySnapshot snapshot = g_telemetry.Read();
     double white = 0.0, blue = 0.0;
-    LightTargets(white, blue);
-    return g_glowLeft == (g_leftBlinkerLit.load() ? 1.0 : 0.0) &&
-        g_glowRight == (g_rightBlinkerLit.load() ? 1.0 : 0.0) &&
+    LightTargets(snapshot, white, blue);
+    return g_glowLeft == (snapshot.leftBlinker ? 1.0 : 0.0) &&
+        g_glowRight == (snapshot.rightBlinker ? 1.0 : 0.0) &&
         g_lightWhite == white && g_lightBlue == blue;
 }
 
@@ -929,12 +925,13 @@ bool UpdateGlow() {
         else if (level > target) level = std::max(target, level - dt / fall);
         return level == target;
     };
+    const TelemetrySnapshot snapshot = g_telemetry.Read();
     double white = 0.0, blue = 0.0;
-    LightTargets(white, blue);
+    LightTargets(snapshot, white, blue);
     const bool whiteSettled = step(g_lightWhite, white, kLightRiseSeconds, kLightFallSeconds);
     const bool blueSettled = step(g_lightBlue, blue, kLightRiseSeconds, kLightFallSeconds);
-    const bool leftSettled = step(g_glowLeft, g_leftBlinkerLit.load() ? 1.0 : 0.0, kGlowRiseSeconds, kGlowFallSeconds);
-    const bool rightSettled = step(g_glowRight, g_rightBlinkerLit.load() ? 1.0 : 0.0, kGlowRiseSeconds, kGlowFallSeconds);
+    const bool leftSettled = step(g_glowLeft, snapshot.leftBlinker ? 1.0 : 0.0, kGlowRiseSeconds, kGlowFallSeconds);
+    const bool rightSettled = step(g_glowRight, snapshot.rightBlinker ? 1.0 : 0.0, kGlowRiseSeconds, kGlowFallSeconds);
     return whiteSettled && blueSettled && leftSettled && rightSettled;
 }
 
@@ -2147,6 +2144,8 @@ void VehicleBodyAcceleration::Reset() {
     previous.reset();
 }
 
+Telemetry::Telemetry(std::function<void()> lampsChanged) : onLampsChanged(std::move(lampsChanged)) {}
+
 bool Telemetry::Register(const ScsApi& api) {
     if (!api.registerForChannel || !api.registerForEvent) return false;
     const ChannelRegistration channels[] = {
@@ -2160,6 +2159,8 @@ bool Telemetry::Register(const ScsApi& api) {
             StoreMotionPlacement, "HaulETA: placement channel is unavailable; the G-meter will show no values."},
     };
     bool registered = true;
+    bool blinkerFailed = false;
+    bool headLampFailed = false;
     for (const ChannelRegistration& channel : channels) {
         if (api.registerForChannel(channel.name, channel.index, channel.type, channel.flags,
                 channel.callback, this) != SCS_RESULT_ok) {
@@ -2167,6 +2168,23 @@ bool Telemetry::Register(const ScsApi& api) {
             if (api.log) api.log(SCS_LOG_TYPE_warning, channel.failureMessage);
         }
     }
+    for (const char* lamp : {SCS_TELEMETRY_TRUCK_CHANNEL_light_lblinker, SCS_TELEMETRY_TRUCK_CHANNEL_light_rblinker})
+        if (api.registerForChannel(lamp, SCS_U32_NIL, SCS_VALUE_TYPE_bool, SCS_TELEMETRY_CHANNEL_FLAG_none,
+                StoreLamp, this) != SCS_RESULT_ok) {
+            blinkerFailed = true;
+        }
+    for (const char* lamp : {SCS_TELEMETRY_TRUCK_CHANNEL_light_parking, SCS_TELEMETRY_TRUCK_CHANNEL_light_low_beam,
+             SCS_TELEMETRY_TRUCK_CHANNEL_light_high_beam})
+        if (api.registerForChannel(lamp, SCS_U32_NIL, SCS_VALUE_TYPE_bool, SCS_TELEMETRY_CHANNEL_FLAG_none,
+                StoreLamp, this) != SCS_RESULT_ok) {
+            headLampFailed = true;
+        }
+    if (blinkerFailed && api.log)
+        api.log(SCS_LOG_TYPE_warning,
+            "HaulETA: blinker lamp channels are unavailable; the panel edge will not light up with the indicators.");
+    if (headLampFailed && api.log)
+        api.log(SCS_LOG_TYPE_warning,
+            "HaulETA: head lamp channels are unavailable; the frame will not light up with the headlights.");
     if (api.registerForEvent(SCS_TELEMETRY_EVENT_started, StoreDrivingState, this) != SCS_RESULT_ok ||
         api.registerForEvent(SCS_TELEMETRY_EVENT_paused, StoreDrivingState, this) != SCS_RESULT_ok) {
         if (api.log)
@@ -2235,9 +2253,32 @@ void SCSAPIFUNC Telemetry::StoreFrameEnd(const scs_event_t, const void*, const s
     owner->EndMotionFrame();
 }
 
+void SCSAPIFUNC Telemetry::StoreLamp(const scs_string_t name, const scs_u32_t, const scs_value_t* value, const scs_context_t context) {
+    Telemetry* owner = Owner(context);
+    if (!owner || !name) return;
+    owner->SetLamp(name, value && value->type == SCS_VALUE_TYPE_bool && value->value_bool.value != 0);
+}
+
 TelemetrySnapshot Telemetry::Read() const {
     std::lock_guard<std::mutex> lock(mutex);
     return snapshot;
+}
+
+void Telemetry::SetLamp(const char* name, bool lit) {
+    bool changed = false;
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        bool* field = nullptr;
+        if (std::strcmp(name, SCS_TELEMETRY_TRUCK_CHANNEL_light_lblinker) == 0) field = &snapshot.leftBlinker;
+        else if (std::strcmp(name, SCS_TELEMETRY_TRUCK_CHANNEL_light_rblinker) == 0) field = &snapshot.rightBlinker;
+        else if (std::strcmp(name, SCS_TELEMETRY_TRUCK_CHANNEL_light_parking) == 0) field = &snapshot.parkingLights;
+        else if (std::strcmp(name, SCS_TELEMETRY_TRUCK_CHANNEL_light_low_beam) == 0) field = &snapshot.lowBeam;
+        else if (std::strcmp(name, SCS_TELEMETRY_TRUCK_CHANNEL_light_high_beam) == 0) field = &snapshot.highBeam;
+        if (!field) return;
+        changed = *field != lit;
+        *field = lit;
+    }
+    if (changed && onLampsChanged) onLampsChanged();
 }
 
 void Telemetry::SetDriverActive(bool active) {
@@ -2299,20 +2340,6 @@ extern "C" __declspec(dllexport) SCSAPI_RESULT scs_telemetry_init(
 
     g_telemetry.Register({p->register_for_channel, p->register_for_event, p->common.log});
 
-    static int rightSide = 1;
-    if (p->register_for_channel(SCS_TELEMETRY_TRUCK_CHANNEL_light_lblinker, SCS_U32_NIL, SCS_VALUE_TYPE_bool,
-            SCS_TELEMETRY_CHANNEL_FLAG_none, StoreBlinker, nullptr) != SCS_RESULT_ok ||
-        p->register_for_channel(SCS_TELEMETRY_TRUCK_CHANNEL_light_rblinker, SCS_U32_NIL, SCS_VALUE_TYPE_bool,
-            SCS_TELEMETRY_CHANNEL_FLAG_none, StoreBlinker, &rightSide) != SCS_RESULT_ok)
-        LogWarning("HaulETA: blinker lamp channels are unavailable; the panel edge will not light up with the indicators.");
-    if (p->register_for_channel(SCS_TELEMETRY_TRUCK_CHANNEL_light_parking, SCS_U32_NIL, SCS_VALUE_TYPE_bool,
-            SCS_TELEMETRY_CHANNEL_FLAG_none, StoreLamp, &g_parkingLights) != SCS_RESULT_ok ||
-        p->register_for_channel(SCS_TELEMETRY_TRUCK_CHANNEL_light_low_beam, SCS_U32_NIL, SCS_VALUE_TYPE_bool,
-            SCS_TELEMETRY_CHANNEL_FLAG_none, StoreLamp, &g_lowBeam) != SCS_RESULT_ok ||
-        p->register_for_channel(SCS_TELEMETRY_TRUCK_CHANNEL_light_high_beam, SCS_U32_NIL, SCS_VALUE_TYPE_bool,
-            SCS_TELEMETRY_CHANNEL_FLAG_none, StoreLamp, &g_highBeam) != SCS_RESULT_ok)
-        LogWarning("HaulETA: head lamp channels are unavailable; the frame will not light up with the headlights.");
-
     g_running = true;
     if (!g_windowThread.joinable()) g_windowThread = std::thread(WindowMain);
     return SCS_RESULT_ok;
@@ -2322,10 +2349,5 @@ extern "C" __declspec(dllexport) SCSAPI_VOID scs_telemetry_shutdown(void) {
     StopWindow();
     g_log = nullptr;
     g_onFoot = false;
-    g_leftBlinkerLit = false;
-    g_rightBlinkerLit = false;
-    g_parkingLights = false;
-    g_lowBeam = false;
-    g_highBeam = false;
     g_telemetry.Reset();
 }

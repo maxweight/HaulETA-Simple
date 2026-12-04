@@ -34,6 +34,7 @@ struct FakeScsApi {
     std::vector<ChannelCall> channels;
     std::vector<EventCall> events;
     std::vector<std::string> logLines;
+    std::vector<std::string> rejectNames;
     bool rejectChannels = false;
     bool rejectEvents = false;
 
@@ -46,7 +47,6 @@ struct FakeScsApi {
             if (channel.name == name) return &channel;
         return nullptr;
     }
-
     const EventCall* FindEvent(scs_event_t event) const {
         for (const EventCall& entry : events)
             if (entry.event == event) return &entry;
@@ -59,6 +59,8 @@ SCSAPI_RESULT SCSAPIFUNC FakeRegisterForChannel(const scs_string_t name, const s
     const scs_context_t context) {
     if (!g_fakeApi) return SCS_RESULT_generic_error;
     g_fakeApi->channels.push_back(ChannelCall{name, index, type, flags, callback, context});
+    for (const std::string& rejected : g_fakeApi->rejectNames)
+        if (rejected == name) return SCS_RESULT_not_found;
     return g_fakeApi->rejectChannels ? SCS_RESULT_not_found : SCS_RESULT_ok;
 }
 
@@ -107,6 +109,40 @@ bool ArrangeMotion(FakeScsApi& fake, Telemetry& telemetry) {
     g_fakeApi = &fake;
     return telemetry.Register(fake.Value());
 }
+
+scs_value_t BoolValue(bool value) {
+    scs_value_t result{};
+    result.type = SCS_VALUE_TYPE_bool;
+    result.value_bool.value = value ? 1 : 0;
+    return result;
+}
+
+struct LampChannel {
+    const char* name;
+    bool TelemetrySnapshot::*field;
+};
+
+const LampChannel kLampChannels[] = {
+    {"truck.light.lblinker", &TelemetrySnapshot::leftBlinker},
+    {"truck.light.rblinker", &TelemetrySnapshot::rightBlinker},
+    {"truck.light.parking", &TelemetrySnapshot::parkingLights},
+    {"truck.light.beam.low", &TelemetrySnapshot::lowBeam},
+    {"truck.light.beam.high", &TelemetrySnapshot::highBeam},
+};
+
+struct LampObserver {
+    int calls = 0;
+    bool readInsideCallback = false;
+    TelemetrySnapshot observedInsideCallback;
+    Telemetry* telemetry = nullptr;
+
+    void operator()() {
+        ++calls;
+        if (!telemetry) return;
+        observedInsideCallback = telemetry->Read();
+        readInsideCallback = true;
+    }
+};
 
 struct MotionStep {
     scs_timestamp_t physicsMicroseconds = 0;
@@ -226,7 +262,7 @@ TEST_CASE("registration") {
     g_fakeApi = &fake;
     Telemetry telemetry;
     REQUIRE(telemetry.Register(fake.Value()));
-    REQUIRE(fake.channels.size() == 3);
+    REQUIRE(fake.channels.size() == 8);
 
     CHECK(fake.channels[0].name == "truck.navigation.speed.limit");
     CHECK(fake.channels[0].index == SCS_U32_NIL);
@@ -254,7 +290,7 @@ TEST_CASE("registration binds the owning instance as the callback context") {
     g_fakeApi = &fake;
     Telemetry telemetry;
     REQUIRE(telemetry.Register(fake.Value()));
-    REQUIRE(fake.channels.size() == 3);
+    REQUIRE(fake.channels.size() == 8);
     for (const ChannelCall& channel : fake.channels) CHECK(channel.context == &telemetry);
     REQUIRE(fake.events.size() == 4);
     for (const EventCall& entry : fake.events) CHECK(entry.context == &telemetry);
@@ -419,14 +455,227 @@ TEST_CASE("driver active") {
     CHECK_FALSE(telemetry.Read().driverActive);
 }
 
+TEST_CASE("lamp channels reach the snapshot") {
+    FakeScsApi fake;
+    g_fakeApi = &fake;
+    Telemetry telemetry;
+    REQUIRE(telemetry.Register(fake.Value()));
+
+    for (const LampChannel& lamp : kLampChannels) {
+        CAPTURE(lamp.name);
+        const ChannelCall* channel = fake.FindChannel(lamp.name);
+        REQUIRE(channel != nullptr);
+        CHECK(channel->index == SCS_U32_NIL);
+        CHECK(channel->type == SCS_VALUE_TYPE_bool);
+        CHECK(channel->context == &telemetry);
+        const scs_value_t on = BoolValue(true);
+        Publish(*channel, &on);
+        CHECK(telemetry.Read().*(lamp.field));
+        const scs_value_t off = BoolValue(false);
+        Publish(*channel, &off);
+        CHECK_FALSE(telemetry.Read().*(lamp.field));
+    }
+}
+
+TEST_CASE("an unreported lamp channel stays off") {
+    FakeScsApi fake;
+    g_fakeApi = &fake;
+    Telemetry telemetry;
+    REQUIRE(telemetry.Register(fake.Value()));
+
+    for (const LampChannel& lamp : kLampChannels) {
+        CAPTURE(lamp.name);
+        const ChannelCall* channel = fake.FindChannel(lamp.name);
+        REQUIRE(channel != nullptr);
+
+        SUBCASE("null value") {
+            Publish(*channel, nullptr);
+        }
+
+        SUBCASE("wrongly typed value") {
+            const scs_value_t mistyped = U32Value(1);
+            Publish(*channel, &mistyped);
+        }
+        CHECK_FALSE(telemetry.Read().*(lamp.field));
+    }
+}
+
+TEST_CASE("a lamp transition wakes the glow animation") {
+    FakeScsApi fake;
+    g_fakeApi = &fake;
+    LampObserver observer;
+    Telemetry telemetry([&observer] { observer(); });
+    observer.telemetry = &telemetry;
+    REQUIRE(telemetry.Register(fake.Value()));
+
+    for (const LampChannel& lamp : kLampChannels) {
+        CAPTURE(lamp.name);
+        const ChannelCall* channel = fake.FindChannel(lamp.name);
+        REQUIRE(channel != nullptr);
+        const int before = observer.calls;
+        const scs_value_t on = BoolValue(true);
+        Publish(*channel, &on);
+        CHECK(observer.calls == before + 1);
+        const scs_value_t off = BoolValue(false);
+        Publish(*channel, &off);
+        CHECK(observer.calls == before + 2);
+    }
+}
+
+TEST_CASE("re-publishing the same lamp state stays silent") {
+    FakeScsApi fake;
+    g_fakeApi = &fake;
+    LampObserver observer;
+    Telemetry telemetry([&observer] { observer(); });
+    REQUIRE(telemetry.Register(fake.Value()));
+    const ChannelCall* channel = fake.FindChannel("truck.light.beam.high");
+    REQUIRE(channel != nullptr);
+
+    const scs_value_t on = BoolValue(true);
+    Publish(*channel, &on);
+    REQUIRE(observer.calls == 1);
+
+    Publish(*channel, &on);
+    CHECK(observer.calls == 1);
+
+    Publish(*channel, nullptr);
+    CHECK(observer.calls == 2);
+    Publish(*channel, nullptr);
+    CHECK(observer.calls == 2);
+
+    const scs_value_t mistyped = U32Value(1);
+    Publish(*channel, &mistyped);
+    CHECK(observer.calls == 2);
+
+    const scs_value_t off = BoolValue(false);
+    Publish(*channel, &off);
+    CHECK(observer.calls == 2);
+}
+
+TEST_CASE("resetting the lamps does not wake the glow animation") {
+    FakeScsApi fake;
+    g_fakeApi = &fake;
+    LampObserver observer;
+    Telemetry telemetry([&observer] { observer(); });
+    REQUIRE(telemetry.Register(fake.Value()));
+    const ChannelCall* channel = fake.FindChannel("truck.light.parking");
+    REQUIRE(channel != nullptr);
+    const scs_value_t on = BoolValue(true);
+    Publish(*channel, &on);
+    REQUIRE(observer.calls == 1);
+    REQUIRE(telemetry.Read().parkingLights);
+
+    telemetry.Reset();
+
+    CHECK(observer.calls == 1);
+    CHECK_FALSE(telemetry.Read().parkingLights);
+}
+
+TEST_CASE("reset clears every lamp without waking the glow animation") {
+    FakeScsApi fake;
+    g_fakeApi = &fake;
+    LampObserver observer;
+    Telemetry telemetry([&observer] { observer(); });
+    REQUIRE(telemetry.Register(fake.Value()));
+    const scs_value_t on = BoolValue(true);
+    for (const LampChannel& lamp : kLampChannels) {
+        const ChannelCall* channel = fake.FindChannel(lamp.name);
+        REQUIRE(channel != nullptr);
+        Publish(*channel, &on);
+    }
+    const int wakeups = observer.calls;
+    REQUIRE(wakeups == 5);
+
+    telemetry.Reset();
+
+    const TelemetrySnapshot snapshot = telemetry.Read();
+    CHECK_FALSE(snapshot.leftBlinker);
+    CHECK_FALSE(snapshot.rightBlinker);
+    CHECK_FALSE(snapshot.parkingLights);
+    CHECK_FALSE(snapshot.lowBeam);
+    CHECK_FALSE(snapshot.highBeam);
+    CHECK(observer.calls == wakeups);
+}
+
+TEST_CASE("the lamp callback can read the snapshot without deadlocking") {
+    FakeScsApi fake;
+    g_fakeApi = &fake;
+    LampObserver observer;
+    Telemetry telemetry([&observer] { observer(); });
+    observer.telemetry = &telemetry;
+    REQUIRE(telemetry.Register(fake.Value()));
+    const ChannelCall* channel = fake.FindChannel("truck.light.lblinker");
+    REQUIRE(channel != nullptr);
+
+    const scs_value_t on = BoolValue(true);
+    Publish(*channel, &on);
+
+    REQUIRE(observer.readInsideCallback);
+    CHECK(observer.observedInsideCallback.leftBlinker);
+}
+
+TEST_CASE("a telemetry without a lamp observer tolerates lamp updates") {
+    FakeScsApi fake;
+    g_fakeApi = &fake;
+    Telemetry telemetry;
+    REQUIRE(telemetry.Register(fake.Value()));
+    const ChannelCall* channel = fake.FindChannel("truck.light.rblinker");
+    REQUIRE(channel != nullptr);
+
+    const scs_value_t on = BoolValue(true);
+    Publish(*channel, &on);
+    CHECK(telemetry.Read().rightBlinker);
+}
+
+TEST_CASE("a failed blinker channel logs one grouped warning") {
+    for (const char* rejected : {"truck.light.lblinker", "truck.light.rblinker"}) {
+        CAPTURE(rejected);
+        FakeScsApi fake;
+        fake.rejectNames = {rejected};
+        g_fakeApi = &fake;
+        Telemetry telemetry;
+
+        CHECK(telemetry.Register(fake.Value()));
+        REQUIRE(fake.logLines.size() == 1);
+        CHECK(fake.logLines[0] == "HaulETA: blinker lamp channels are unavailable; the panel edge will not light up with the indicators.");
+    }
+}
+
+TEST_CASE("a failed head lamp channel logs one grouped warning") {
+    for (const char* rejected : {"truck.light.parking", "truck.light.beam.low", "truck.light.beam.high"}) {
+        CAPTURE(rejected);
+        FakeScsApi fake;
+        fake.rejectNames = {rejected};
+        g_fakeApi = &fake;
+        Telemetry telemetry;
+
+        CHECK(telemetry.Register(fake.Value()));
+        REQUIRE(fake.logLines.size() == 1);
+        CHECK(fake.logLines[0] == "HaulETA: head lamp channels are unavailable; the frame will not light up with the headlights.");
+    }
+}
+
+TEST_CASE("every failed head lamp channel still logs one grouped warning") {
+    FakeScsApi fake;
+    fake.rejectNames = {"truck.light.parking", "truck.light.beam.low", "truck.light.beam.high"};
+    g_fakeApi = &fake;
+    Telemetry telemetry;
+
+    CHECK(telemetry.Register(fake.Value()));
+    REQUIRE(fake.logLines.size() == 1);
+    CHECK(fake.logLines[0] == "HaulETA: head lamp channels are unavailable; the frame will not light up with the headlights.");
+}
+
 TEST_CASE("registration failure") {
     FakeScsApi fake;
     Telemetry telemetry;
     fake.rejectChannels = true;
     g_fakeApi = &fake;
     CHECK_FALSE(telemetry.Register(fake.Value()));
-    CHECK(fake.logLines.size() == 3);
+    CHECK(fake.logLines.size() == 5);
     for (const std::string& line : fake.logLines) CHECK(line.find("unavailable") != std::string::npos);
+    CHECK(fake.logLines[3] == "HaulETA: blinker lamp channels are unavailable; the panel edge will not light up with the indicators.");
+    CHECK(fake.logLines[4] == "HaulETA: head lamp channels are unavailable; the frame will not light up with the headlights.");
 }
 
 TEST_CASE("g meter jumps on a zero interval") {
