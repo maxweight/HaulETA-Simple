@@ -732,16 +732,22 @@ TEST_CASE("a sustained turn sampled in body axes reports a steady reading") {
 }
 
 TEST_CASE("the panel is as wide as the readings it holds") {
-    const PlacementFlagsScope guard;
+    const bool showGMeterBefore = g_showGMeter;
+    const bool separateBefore = g_gmeterSeparate;
+    {
+        const PlacementFlagsScope guard;
 
-    g_showGMeter = true;
-    g_gmeterSeparate = false;
-    CHECK(MainPanelWidth() == 188);
+        g_showGMeter = true;
+        g_gmeterSeparate = false;
+        CHECK(MainPanelWidth() == 188);
 
-    g_gmeterSeparate = true;
-    CHECK(MainPanelWidth() == 72);
+        g_gmeterSeparate = true;
+        CHECK(MainPanelWidth() == 72);
 
-    g_gmeterSeparate = false;
-    g_showGMeter = false;
-    CHECK(MainPanelWidth() == 72);
+        g_gmeterSeparate = false;
+        g_showGMeter = false;
+        CHECK(MainPanelWidth() == 72);
+    }
+    CHECK(g_showGMeter == showGMeterBefore);
+    CHECK(g_gmeterSeparate == separateBefore);
 }

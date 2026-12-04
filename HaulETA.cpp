@@ -195,7 +195,6 @@ constexpr int kPanelHeight = 104;
 constexpr double kPanelRadius = 18.0;
 constexpr int kDividerTop = 12;
 constexpr int kDividerBottom = kPanelHeight - 12;
-constexpr int kDividerX = kSpeedColumnWidth;
 
 constexpr int kSpeedSignX = 12;
 constexpr int kSpeedSignY = 16;
@@ -203,7 +202,7 @@ constexpr int kSpeedSignSize = 48;
 
 constexpr int kGBezelRadius = 31;
 constexpr double kGFaceRadius = 28.0;
-constexpr int kGCenterX = kDividerX + 6 + kGBezelRadius;
+constexpr int kGCenterX = kSpeedColumnWidth + 6 + kGBezelRadius;
 constexpr int kGCenterY = 61;
 constexpr int kGTextLeft = kGCenterX + kGBezelRadius + 3;
 constexpr double kGFullScale = 0.5;
@@ -212,7 +211,7 @@ constexpr double kGComfortCaution = 0.30;
 constexpr UINT_PTR kGMeterTimerId = 3;
 constexpr UINT kGMeterIntervalMs = 50;
 
-constexpr int kGCardLeft = kDividerX + 2;
+constexpr int kGCardLeft = kSpeedColumnWidth + 2;
 constexpr int kGCardWidth = kGMeterColumnWidth - 2;
 constexpr int kCardGap = 24;
 
@@ -907,7 +906,7 @@ void BuildSurface(Surface& s, int width, int height) {
 }
 
 int MainPanelWidth() {
-    return GMeterInPanel() ? kPanelWidth : kDividerX;
+    return GMeterInPanel() ? kPanelWidth : kSpeedColumnWidth;
 }
 
 void LoadPanelAssets() {
@@ -1096,7 +1095,7 @@ void DrawGMeterDial(HDC dc) {
     FillShape(cx - 1, cy - F, cx + 1, cy + F,
         [=](double px, double py) { return SdSegment(px, py, cx, cy - F + 3, cx, cy + F - 3, 0.5); }, Solid(g_pal.tick), 0.22);
 
-    DrawHeading(dc, g_fonts.label, g_txt->gForce, RECT{kDividerX + 2, 6, kPanelWidth - 6, 24}, DT_CENTER);
+    DrawHeading(dc, g_fonts.label, g_txt->gForce, RECT{kSpeedColumnWidth + 2, 6, kPanelWidth - 6, 24}, DT_CENTER);
     DrawHeading(dc, g_fonts.smallLabel, g_txt->peak, RECT{kGTextLeft, 62, kPanelWidth - 8, 76}, DT_LEFT);
 }
 
@@ -1144,7 +1143,7 @@ void DrawDividerAt(int x) {
 }
 
 void DrawDividers() {
-    DrawDividerAt(kDividerX);
+    DrawDividerAt(kSpeedColumnWidth);
 }
 
 void RenderPanel(const TelemetrySnapshot& snapshot) {
@@ -1453,7 +1452,7 @@ void RefreshOverlayState(bool force = false) {
 
     const int cardY = mainY - kPanelHeight - kCardGap;
     PlaceWindow(g_gWindow, g_gSurface,
-        g_gPosition.saved ? g_gPosition.x : mainX + kPanelWidth - kGCardWidth,
+        g_gPosition.saved ? g_gPosition.x : mainX + kGCardLeft,
         g_gPosition.saved ? g_gPosition.y : cardY, place, show && GMeterCardShown(), left, top, clientWidth, clientHeight);
 }
 
@@ -1679,9 +1678,8 @@ void RenderMenu(const TelemetrySnapshot& snapshot) {
         }
     }
 
-    constexpr int tileW = kMenuPreviewCardWidth;
-    MenuBox(RECT{kMenuRightX, kMenuTileTop, kMenuRightX + tileW, kMenuTileBottom}, 10, kMenuLine, kMenuField);
-    const double ringX = kMenuRightX + tileW / 2.0, ringY = kMenuTileTop + 38.0;
+    MenuBox(RECT{kMenuRightX, kMenuTileTop, kMenuRightX + kMenuPreviewCardWidth, kMenuTileBottom}, 10, kMenuLine, kMenuField);
+    const double ringX = kMenuRightX + kMenuPreviewCardWidth / 2.0, ringY = kMenuTileTop + 38.0;
     FillShape(ringX - 26, ringY - 26, ringX + 26, ringY + 26,
         [=](double px, double py) { return std::abs(SdCircle(px, py, ringX, ringY, 21.0)) - 2.5; }, Solid(kMenuYellow));
 
@@ -1722,7 +1720,7 @@ void RenderMenu(const TelemetrySnapshot& snapshot) {
     if (hasLimit) _snwprintf_s(limitText, _countof(limitText), _TRUNCATE, L"%ld", limit);
     const int ix = static_cast<int>(ringX), iy = static_cast<int>(ringY);
     DrawTextIn(dc, limit >= 100 ? g_fonts.limitWide : g_fonts.limit, Ref(kMenuText), limitText, RECT{ix - 20, iy - 13, ix + 20, iy + 14}, DT_CENTER);
-    DrawTextIn(dc, g_fonts.menuHint, Ref(kMenuMuted), SpeedUnitText(), RECT{kMenuRightX, kMenuTileTop + 66, kMenuRightX + tileW, kMenuTileTop + 88}, DT_CENTER);
+    DrawTextIn(dc, g_fonts.menuHint, Ref(kMenuMuted), SpeedUnitText(), RECT{kMenuRightX, kMenuTileTop + 66, kMenuRightX + kMenuPreviewCardWidth, kMenuTileTop + 88}, DT_CENTER);
 
     DrawTextIn(dc, g_fonts.menuHint, Ref(kMenuMuted), g_txt->moveHint, RECT{kMenuPad, kMenuFooterTop + 14, done.left - 16, kMenuFooterTop + 58},
         DT_LEFT | DT_END_ELLIPSIS);
@@ -1759,9 +1757,8 @@ void RenderMenu(const TelemetrySnapshot& snapshot) {
     GdiFlush();
 }
 
-std::wstring WindowTitle(const wchar_t* section) {
-    if (!section) return kVersionTitle;
-    return std::wstring(kVersionTitle) + L" - " + section;
+std::wstring WindowTitle(const wchar_t* caption) {
+    return std::wstring(kVersionTitle) + L" - " + caption;
 }
 
 void ApplyLanguage(int language) {
