@@ -1519,6 +1519,7 @@ constexpr int kMenuSeparateRows = kCheckCount - kCheckSeparateG;
 constexpr int kMenuPreviewLabelY = kMenuSeparateTop + kMenuSeparateRows * kMenuCheckStep + kMenuSectionGap;
 constexpr int kMenuTileTop = kMenuPreviewLabelY + 28;
 constexpr int kMenuTileBottom = kMenuTileTop + 96;
+constexpr int kMenuPreviewCardWidth = 120;
 constexpr int kHitNone = -1, kHitClose = 0, kHitSlider = 1, kHitDone = 2, kHitList = 3;
 constexpr int kHitField = 10, kHitCheck = 20, kHitOption = 100;
 
@@ -1682,7 +1683,7 @@ void RenderMenu(const TelemetrySnapshot& snapshot) {
         }
     }
 
-    constexpr int tileW = kMenuColumnWidth;
+    constexpr int tileW = kMenuPreviewCardWidth;
     MenuBox(RECT{kMenuRightX, kMenuTileTop, kMenuRightX + tileW, kMenuTileBottom}, 10, kMenuLine, kMenuField);
     const double ringX = kMenuRightX + tileW / 2.0, ringY = kMenuTileTop + 38.0;
     FillShape(ringX - 26, ringY - 26, ringX + 26, ringY + 26,
