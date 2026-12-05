@@ -123,7 +123,7 @@ Run the unit tests with:
 .\Test.ps1
 ```
 
-`Test.ps1` compiles `tests\HaulETA.tests.cpp` together with the five `src\` modules and runs the doctest suite; a non-zero exit code indicates failure. The doctest header is vendored in `thirdparty\doctest\` and checked against a pinned SHA-256 digest before every run.
+`Test.ps1` compiles `tests\HaulETA.tests.cpp` with the `src\` modules and runs the doctest suite; a non-zero exit code indicates failure. The doctest header is vendored in `thirdparty\doctest\` and checked against a pinned SHA-256 digest before every run.
 
 Regenerate documentation screenshots from the plugin renderer with:
 
@@ -159,8 +159,8 @@ Native buffer-overrun and null-pointer checks (`C6001`, `C6385`, `C6386`) remain
 
 | Path | Content |
 |---|---|
-| `HaulETA.cpp` | SCS telemetry entry points and the Win32 host adapter |
-| `src\` | Plugin modules: `Telemetry`, `Settings`, `Overlay`, `PanelCompositor`, `SettingsMenu` |
+| `HaulETA.cpp` | SCS telemetry entry points and Win32 overlay host |
+| `src\` | Plugin modules |
 | `HaulETA.rc` | Texture resources |
 | `Check-Comments.ps1` | Comment gate for project `.cpp`, `.h`, `.rc` and `.ps1` files |
 | `Check-CppRules.ps1` | Lexical C++ rule gate and macro whitelist |
