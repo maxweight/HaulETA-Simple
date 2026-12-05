@@ -2,6 +2,8 @@
 #include "../HaulETA.cpp"
 #include "doctest/doctest.h"
 
+#include <common/scssdk_telemetry_truck_common_channels.h>
+
 #include <type_traits>
 
 namespace {
