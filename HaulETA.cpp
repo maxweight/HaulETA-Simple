@@ -1608,7 +1608,7 @@ public:
         const GameViewport& viewport, bool onFoot, long long nowMs, bool force);
     bool Throttled(long long nowMs, bool force = false) const;
     PersistPositions ToggleDragMode();
-    PersistPositions PersistPositions() const;
+    PersistPositions ShouldPersistPositions() const;
     GMeterAdvance StepGMeter(std::optional<Vec2> acceleration, bool showGMeter, long long nowMs);
     bool StartGlow(long long nowMs, std::function<bool()> armTimer);
     GlowPresentation StepGlow(const TelemetrySnapshot& snapshot, long long nowMs);
@@ -1675,10 +1675,10 @@ OverlayRefresh OverlayController::Refresh(const TelemetrySnapshot& snapshot, con
 
 PersistPositions OverlayController::ToggleDragMode() {
     dragMode = !dragMode;
-    return PersistPositions();
+    return ShouldPersistPositions();
 }
 
-PersistPositions OverlayController::PersistPositions() const {
+PersistPositions OverlayController::ShouldPersistPositions() const {
     return dragMode ? PersistPositions::Save : PersistPositions::Keep;
 }
 
@@ -3024,7 +3024,7 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         KillTimer(hwnd, kGMeterTimerId);
         UnregisterHotKey(hwnd, kMoveHotkeyId);
         UnregisterHotKey(hwnd, kOpacityHotkeyId);
-        if (g_overlay.PersistPositions() == PersistPositions::Save) SavePositions(g_settings);
+        if (g_overlay.ShouldPersistPositions() == PersistPositions::Save) SavePositions(g_settings);
         g_overlay.Reset();
         g_window = nullptr;
         PostQuitMessage(0);

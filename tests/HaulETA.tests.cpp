@@ -3251,16 +3251,16 @@ TEST_CASE("overlay controller asks to persist positions when drag mode ends") {
 TEST_CASE("overlay controller persists positions when the window is destroyed in drag mode") {
     const SettingsState settings;
     OverlayController controller;
-    CHECK(controller.PersistPositions() == PersistPositions::Keep);
+    CHECK(controller.ShouldPersistPositions() == PersistPositions::Keep);
 
     controller.ToggleDragMode();
-    CHECK(controller.PersistPositions() == PersistPositions::Save);
+    CHECK(controller.ShouldPersistPositions() == PersistPositions::Save);
 
     controller.Refresh(DrivingSnapshot(), settings, ClientViewport(), false, 0, true);
-    CHECK(controller.PersistPositions() == PersistPositions::Save);
+    CHECK(controller.ShouldPersistPositions() == PersistPositions::Save);
 
     controller.Reset();
-    CHECK(controller.PersistPositions() == PersistPositions::Keep);
+    CHECK(controller.ShouldPersistPositions() == PersistPositions::Keep);
 }
 
 TEST_CASE("overlay controller treats visible and dragged overlays as one live overlay state") {
