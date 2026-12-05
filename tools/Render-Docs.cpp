@@ -1,5 +1,16 @@
-#include "../HaulETA.cpp"
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+
+#include "../src/Overlay.h"
+#include "../src/PanelCompositor.h"
+#include "../src/Settings.h"
+#include "../src/SettingsMenu.h"
+#include "../src/Telemetry.h"
+
 #include <cstring>
+#include <optional>
+#include <vector>
 #include <wincodec.h>
 
 #pragma comment(lib, "windowscodecs.lib")
@@ -96,10 +107,10 @@ int wmain(int argc, const wchar_t* const* argv) {
     if (argc < 3) return 2;
     if (FAILED(CoInitializeEx(nullptr, COINIT_MULTITHREADED))) return 1;
 
-    g_module = GetModuleHandleW(nullptr);
+    const HINSTANCE module = GetModuleHandleW(nullptr);
     SettingsState menuState;
     menuState.transparency = 24;
-    MainPanelCompositor compositor(g_module);
+    MainPanelCompositor compositor(module);
 
     TelemetrySnapshot snapshot;
     snapshot.speedLimitMps = 25.0f;
@@ -125,7 +136,7 @@ int wmain(int argc, const wchar_t* const* argv) {
 
     const bool previewOk = SavePng(argv[1], kPreviewW, kPreviewH, preview);
 
-    SettingsMenu menu(g_module);
+    SettingsMenu menu(module);
     const MenuView view = menu.Render(menuState, snapshot, DemoGForceReading());
     bool settingsOk = false;
     if (view.Valid()) {
