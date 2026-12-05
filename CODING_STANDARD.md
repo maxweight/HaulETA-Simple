@@ -8,7 +8,7 @@ All project C++ targets (`HaulETA.cpp`, `tests\HaulETA.tests.cpp`, and `tools\Re
 - `/analyze /analyze:plugin EspXEngine.dll` with `rulesets\HaulETA.ruleset` (or `rulesets\HaulETA.tests.ruleset` for unit tests)
 - `/external:W0 /analyze:external-` with `/external:I` isolating `thirdparty\`
 
-All compiler and analyzer warnings are treated as errors. RTTI is disabled (`/GR-`).
+All compiler and analyzer warnings are treated as errors. RTTI is disabled (`/GR-`). Shared compiler flags live in `Invoke-MsvcBuild.ps1`.
 
 ## Language subset rules
 
@@ -53,5 +53,5 @@ Any new unavoidable directive must be added to `$macroWhitelist` in `Check-CppRu
 
 - `thirdparty\` is exempt from comment and lexical gates; `build\` is excluded as generated output.
 - `Check-Comments.ps1` and `Check-CppRules.ps1` print `<path>:<line>: <finding>` and exit `1` on any violation.
-- `Build.ps1`, `Test.ps1`, and `Render-Docs.ps1` run both gates before compiling and abort on failure.
+- `Invoke-MsvcBuild.ps1` runs both gates before compiling and aborts on failure.
 - `Test.ps1` additionally executes `tests\CppRules.Tests.ps1`.
