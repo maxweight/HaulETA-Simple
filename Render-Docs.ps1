@@ -20,7 +20,7 @@ New-Item -ItemType Directory -Path $outDir -Force | Out-Null
 $resourceScript = Join-Path $root 'HaulETA.rc'
 $resource = Join-Path $outDir 'HaulETA.res'
 $object = Join-Path $outDir 'Render-Docs.obj'
-$include = Join-Path $root 'scs_sdk_include'
+$include = Join-Path $root 'thirdparty\scs_sdk_include'
 $output = Join-Path $outDir 'Render-Docs.exe'
 
 $rc = 'rc.exe /nologo /fo "{0}" "{1}"' -f $resource, $resourceScript

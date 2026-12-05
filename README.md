@@ -109,7 +109,7 @@ The panels render as layered Windows windows with GDI into 32-bit bitmaps (anti-
 
 ## Building from source
 
-Requirements: **Visual Studio** with the *Desktop development with C++* workload. The SCS Telemetry SDK headers are included in `scs_sdk_include\`.
+Requirements: **Visual Studio** with the *Desktop development with C++* workload. The SCS Telemetry SDK headers are included in `thirdparty\scs_sdk_include\`.
 
 ```powershell
 .\Build.ps1
@@ -123,7 +123,7 @@ Run the unit tests with:
 .\Test.ps1
 ```
 
-`Test.ps1` compiles `tests\HaulETA.tests.cpp` against `HaulETA.cpp` and runs the doctest suite; a non-zero exit code indicates failure. The doctest header is vendored in `tests\doctest\`.
+`Test.ps1` compiles `tests\HaulETA.tests.cpp` against `HaulETA.cpp` and runs the doctest suite; a non-zero exit code indicates failure. The doctest header is vendored in `thirdparty\doctest\` and checked against a pinned SHA-256 digest before every run.
 
 Regenerate documentation screenshots from the plugin renderer with:
 
@@ -141,17 +141,17 @@ Only if textures or panel dimensions change, regenerate the texture assets first
 |---|---|
 | `HaulETA.cpp` | Plugin source |
 | `HaulETA.rc` | Texture resources |
-| `tests\` | Doctest suite and vendored doctest header |
+| `tests\` | Doctest suite |
 | `tools\` | Off-screen screenshot renderer (`Render-Docs.cpp`) |
 | `assets\` | Pre-sized texture bitmaps |
 | `textures_src\` | Source texture maps |
-| `scs_sdk_include\` | SCS Telemetry SDK headers |
+| `thirdparty\` | Vendored dependencies: SCS Telemetry SDK headers and doctest |
 | `docs\` | Documentation images and architecture decision records (`adr\`) |
 
 ## Credits & licenses
 
 - **Built with an LLM.**
-- **SCS Telemetry SDK** © SCS Software – see `SCS-SDK-LICENSE.txt`.
+- **SCS Telemetry SDK** © SCS Software – see `thirdparty\scs_sdk_include\SCS-SDK-LICENSE.txt`.
 - **Textures** – free CC0 materials from [ambientCG](https://ambientcg.com): Fabric004 (carbon weave), Metal009 (brushed metal), Plastic004 (frosted plastic diffuser), Paper001 (white paper).
 - **Fonts** – Bahnschrift / Segoe UI, as installed with Windows (not bundled).
 

@@ -8,6 +8,7 @@
 - Added a dedicated `GMeter` model driven by the 50 ms wall-clock timer for smoothing, fading trail, and peak hold.
 - Updated the `Ctrl+F12` settings window to a single speed-limit preview tile and G-meter layout controls, and renamed the `[transparency]` key in `settings.ini` to `slider`.
 - Added unit tests via vendored doctest v2.5.3 (`Test.ps1`), comment enforcement (`Check-Comments.ps1`), and an off-screen documentation screenshot renderer (`Render-Docs.ps1`).
+- Consolidated the vendored SCS Telemetry SDK headers, the SDK license, and the doctest package under `thirdparty\`, and pointed the include roots of `Build.ps1`, `Test.ps1`, and `Render-Docs.ps1` at `thirdparty\scs_sdk_include\` and `thirdparty\`.
 
 ## 0.1.10
 
