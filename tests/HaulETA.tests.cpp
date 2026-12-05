@@ -2,6 +2,8 @@
 #include "../HaulETA.cpp"
 #include "doctest/doctest.h"
 
+#include <type_traits>
+
 namespace {
 
 struct ChannelCall {
@@ -2096,32 +2098,70 @@ namespace {
 int CenterX(const RECT& r) { return (r.left + r.right) / 2; }
 int CenterY(const RECT& r) { return (r.top + r.bottom) / 2; }
 
-std::wstring TemporaryIniPath(const wchar_t* name) {
+std::wstring TemporaryFilePath(const wchar_t* name) {
     wchar_t tempDir[MAX_PATH]{};
     if (GetTempPathW(MAX_PATH, tempDir) == 0) return std::wstring();
     return std::wstring(tempDir) + name;
 }
 
-class TemporaryIniFile {
+class TemporaryFile {
 public:
-    explicit TemporaryIniFile(const wchar_t* name) : path(TemporaryIniPath(name)) { DeleteFileW(path.c_str()); }
-    ~TemporaryIniFile() { DeleteFileW(path.c_str()); }
-    TemporaryIniFile(const TemporaryIniFile&) = delete;
-    TemporaryIniFile& operator=(const TemporaryIniFile&) = delete;
-    TemporaryIniFile(TemporaryIniFile&&) = delete;
-    TemporaryIniFile& operator=(TemporaryIniFile&&) = delete;
+    explicit TemporaryFile(const wchar_t* name) : path(TemporaryFilePath(name)) { DeleteFileW(path.c_str()); }
+    ~TemporaryFile() { DeleteFileW(path.c_str()); }
+    TemporaryFile(const TemporaryFile&) = delete;
+    TemporaryFile& operator=(const TemporaryFile&) = delete;
+    TemporaryFile(TemporaryFile&&) = delete;
+    TemporaryFile& operator=(TemporaryFile&&) = delete;
 
     const std::wstring& Path() const { return path; }
     const wchar_t* Text() const { return path.c_str(); }
+
+private:
+    std::wstring path;
+};
+
+std::function<std::wstring()> AtPath(std::wstring path) {
+    return [path] { return path; };
+}
+
+class TemporaryIniFile {
+public:
+    explicit TemporaryIniFile(const wchar_t* name) : file(name) {}
+
+    const std::wstring& Path() const { return file.Path(); }
+    const wchar_t* Text() const { return file.Text(); }
 
     void Write(const wchar_t* section, const wchar_t* key, const wchar_t* value) const {
         WritePrivateProfileStringW(section, key, value, Text());
     }
 
-    SettingsStore Store() const { return SettingsStore(path); }
+    SettingsStore Store() const { return SettingsStore(Path()); }
 
 private:
-    std::wstring path;
+    TemporaryFile file;
+};
+
+class TemporaryLogFile {
+public:
+    explicit TemporaryLogFile(const wchar_t* name) : file(name) {}
+
+    const std::wstring& Path() const { return file.Path(); }
+
+    void Append(const char* text) const { Write(text, OPEN_ALWAYS, FILE_APPEND_DATA); }
+    void Replace(const char* text) const { Write(text, CREATE_ALWAYS, GENERIC_WRITE); }
+
+private:
+    void Write(const char* text, DWORD disposition, DWORD access) const {
+        HANDLE handle = CreateFileW(Path().c_str(), access, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            nullptr, disposition, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (handle == INVALID_HANDLE_VALUE) return;
+        const std::string content(text);
+        DWORD written = 0;
+        WriteFile(handle, content.data(), static_cast<DWORD>(content.size()), &written, nullptr);
+        CloseHandle(handle);
+    }
+
+    TemporaryFile file;
 };
 
 struct SettingsMenuFixture {
@@ -2813,4 +2853,584 @@ TEST_CASE("combined main panel has no vertical divider while preserving the g me
             }
         }
     }
+}
+
+TEST_CASE("game log watcher follows walker enter and exit lines") {
+    const TemporaryLogFile log(L"HaulETA_test_gamelog_onfoot.log");
+    REQUIRE_FALSE(log.Path().empty());
+    log.Replace("");
+    GameLogWatcher watcher(AtPath(log.Path()));
+
+    watcher.Poll();
+    CHECK_FALSE(watcher.OnFoot());
+
+    log.Append("[TMRealWalk] [walker] enter at world 12.5\n");
+    watcher.Poll();
+    CHECK(watcher.OnFoot());
+
+    log.Append("[TMRealWalk] unrelated walker line\n");
+    watcher.Poll();
+    CHECK(watcher.OnFoot());
+
+    log.Append("[TMRealWalk] [walker] exit at world 12.5\n");
+    watcher.Poll();
+    CHECK_FALSE(watcher.OnFoot());
+}
+
+TEST_CASE("game log watcher ignores walker lines that lack the mod prefix") {
+    const TemporaryLogFile log(L"HaulETA_test_gamelog_prefix.log");
+    log.Replace("");
+    GameLogWatcher watcher(AtPath(log.Path()));
+
+    watcher.Poll();
+    REQUIRE_FALSE(watcher.OnFoot());
+
+    log.Append("[walker] enter at world 2.5\n");
+    watcher.Poll();
+    CHECK_FALSE(watcher.OnFoot());
+
+    log.Append("[TMRealWalk] unrelated walker line with [walker] enter at world 2.5\n");
+    watcher.Poll();
+    CHECK(watcher.OnFoot());
+
+    log.Append("[walker] exit at world 2.5\n");
+    watcher.Poll();
+    CHECK(watcher.OnFoot());
+}
+
+TEST_CASE("game log watcher reassembles walker lines split across writes") {
+    const TemporaryLogFile log(L"HaulETA_test_gamelog_split.log");
+    log.Replace("");
+    GameLogWatcher watcher(AtPath(log.Path()));
+
+    log.Append("[TMRealWalk] [walker] ent");
+    watcher.Poll();
+    CHECK_FALSE(watcher.OnFoot());
+
+    log.Append("er at world 4.5\n");
+    watcher.Poll();
+    CHECK(watcher.OnFoot());
+
+    log.Append("[TMRealWalk] [walker] ex");
+    watcher.Poll();
+    CHECK(watcher.OnFoot());
+
+    log.Append("it at world 4.5\n");
+    watcher.Poll();
+    CHECK_FALSE(watcher.OnFoot());
+}
+
+TEST_CASE("game log watcher resets on-foot state when the log is truncated") {
+    const TemporaryLogFile log(L"HaulETA_test_gamelog_truncate.log");
+    log.Replace("");
+    GameLogWatcher watcher(AtPath(log.Path()));
+
+    log.Append("[TMRealWalk] [walker] enter at world 7.25\n");
+    watcher.Poll();
+    REQUIRE(watcher.OnFoot());
+
+    log.Append("[TMRealWalk] [walker] ent");
+    watcher.Poll();
+    REQUIRE(watcher.OnFoot());
+
+    log.Replace("tail\n");
+    watcher.Poll();
+    CHECK_FALSE(watcher.OnFoot());
+
+    log.Append("[TMRealWalk] [walker] enter at world 8\n");
+    watcher.Poll();
+    CHECK(watcher.OnFoot());
+}
+
+TEST_CASE("game log watcher discards a partial line when the game restarts the log") {
+    const TemporaryLogFile log(L"HaulETA_test_gamelog_partial.log");
+    log.Replace("");
+    GameLogWatcher watcher(AtPath(log.Path()));
+
+    log.Append("[TMRealWalk] [walker] ent");
+    watcher.Poll();
+    REQUIRE_FALSE(watcher.OnFoot());
+
+    log.Replace("er at world 9\n");
+    watcher.Poll();
+    CHECK_FALSE(watcher.OnFoot());
+
+    log.Append("[TMRealWalk] [walker] enter at world 9\n");
+    watcher.Poll();
+    CHECK(watcher.OnFoot());
+}
+
+TEST_CASE("game log watcher resolves an absent log path again on the next poll") {
+    const TemporaryLogFile log(L"HaulETA_test_gamelog_lazy.log");
+    log.Replace("");
+    int resolutions = 0;
+    GameLogWatcher watcher([&resolutions, &log] {
+        ++resolutions;
+        return resolutions < 3 ? std::wstring() : log.Path();
+    });
+
+    watcher.Poll();
+    CHECK_FALSE(watcher.OnFoot());
+    watcher.Poll();
+    CHECK_FALSE(watcher.OnFoot());
+    CHECK(resolutions == 2);
+
+    log.Append("[TMRealWalk] [walker] enter at world 5\n");
+    watcher.Poll();
+    CHECK(watcher.OnFoot());
+    CHECK(resolutions == 3);
+
+    log.Append("[TMRealWalk] [walker] exit at world 5\n");
+    watcher.Poll();
+    CHECK_FALSE(watcher.OnFoot());
+    CHECK(resolutions == 3);
+}
+
+TEST_CASE("game log watcher tolerates a log file that is absent or appears later") {
+    const TemporaryLogFile log(L"HaulETA_test_gamelog_missing.log");
+    REQUIRE_FALSE(log.Path().empty());
+
+    GameLogWatcher watcher;
+    watcher.Poll();
+    CHECK_FALSE(watcher.OnFoot());
+
+    watcher = GameLogWatcher(AtPath(log.Path()));
+    watcher.Poll();
+    watcher.Poll();
+    CHECK_FALSE(watcher.OnFoot());
+
+    log.Append("[TMRealWalk] [walker] enter at world 3\n");
+    watcher.Poll();
+    CHECK(watcher.OnFoot());
+}
+
+TEST_CASE("game log watcher moves its file handle and never copies it") {
+    const TemporaryLogFile log(L"HaulETA_test_gamelog_move.log");
+    log.Replace("[TMRealWalk] [walker] enter at world 1.5\n");
+    GameLogWatcher watcher(AtPath(log.Path()));
+    watcher.Poll();
+    REQUIRE(watcher.OnFoot());
+
+    GameLogWatcher moved(std::move(watcher));
+    CHECK(moved.OnFoot());
+
+    log.Append("[TMRealWalk] [walker] exit at world 1.5\n");
+    moved.Poll();
+    CHECK_FALSE(moved.OnFoot());
+
+    CHECK_FALSE(std::is_copy_constructible_v<GameLogWatcher>);
+    CHECK_FALSE(std::is_copy_assignable_v<GameLogWatcher>);
+    CHECK(std::is_move_constructible_v<GameLogWatcher>);
+    CHECK(std::is_move_assignable_v<GameLogWatcher>);
+}
+
+namespace {
+
+bool Armed() { return true; }
+bool Disarmed() { return false; }
+
+constexpr TelemetrySnapshot DrivingSnapshot() {
+    TelemetrySnapshot snapshot;
+    snapshot.driverActive = true;
+    return snapshot;
+}
+
+constexpr TelemetrySnapshot LowBeamSnapshot() {
+    TelemetrySnapshot snapshot = DrivingSnapshot();
+    snapshot.lowBeam = true;
+    return snapshot;
+}
+
+constexpr TelemetrySnapshot HighBeamSnapshot() {
+    TelemetrySnapshot snapshot = DrivingSnapshot();
+    snapshot.highBeam = true;
+    return snapshot;
+}
+
+constexpr GameViewport ClientViewport() {
+    GameViewport viewport;
+    viewport.hasClient = true;
+    viewport.left = 100;
+    viewport.top = 50;
+    viewport.width = 1000;
+    viewport.height = 800;
+    return viewport;
+}
+
+constexpr GameViewport MinimizedViewport() {
+    GameViewport viewport = ClientViewport();
+    viewport.hasClient = false;
+    viewport.minimized = true;
+    return viewport;
+}
+
+}
+
+TEST_CASE("overlay controller shows the overlays only while driving is active and the view is unobstructed") {
+    const SettingsState settings;
+    const GameViewport viewport = ClientViewport();
+    OverlayController controller;
+
+    CHECK_FALSE(controller.Refresh(TelemetrySnapshot{}, settings, viewport, false, 0, true).showMain);
+    CHECK(controller.Refresh(DrivingSnapshot(), settings, viewport, false, 0, true).showMain);
+    CHECK_FALSE(controller.Refresh(DrivingSnapshot(), settings, viewport, true, 0, true).showMain);
+    CHECK_FALSE(controller.Refresh(DrivingSnapshot(), settings, MinimizedViewport(), false, 0, true).showMain);
+    CHECK(controller.Refresh(DrivingSnapshot(), settings, viewport, false, 0, true).showMain);
+}
+
+TEST_CASE("overlay controller keeps the overlays shown on foot while drag mode is on") {
+    const SettingsState settings;
+    const GameViewport viewport = ClientViewport();
+    OverlayController controller;
+
+    CHECK(controller.Refresh(DrivingSnapshot(), settings, viewport, false, 0, true).place);
+    CHECK(controller.ToggleDragMode() == PersistPositions::Save);
+    CHECK(controller.DragMode());
+
+    const OverlayRefresh dragging = controller.Refresh(DrivingSnapshot(), settings, viewport, true, 0, true);
+    CHECK(dragging.showMain);
+    CHECK_FALSE(dragging.place);
+}
+
+TEST_CASE("overlay controller shows the g meter card only when it is separated") {
+    SettingsState settings;
+    settings.gMeterSeparate = true;
+    OverlayController controller;
+
+    CHECK(controller.Refresh(DrivingSnapshot(), settings, ClientViewport(), false, 0, true).showCard);
+
+    settings.gMeterSeparate = false;
+    CHECK_FALSE(controller.Refresh(DrivingSnapshot(), settings, ClientViewport(), false, 0, true).showCard);
+}
+
+TEST_CASE("overlay controller throttles the window refresh to the 250 ms cadence unless forced") {
+    const SettingsState settings;
+    const GameViewport viewport = ClientViewport();
+    OverlayController controller;
+
+    CHECK_FALSE(controller.Refresh(DrivingSnapshot(), settings, viewport, false, 1000, false).throttled);
+    CHECK(controller.Refresh(DrivingSnapshot(), settings, viewport, false, 1249, false).throttled);
+    CHECK_FALSE(controller.Refresh(DrivingSnapshot(), settings, viewport, false, 1250, false).throttled);
+    CHECK(controller.Refresh(DrivingSnapshot(), settings, viewport, false, 1499, false).throttled);
+    CHECK_FALSE(controller.Refresh(DrivingSnapshot(), settings, viewport, false, 1499, true).throttled);
+}
+
+TEST_CASE("overlay controller answers whether a refresh is throttled without recording one") {
+    const SettingsState settings;
+    const GameViewport viewport = ClientViewport();
+    OverlayController controller;
+
+    CHECK_FALSE(controller.Throttled(1249));
+    CHECK_FALSE(controller.Throttled(5000));
+    CHECK_FALSE(controller.Refresh(DrivingSnapshot(), settings, viewport, false, 1000, false).throttled);
+    CHECK(controller.Throttled(1249));
+    CHECK_FALSE(controller.Throttled(1250));
+    CHECK_FALSE(controller.Throttled(1249, true));
+    CHECK(controller.Throttled(1200));
+    CHECK_FALSE(controller.Refresh(DrivingSnapshot(), settings, viewport, false, 1500, false).throttled);
+}
+
+TEST_CASE("overlay controller reports when a panel glow should start") {
+    const SettingsState settings;
+    const GameViewport viewport = ClientViewport();
+    OverlayController controller;
+
+    CHECK(controller.Refresh(LowBeamSnapshot(), settings, viewport, false, 0, true).startGlow);
+    CHECK(controller.StartGlow(0, Armed));
+    CHECK_FALSE(controller.Refresh(LowBeamSnapshot(), settings, viewport, false, 0, true).startGlow);
+    CHECK_FALSE(controller.Refresh(TelemetrySnapshot{}, settings, viewport, false, 0, true).startGlow);
+}
+
+TEST_CASE("overlay controller defaults the overlays relative to the game viewport") {
+    const SettingsState settings;
+    const MainPanelLayout layout(settings.showGMeter, settings.gMeterSeparate, settings.gMeterDisplayMode);
+    OverlayController controller;
+    const OverlayRefresh refresh = controller.Refresh(DrivingSnapshot(), settings, ClientViewport(), false, 0, true);
+
+    CHECK(refresh.place);
+    CHECK(refresh.main.width == layout.MainWidth());
+    CHECK(refresh.main.height == layout.MainHeight());
+    CHECK(refresh.main.windowWidth == layout.MainWindowWidth());
+    CHECK(refresh.main.windowHeight == layout.MainWindowHeight());
+    CHECK(refresh.mainX == 412);
+    CHECK(refresh.mainY == 498);
+    CHECK(refresh.card.width == layout.CardWidth());
+    CHECK(refresh.cardX == 412 + layout.CardOffset());
+    CHECK(refresh.cardY == 498 - layout.MainHeight() - layout.CardGap());
+}
+
+TEST_CASE("overlay controller clamps a saved position that overflows both client axes") {
+    SettingsState settings;
+    settings.position = WindowPosition{5000, -900, true};
+    const WindowPosition clamped = settings.position;
+    OverlayController controller;
+
+    const OverlayRefresh refresh = controller.Refresh(DrivingSnapshot(), settings, ClientViewport(), false, 0, true);
+    const MainPanelLayout layout(settings.showGMeter, settings.gMeterSeparate, settings.gMeterDisplayMode);
+    const GameViewport viewport = ClientViewport();
+
+    CHECK(refresh.place);
+    CHECK(refresh.mainX == viewport.left + viewport.width - layout.MainWidth());
+    CHECK(refresh.mainX != clamped.x);
+    CHECK(refresh.mainY == viewport.top);
+    CHECK(refresh.mainY != clamped.y);
+    CHECK(refresh.cardX == viewport.left + viewport.width - layout.CardWidth());
+    CHECK(refresh.cardY == viewport.top);
+}
+
+TEST_CASE("overlay controller clamps saved placement inside the game client area") {
+    SettingsState settings;
+    settings.position = WindowPosition{300, 400, true};
+    OverlayController controller;
+
+    const OverlayRefresh placed = controller.Refresh(DrivingSnapshot(), settings, ClientViewport(), false, 0, true);
+    CHECK(placed.mainX == 300);
+    CHECK(placed.mainY == 400);
+
+    settings.position = WindowPosition{-500, 5000, true};
+    const OverlayRefresh clamped = controller.Refresh(DrivingSnapshot(), settings, ClientViewport(), false, 1000, true);
+    const MainPanelLayout layout(settings.showGMeter, settings.gMeterSeparate, settings.gMeterDisplayMode);
+    CHECK(clamped.mainX == 100);
+    CHECK(clamped.mainY == 746);
+    CHECK(clamped.mainX != settings.position.x);
+    CHECK(clamped.mainY != settings.position.y);
+    CHECK(clamped.cardX == clamped.mainX + layout.CardOffset());
+    CHECK(clamped.cardY == clamped.mainY - layout.MainHeight() - layout.CardGap());
+
+    GameViewport withoutClient = ClientViewport();
+    withoutClient.hasClient = false;
+    const OverlayRefresh unplaced =
+        controller.Refresh(DrivingSnapshot(), settings, withoutClient, false, 2000, true);
+    CHECK(unplaced.showMain);
+    CHECK_FALSE(unplaced.place);
+    CHECK(unplaced.mainX == -500);
+    CHECK(unplaced.mainY == 5000);
+}
+
+TEST_CASE("overlay controller clamps the separated g meter card inside the game client area") {
+    SettingsState settings;
+    settings.gMeterSeparate = true;
+    settings.gMeterPosition = WindowPosition{5000, -900, true};
+    OverlayController controller;
+
+    const OverlayRefresh refresh = controller.Refresh(DrivingSnapshot(), settings, ClientViewport(), false, 0, true);
+    const MainPanelLayout layout(settings.showGMeter, settings.gMeterSeparate, settings.gMeterDisplayMode);
+    CHECK(refresh.showCard);
+    CHECK(refresh.card.width == layout.CardWidth());
+    CHECK(refresh.cardX == 986);
+    CHECK(refresh.cardY == 50);
+}
+
+TEST_CASE("overlay controller reports drag mode positions without placing or clamping them") {
+    SettingsState settings;
+    settings.position = WindowPosition{-500, 5000, true};
+    OverlayController controller;
+    controller.ToggleDragMode();
+
+    const OverlayRefresh refresh = controller.Refresh(DrivingSnapshot(), settings, ClientViewport(), false, 0, true);
+    CHECK(refresh.showMain);
+    CHECK_FALSE(refresh.place);
+    CHECK(refresh.mainX == -500);
+    CHECK(refresh.mainY == 5000);
+}
+
+TEST_CASE("overlay controller asks to persist positions when drag mode ends") {
+    OverlayController controller;
+    CHECK_FALSE(controller.DragMode());
+
+    CHECK(controller.ToggleDragMode() == PersistPositions::Save);
+    CHECK(controller.DragMode());
+
+    CHECK(controller.ToggleDragMode() == PersistPositions::Keep);
+    CHECK_FALSE(controller.DragMode());
+
+    CHECK(controller.ToggleDragMode() == PersistPositions::Save);
+    CHECK(controller.ToggleDragMode() == PersistPositions::Keep);
+}
+
+TEST_CASE("overlay controller persists positions when the window is destroyed in drag mode") {
+    const SettingsState settings;
+    OverlayController controller;
+    CHECK(controller.ShouldPersistPositions() == PersistPositions::Keep);
+
+    controller.ToggleDragMode();
+    CHECK(controller.ShouldPersistPositions() == PersistPositions::Save);
+
+    controller.Refresh(DrivingSnapshot(), settings, ClientViewport(), false, 0, true);
+    CHECK(controller.ShouldPersistPositions() == PersistPositions::Save);
+
+    controller.Reset();
+    CHECK(controller.ShouldPersistPositions() == PersistPositions::Keep);
+}
+
+TEST_CASE("overlay controller treats visible and dragged overlays as one live overlay state") {
+    const SettingsState settings;
+    OverlayController controller;
+    CHECK_FALSE(controller.OverlaysLive());
+
+    controller.Refresh(DrivingSnapshot(), settings, ClientViewport(), false, 0, true);
+    CHECK(controller.OverlaysLive());
+
+    controller.Refresh(DrivingSnapshot(), settings, ClientViewport(), true, 0, true);
+    CHECK_FALSE(controller.OverlaysLive());
+
+    controller.ToggleDragMode();
+    CHECK(controller.OverlaysLive());
+
+    controller.Refresh(DrivingSnapshot(), settings, MinimizedViewport(), false, 0, true);
+    CHECK(controller.OverlaysLive());
+
+    controller.Reset();
+    CHECK_FALSE(controller.OverlaysLive());
+}
+
+TEST_CASE("overlay controller steps the g meter only while the overlay is visible or in drag mode") {
+    const SettingsState settings;
+    OverlayController controller;
+
+    CHECK(controller.StepGMeter(Vec2{0.0f, 9.80665f}, true, 1000) == GMeterAdvance::Skipped);
+    CHECK_FALSE(controller.CurrentGForce().available);
+
+    controller.Refresh(DrivingSnapshot(), settings, ClientViewport(), false, 0, true);
+    CHECK(controller.StepGMeter(Vec2{0.0f, 9.80665f}, true, 1000) == GMeterAdvance::AdvancedAndShown);
+    CHECK(controller.CurrentGForce().available);
+    CHECK(controller.CurrentGForce().magnitude == doctest::Approx(1.0));
+
+    CHECK(controller.StepGMeter(std::nullopt, true, 1050) == GMeterAdvance::AdvancedAndShown);
+    CHECK_FALSE(controller.CurrentGForce().available);
+
+    CHECK(controller.StepGMeter(Vec2{0.0f, 9.80665f}, false, 1100) == GMeterAdvance::Advanced);
+    CHECK(controller.CurrentGForce().available);
+}
+
+TEST_CASE("overlay controller steps the g meter in drag mode while the overlays are hidden") {
+    OverlayController controller;
+    controller.ToggleDragMode();
+
+    CHECK(controller.StepGMeter(Vec2{0.0f, 9.80665f}, true, 1000) == GMeterAdvance::AdvancedAndShown);
+    CHECK(controller.CurrentGForce().available);
+}
+
+TEST_CASE("overlay controller steps the g meter without re-presenting it when it is hidden") {
+    const SettingsState settings;
+    OverlayController controller;
+
+    controller.Refresh(DrivingSnapshot(), settings, ClientViewport(), false, 0, true);
+    CHECK(controller.StepGMeter(Vec2{0.0f, 9.80665f}, false, 1000) == GMeterAdvance::Advanced);
+
+    OverlayController dragging;
+    dragging.ToggleDragMode();
+    CHECK(dragging.StepGMeter(Vec2{0.0f, 9.80665f}, false, 1000) == GMeterAdvance::Advanced);
+}
+
+TEST_CASE("overlay controller starts the glow timer and stops it once the glow settles") {
+    const SettingsState settings;
+    const GameViewport viewport = ClientViewport();
+    OverlayController controller;
+
+    CHECK(controller.Refresh(LowBeamSnapshot(), settings, viewport, false, 0, true).startGlow);
+    CHECK(controller.StartGlow(1000, Armed));
+    CHECK_FALSE(controller.StartGlow(1016, Armed));
+    CHECK_FALSE(controller.Refresh(LowBeamSnapshot(), settings, viewport, false, 0, true).startGlow);
+    CHECK_FALSE(controller.Throttled(1016));
+
+    long long now = 1000;
+    int steps = 0;
+    while (controller.StepGlow(LowBeamSnapshot(), now + 16) == GlowPresentation::RePresent) {
+        now += 16;
+        ++steps;
+        REQUIRE(steps < 100);
+    }
+    CHECK(steps > 0);
+    CHECK(controller.StepGlow(LowBeamSnapshot(), now + 16) == GlowPresentation::Settled);
+    CHECK(controller.BuildRequest(LowBeamSnapshot(), settings).glow.white == doctest::Approx(0.78));
+    CHECK_FALSE(controller.Refresh(LowBeamSnapshot(), settings, viewport, false, 0, true).startGlow);
+    CHECK(controller.Refresh(HighBeamSnapshot(), settings, viewport, false, 0, true).startGlow);
+}
+
+TEST_CASE("overlay controller arms the glow timer once and retries a failed arm") {
+    const SettingsState settings;
+    const GameViewport viewport = ClientViewport();
+    OverlayController controller;
+
+    REQUIRE(controller.Refresh(LowBeamSnapshot(), settings, viewport, false, 0, true).startGlow);
+    CHECK_FALSE(controller.StartGlow(1000, Disarmed));
+    CHECK(controller.Refresh(LowBeamSnapshot(), settings, viewport, false, 1100, true).startGlow);
+    CHECK(controller.StartGlow(1200, Armed));
+    CHECK_FALSE(controller.StartGlow(1216, Armed));
+
+    long long now = 1200;
+    int steps = 0;
+    while (controller.StepGlow(LowBeamSnapshot(), now + 16) == GlowPresentation::RePresent) {
+        now += 16;
+        REQUIRE(++steps < 100);
+    }
+    CHECK(controller.StepGlow(LowBeamSnapshot(), now + 16) == GlowPresentation::Settled);
+    CHECK(controller.Refresh(HighBeamSnapshot(), settings, viewport, false, now + 32, true).startGlow);
+    CHECK(controller.StartGlow(now + 32, Armed));
+}
+
+TEST_CASE("overlay controller reset clears drag mode, the g meter and the glow") {
+    const SettingsState settings;
+    OverlayController controller;
+    controller.ToggleDragMode();
+    controller.Refresh(DrivingSnapshot(), settings, ClientViewport(), false, 0, true);
+    REQUIRE(controller.StepGMeter(Vec2{0.0f, 9.80665f}, true, 1000) == GMeterAdvance::AdvancedAndShown);
+    REQUIRE(controller.StartGlow(1000, Armed));
+    REQUIRE(controller.StepGlow(LowBeamSnapshot(), 1016) == GlowPresentation::RePresent);
+
+    controller.Reset();
+
+    CHECK_FALSE(controller.DragMode());
+    CHECK_FALSE(controller.CurrentGForce().available);
+    CHECK_FALSE(controller.BuildRequest(DrivingSnapshot(), settings).gForce.available);
+    CHECK(controller.StepGMeter(Vec2{0.0f, 9.80665f}, true, 2000) == GMeterAdvance::Skipped);
+    CHECK(controller.Refresh(LowBeamSnapshot(), settings, ClientViewport(), false, 0, true).startGlow);
+}
+
+TEST_CASE("overlay controller builds the main panel request from its own state") {
+    SettingsState settings;
+    settings.lightTheme = true;
+    settings.gMeterSeparate = true;
+    settings.useMph = true;
+    settings.accelerationUnit = AccelerationUnit::MetersPerSecondSquared;
+    settings.gMeterDisplayMode = GMeterDisplayMode::Detailed;
+    settings.language = 2;
+    OverlayController controller;
+    controller.ToggleDragMode();
+    controller.Refresh(DrivingSnapshot(), settings, ClientViewport(), false, 0, true);
+    REQUIRE(controller.StepGMeter(Vec2{0.0f, 4.903325f}, true, 1000) == GMeterAdvance::AdvancedAndShown);
+
+    TelemetrySnapshot snapshot = DrivingSnapshot();
+    snapshot.speedLimitMps = 30.0f;
+    const MainPanelRequest request = controller.BuildRequest(snapshot, settings);
+
+    CHECK(request.dragMode);
+    CHECK(request.speedLimitMps == std::optional<float>{30.0f});
+    CHECK(request.gForce.available);
+    CHECK(request.gForce.bodyG.z == doctest::Approx(0.5f));
+}
+
+TEST_CASE("main panel requests take their settings from the settings projector") {
+    SettingsState settings;
+    settings.lightTheme = true;
+    settings.gMeterSeparate = true;
+    settings.showGMeter = false;
+    settings.useMph = true;
+    settings.accelerationUnit = AccelerationUnit::MetersPerSecondSquared;
+    settings.gMeterDisplayMode = GMeterDisplayMode::Detailed;
+    settings.language = kLanguageCount + 3;
+
+    const MainPanelRequest request = MainPanelRequestFor(settings);
+
+    CHECK(request.lightTheme);
+    CHECK(request.gMeterSeparate);
+    CHECK_FALSE(request.showGMeter);
+    CHECK(request.useMph);
+    CHECK(request.accelerationUnit == AccelerationUnit::MetersPerSecondSquared);
+    CHECK(request.gMeterDisplayMode == GMeterDisplayMode::Detailed);
+    CHECK(request.language == kLanguageCount - 1);
+    CHECK_FALSE(request.dragMode);
+    CHECK_FALSE(request.gForce.available);
+    CHECK_FALSE(request.speedLimitMps.has_value());
 }
