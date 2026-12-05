@@ -2395,7 +2395,6 @@ MenuAction SettingsMenu::OnMouseMove(SettingsState& settings, int x, int y) {
             action.repaint = true;
         }
     }
-    if (!tracking) tracking = true;
     const int hot = sliding ? kHitSlider : MenuHitTest{settings, openField}(x, y);
     if (hot != hotTarget) {
         hotTarget = hot;
@@ -2684,13 +2683,12 @@ LRESULT CALLBACK OpacityMenuProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
         return menu.InCaptionRegion(p.x, p.y) ? HTCAPTION : HTCLIENT;
     }
     case WM_MOUSEMOVE: {
-        const int x = GET_X_LPARAM(lParam), y = GET_Y_LPARAM(lParam);
-        const MenuAction action = menu.OnMouseMove(g_settings, x, y);
         if (!menu.Tracking()) {
             TRACKMOUSEEVENT track{sizeof(track), TME_LEAVE, hwnd, 0};
             menu.SetTracking(TrackMouseEvent(&track) != FALSE);
         }
-        ApplyMenuAction(hwnd, action);
+        const int x = GET_X_LPARAM(lParam), y = GET_Y_LPARAM(lParam);
+        ApplyMenuAction(hwnd, menu.OnMouseMove(g_settings, x, y));
         return 0;
     }
     case WM_MOUSELEAVE:

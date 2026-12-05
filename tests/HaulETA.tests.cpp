@@ -2611,6 +2611,7 @@ TEST_CASE("mouse leave clears the hot target") {
 
     const MenuAction leave = menu.OnMouseLeave(settings);
     CHECK(menu.HotTarget() == kHitNone);
+    CHECK_FALSE(menu.Tracking());
     CHECK(leave.repaint);
 
     const MenuAction second = menu.OnMouseLeave(settings);
