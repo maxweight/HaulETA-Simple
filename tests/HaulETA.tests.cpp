@@ -2091,81 +2091,10 @@ TEST_CASE("compact mode renders 14.71 m/s2 and all language headers without clip
     }
 }
 
-TEST_CASE("settings preview reflects theme, visibility, separation, display mode, and units") {
-    SettingsMenu menu;
-    TelemetrySnapshot snapshot;
-    snapshot.speedLimitMps = 25.0f;
-    const GForceReading reading = DemoGForceReading();
-
-    SettingsState settings;
-
-    auto capturePreview = [&]() {
-        const MenuView view = menu.Render(settings, snapshot, reading);
-        REQUIRE(view.Valid());
-        std::vector<uint32_t> out;
-        out.reserve(static_cast<size_t>(kMenuColumnWidth) * (kMenuTileBottom - kMenuTileTop));
-        for (int y = kMenuTileTop + 2; y < kMenuTileBottom - 2; ++y) {
-            for (int x = kMenuRightX + 2; x < kMenuRightX + kMenuColumnWidth - 2; ++x) {
-                out.push_back(view.Pixels()[static_cast<size_t>(y) * view.Width() + x]);
-            }
-        }
-        return out;
-    };
-
-    const std::vector<uint32_t> base = capturePreview();
-
-    settings.lightTheme = true;
-    const std::vector<uint32_t> light = capturePreview();
-    CHECK(light != base);
-
-    settings.lightTheme = false;
-    settings.gMeterDisplayMode = GMeterDisplayMode::Compact;
-    const std::vector<uint32_t> compact = capturePreview();
-    CHECK(compact != base);
-
-    settings.gMeterDisplayMode = GMeterDisplayMode::Detailed;
-    const std::vector<uint32_t> detailed = capturePreview();
-    CHECK(detailed != compact);
-    CHECK(detailed != base);
-
-    bool previewHasCyan = false;
-    bool previewHasPurple = false;
-    for (const uint32_t p : detailed) {
-        if (IsCyanPixel(p)) previewHasCyan = true;
-        if (IsPurplePixel(p)) previewHasPurple = true;
-    }
-    CHECK(previewHasCyan);
-    CHECK(previewHasPurple);
-
-    settings.gMeterSeparate = true;
-    const std::vector<uint32_t> detailedSeparated = capturePreview();
-    CHECK(detailedSeparated != detailed);
-
-    settings.lightTheme = true;
-    const std::vector<uint32_t> detailedLightSeparated = capturePreview();
-    CHECK(detailedLightSeparated != detailedSeparated);
-
-    settings.lightTheme = false;
-    settings.gMeterSeparate = false;
-    settings.gMeterDisplayMode = GMeterDisplayMode::Compact;
-    settings.accelerationUnit = AccelerationUnit::MetersPerSecondSquared;
-    const std::vector<uint32_t> ms2 = capturePreview();
-    CHECK(ms2 != compact);
-
-    settings.useMph = true;
-    const std::vector<uint32_t> mph = capturePreview();
-    CHECK(mph != ms2);
-
-    settings.gMeterSeparate = true;
-    const std::vector<uint32_t> separated = capturePreview();
-    CHECK(separated != mph);
-
-    settings.showGMeter = false;
-    const std::vector<uint32_t> hidden = capturePreview();
-    CHECK(hidden != separated);
-}
-
 namespace {
+
+int CenterX(const RECT& r) { return (r.left + r.right) / 2; }
+int CenterY(const RECT& r) { return (r.top + r.bottom) / 2; }
 
 std::wstring TemporaryIniPath(const wchar_t* name) {
     wchar_t tempDir[MAX_PATH]{};
@@ -2173,15 +2102,91 @@ std::wstring TemporaryIniPath(const wchar_t* name) {
     return std::wstring(tempDir) + name;
 }
 
+class TemporaryIniFile {
+public:
+    explicit TemporaryIniFile(const wchar_t* name) : path(TemporaryIniPath(name)) { DeleteFileW(path.c_str()); }
+    ~TemporaryIniFile() { DeleteFileW(path.c_str()); }
+    TemporaryIniFile(const TemporaryIniFile&) = delete;
+    TemporaryIniFile& operator=(const TemporaryIniFile&) = delete;
+    TemporaryIniFile(TemporaryIniFile&&) = delete;
+    TemporaryIniFile& operator=(TemporaryIniFile&&) = delete;
+
+    const std::wstring& Path() const { return path; }
+    const wchar_t* Text() const { return path.c_str(); }
+
+    void Write(const wchar_t* section, const wchar_t* key, const wchar_t* value) const {
+        WritePrivateProfileStringW(section, key, value, Text());
+    }
+
+    SettingsStore Store() const { return SettingsStore(path); }
+
+private:
+    std::wstring path;
+};
+
+struct SettingsMenuFixture {
+    SettingsMenu menu;
+    SettingsState settings;
+    TelemetrySnapshot snapshot;
+    GForceReading reading = DemoGForceReading();
+
+    SettingsMenuFixture() { snapshot.speedLimitMps = 25.0f; }
+
+    MenuView Render() { return menu.Render(settings, snapshot, reading); }
+
+    std::vector<uint32_t> RenderedPixels() {
+        const MenuView view = Render();
+        if (!view.Valid()) return {};
+        return std::vector<uint32_t>(view.Pixels(),
+            view.Pixels() + static_cast<size_t>(view.Width()) * view.Height());
+    }
+
+    MenuAction ClickField(int field) {
+        const RECT box = MenuFieldRect(field);
+        return menu.OnLButtonDown(settings, CenterX(box), CenterY(box));
+    }
+
+    MenuAction ClickOption(int field, int option) {
+        const RECT box = MenuOptionRect(field, option);
+        return menu.OnLButtonDown(settings, CenterX(box), CenterY(box));
+    }
+
+    MenuAction ClickCheck(int check) {
+        const RECT box = MenuCheckRect(check);
+        return menu.OnLButtonDown(settings, CenterX(box), CenterY(box));
+    }
+
+    MenuAction ClickControl(const RECT& box) { return menu.OnLButtonDown(settings, CenterX(box), CenterY(box)); }
+
+    MenuAction ClickSlider(int x) { return menu.OnLButtonDown(settings, x, CenterY(MenuSliderRect())); }
+
+    MenuAction MoveTo(int x, int y) { return menu.OnMouseMove(settings, x, y); }
+};
+
+std::vector<uint32_t> RegionPixels(const std::vector<uint32_t>& pixels, int width, const RECT& region) {
+    std::vector<uint32_t> out;
+    if (pixels.empty()) return out;
+    for (int y = region.top; y < region.bottom; ++y)
+        for (int x = region.left; x < region.right; ++x)
+            out.push_back(pixels[static_cast<size_t>(y) * width + x]);
+    return out;
+}
+
+int DeltaFrom(const std::vector<uint32_t>& before, const std::vector<uint32_t>& after) {
+    if (before.size() != after.size()) return -1;
+    int changed = 0;
+    for (size_t i = 0; i < before.size(); ++i)
+        if (before[i] != after[i]) ++changed;
+    return changed;
+}
+
 }
 
 TEST_CASE("settings store loads the documented defaults when the file is missing") {
-    const std::wstring iniPath = TemporaryIniPath(L"HaulETA_test_settings_defaults.ini");
-    REQUIRE_FALSE(iniPath.empty());
-    DeleteFileW(iniPath.c_str());
+    const TemporaryIniFile ini(L"HaulETA_test_settings_defaults.ini");
+    REQUIRE_FALSE(ini.Path().empty());
 
-    const SettingsStore store(iniPath);
-    const SettingsState settings = store.Load();
+    const SettingsState settings = ini.Store().Load();
 
     CHECK(settings.language == 0);
     CHECK_FALSE(settings.useMph);
@@ -2200,39 +2205,32 @@ TEST_CASE("settings store loads the documented defaults when the file is missing
 }
 
 TEST_CASE("settings store falls back to defaults for unknown values") {
-    const std::wstring iniPath = TemporaryIniPath(L"HaulETA_test_settings_invalid.ini");
-    REQUIRE_FALSE(iniPath.empty());
-    DeleteFileW(iniPath.c_str());
+    const TemporaryIniFile ini(L"HaulETA_test_settings_invalid.ini");
 
-    WritePrivateProfileStringW(L"appearance", L"theme", L"7", iniPath.c_str());
-    WritePrivateProfileStringW(L"appearance", L"language", L"xx", iniPath.c_str());
-    WritePrivateProfileStringW(L"appearance", L"units", L"knots", iniPath.c_str());
-    WritePrivateProfileStringW(L"appearance", L"acceleration_units", L"ms3", iniPath.c_str());
-    WritePrivateProfileStringW(L"layout", L"gmeter_display", L"unknown", iniPath.c_str());
+    ini.Write(L"appearance", L"theme", L"7");
+    ini.Write(L"appearance", L"language", L"xx");
+    ini.Write(L"appearance", L"units", L"knots");
+    ini.Write(L"appearance", L"acceleration_units", L"ms3");
+    ini.Write(L"layout", L"gmeter_display", L"unknown");
 
-    const SettingsStore store(iniPath);
-    const SettingsState settings = store.Load();
+    const SettingsState settings = ini.Store().Load();
 
     CHECK_FALSE(settings.lightTheme);
     CHECK(settings.language == 0);
     CHECK_FALSE(settings.useMph);
     CHECK(settings.accelerationUnit == AccelerationUnit::G);
     CHECK(settings.gMeterDisplayMode == GMeterDisplayMode::Classic);
-
-    DeleteFileW(iniPath.c_str());
 }
 
 TEST_CASE("settings store reads the legacy window and transparency keys") {
-    const std::wstring iniPath = TemporaryIniPath(L"HaulETA_test_settings_legacy.ini");
-    REQUIRE_FALSE(iniPath.empty());
-    DeleteFileW(iniPath.c_str());
+    const TemporaryIniFile ini(L"HaulETA_test_settings_legacy.ini");
 
-    WritePrivateProfileStringW(L"window", L"x", L"120", iniPath.c_str());
-    WritePrivateProfileStringW(L"window", L"y", L"240", iniPath.c_str());
-    WritePrivateProfileStringW(L"window", L"saved", L"1", iniPath.c_str());
-    WritePrivateProfileStringW(L"transparency", L"eta", L"35", iniPath.c_str());
+    ini.Write(L"window", L"x", L"120");
+    ini.Write(L"window", L"y", L"240");
+    ini.Write(L"window", L"saved", L"1");
+    ini.Write(L"transparency", L"eta", L"35");
 
-    SettingsStore store(iniPath);
+    const SettingsStore store = ini.Store();
     SettingsState settings = store.Load();
 
     CHECK(settings.position.x == 120);
@@ -2240,10 +2238,10 @@ TEST_CASE("settings store reads the legacy window and transparency keys") {
     CHECK(settings.position.saved);
     CHECK(settings.transparency == 35);
 
-    WritePrivateProfileStringW(L"simple", L"x", L"10", iniPath.c_str());
-    WritePrivateProfileStringW(L"simple", L"y", L"20", iniPath.c_str());
-    WritePrivateProfileStringW(L"simple", L"saved", L"1", iniPath.c_str());
-    WritePrivateProfileStringW(L"transparency", L"slider", L"12", iniPath.c_str());
+    ini.Write(L"simple", L"x", L"10");
+    ini.Write(L"simple", L"y", L"20");
+    ini.Write(L"simple", L"saved", L"1");
+    ini.Write(L"transparency", L"slider", L"12");
 
     settings = store.Load();
 
@@ -2251,36 +2249,27 @@ TEST_CASE("settings store reads the legacy window and transparency keys") {
     CHECK(settings.position.y == 20);
     CHECK(settings.position.saved);
     CHECK(settings.transparency == 12);
-
-    DeleteFileW(iniPath.c_str());
 }
 
 TEST_CASE("settings store clamps transparency to the supported range") {
-    const std::wstring iniPath = TemporaryIniPath(L"HaulETA_test_settings_clamp.ini");
-    REQUIRE_FALSE(iniPath.empty());
-    DeleteFileW(iniPath.c_str());
+    const TemporaryIniFile ini(L"HaulETA_test_settings_clamp.ini");
+    const SettingsStore store = ini.Store();
 
-    SettingsStore store(iniPath);
-
-    WritePrivateProfileStringW(L"transparency", L"slider", L"140", iniPath.c_str());
+    ini.Write(L"transparency", L"slider", L"140");
     CHECK(store.Load().transparency == kMaxTransparency);
 
-    WritePrivateProfileStringW(L"transparency", L"slider", L"-5", iniPath.c_str());
+    ini.Write(L"transparency", L"slider", L"-5");
     CHECK(store.Load().transparency == 0);
 
-    WritePrivateProfileStringW(L"transparency", L"slider", L"37", iniPath.c_str());
+    ini.Write(L"transparency", L"slider", L"37");
     CHECK(store.Load().transparency == 37);
 
-    WritePrivateProfileStringW(L"transparency", L"slider", L"opaque", iniPath.c_str());
+    ini.Write(L"transparency", L"slider", L"opaque");
     CHECK(store.Load().transparency == 0);
-
-    DeleteFileW(iniPath.c_str());
 }
 
 TEST_CASE("settings state round-trips through the settings store") {
-    const std::wstring iniPath = TemporaryIniPath(L"HaulETA_test_settings_roundtrip.ini");
-    REQUIRE_FALSE(iniPath.empty());
-    DeleteFileW(iniPath.c_str());
+    const TemporaryIniFile ini(L"HaulETA_test_settings_roundtrip.ini");
 
     SettingsState saved;
     saved.language = 3;
@@ -2294,7 +2283,7 @@ TEST_CASE("settings state round-trips through the settings store") {
     saved.showGMeter = false;
     saved.gMeterDisplayMode = GMeterDisplayMode::Detailed;
 
-    const SettingsStore store(iniPath);
+    const SettingsStore store = ini.Store();
     store.Save(saved);
     const SettingsState loaded = store.Load();
 
@@ -2312,355 +2301,458 @@ TEST_CASE("settings state round-trips through the settings store") {
     CHECK(loaded.gMeterSeparate);
     CHECK_FALSE(loaded.showGMeter);
     CHECK(loaded.gMeterDisplayMode == GMeterDisplayMode::Detailed);
-
-    DeleteFileW(iniPath.c_str());
 }
 
-TEST_CASE("acceleration unit menu field exposes two options in every language") {
-    CHECK(kFieldCount == 5);
-    CHECK(MenuOptionCount(kFieldAccelerationUnits) == 2);
+TEST_CASE("settings preview reflects theme, visibility, separation, display mode, and units") {
+    SettingsMenuFixture fixture;
+    const RECT preview{kMenuRightX + 2, kMenuTileTop + 2, kMenuRightX + kMenuColumnWidth - 2, kMenuTileBottom - 2};
 
-    SettingsState settings;
+    auto capturePreview = [&]() {
+        return RegionPixels(fixture.RenderedPixels(), kOpacityMenuWidth, preview);
+    };
 
-    for (int i = 0; i < kLanguageCount; ++i) {
-        settings.language = i;
-        CHECK(MenuFieldLabel(TextFor(settings), kFieldUnits) != nullptr);
-        CHECK(std::wstring(MenuFieldLabel(TextFor(settings), kFieldUnits)).size() > 0);
-        CHECK(MenuFieldLabel(TextFor(settings), kFieldAccelerationUnits) != nullptr);
-        CHECK(std::wstring(MenuFieldLabel(TextFor(settings), kFieldAccelerationUnits)).size() > 0);
-        CHECK(MenuOptionText(TextFor(settings), kFieldAccelerationUnits, 0) != nullptr);
-        CHECK(std::wstring(MenuOptionText(TextFor(settings), kFieldAccelerationUnits, 0)).size() > 0);
-        CHECK(MenuOptionText(TextFor(settings), kFieldAccelerationUnits, 1) != nullptr);
-        CHECK(std::wstring(MenuOptionText(TextFor(settings), kFieldAccelerationUnits, 1)).size() > 0);
+    const std::vector<uint32_t> base = capturePreview();
+
+    fixture.settings.lightTheme = true;
+    const std::vector<uint32_t> light = capturePreview();
+    CHECK(light != base);
+
+    fixture.settings.lightTheme = false;
+    fixture.settings.gMeterDisplayMode = GMeterDisplayMode::Compact;
+    const std::vector<uint32_t> compact = capturePreview();
+    CHECK(compact != base);
+
+    fixture.settings.gMeterDisplayMode = GMeterDisplayMode::Detailed;
+    const std::vector<uint32_t> detailed = capturePreview();
+    CHECK(detailed != compact);
+    CHECK(detailed != base);
+
+    bool previewHasCyan = false;
+    bool previewHasPurple = false;
+    for (const uint32_t p : detailed) {
+        if (IsCyanPixel(p)) previewHasCyan = true;
+        if (IsPurplePixel(p)) previewHasPurple = true;
     }
+    CHECK(previewHasCyan);
+    CHECK(previewHasPurple);
 
-    settings.language = 0;
-    settings.accelerationUnit = AccelerationUnit::G;
-    CHECK(MenuSelected(settings, kFieldAccelerationUnits) == 0);
-    settings.accelerationUnit = AccelerationUnit::MetersPerSecondSquared;
-    CHECK(MenuSelected(settings, kFieldAccelerationUnits) == 1);
+    fixture.settings.gMeterSeparate = true;
+    const std::vector<uint32_t> detailedSeparated = capturePreview();
+    CHECK(detailedSeparated != detailed);
+
+    fixture.settings.lightTheme = true;
+    const std::vector<uint32_t> detailedLightSeparated = capturePreview();
+    CHECK(detailedLightSeparated != detailedSeparated);
+
+    fixture.settings.lightTheme = false;
+    fixture.settings.gMeterSeparate = false;
+    fixture.settings.gMeterDisplayMode = GMeterDisplayMode::Compact;
+    fixture.settings.accelerationUnit = AccelerationUnit::MetersPerSecondSquared;
+    const std::vector<uint32_t> ms2 = capturePreview();
+    CHECK(ms2 != compact);
+
+    fixture.settings.useMph = true;
+    const std::vector<uint32_t> mph = capturePreview();
+    CHECK(mph != ms2);
+
+    fixture.settings.gMeterSeparate = true;
+    const std::vector<uint32_t> separated = capturePreview();
+    CHECK(separated != mph);
+
+    fixture.settings.showGMeter = false;
+    const std::vector<uint32_t> hidden = capturePreview();
+    CHECK(hidden != separated);
 }
 
-TEST_CASE("g meter display menu field exposes three options in every language and disables when hidden") {
-    CHECK(MenuOptionCount(kFieldGMeterDisplay) == 3);
-
-    SettingsState settings;
-
-    for (int i = 0; i < kLanguageCount; ++i) {
-        settings.language = i;
-        CHECK(MenuFieldLabel(TextFor(settings), kFieldGMeterDisplay) != nullptr);
-        CHECK(std::wstring(MenuFieldLabel(TextFor(settings), kFieldGMeterDisplay)).size() > 0);
-        const std::wstring opt0 = MenuOptionText(TextFor(settings), kFieldGMeterDisplay, 0);
-        const std::wstring opt1 = MenuOptionText(TextFor(settings), kFieldGMeterDisplay, 1);
-        const std::wstring opt2 = MenuOptionText(TextFor(settings), kFieldGMeterDisplay, 2);
-        CHECK(opt0.size() > 0);
-        CHECK(opt1.size() > 0);
-        CHECK(opt2.size() > 0);
-        CHECK(opt0 != opt1);
-        CHECK(opt1 != opt2);
-        CHECK(opt0 != opt2);
+TEST_CASE("every language renders its own field labels and option text") {
+    SettingsMenuFixture fixture;
+    std::vector<std::vector<uint32_t>> renders;
+    for (int language = 0; language < kLanguageCount; ++language) {
+        fixture.settings.language = language;
+        const std::vector<uint32_t> pixels = fixture.RenderedPixels();
+        REQUIRE_FALSE(pixels.empty());
+        for (const std::vector<uint32_t>& earlier : renders) CHECK(pixels != earlier);
+        renders.push_back(pixels);
     }
-
-    settings.language = 0;
-    settings.gMeterDisplayMode = GMeterDisplayMode::Classic;
-    CHECK(MenuSelected(settings, kFieldGMeterDisplay) == 0);
-    settings.gMeterDisplayMode = GMeterDisplayMode::Compact;
-    CHECK(MenuSelected(settings, kFieldGMeterDisplay) == 1);
-    settings.gMeterDisplayMode = GMeterDisplayMode::Detailed;
-    CHECK(MenuSelected(settings, kFieldGMeterDisplay) == 2);
-
-    const RECT showRect = MenuCheckRect(kCheckShowG);
-    const RECT fieldRect = MenuFieldRect(kFieldGMeterDisplay);
-    const RECT separateRect = MenuCheckRect(kCheckSeparateG);
-    CHECK(fieldRect.left == kMenuRightX);
-    CHECK(fieldRect.top > showRect.bottom);
-    CHECK(fieldRect.bottom < separateRect.top);
 }
 
-namespace {
+TEST_CASE("the acceleration unit field renders a different value for each option") {
+    SettingsMenuFixture fixture;
+    const RECT field = MenuFieldRect(kFieldAccelerationUnits);
+    const RECT valueBox{field.left + 16, field.top, field.right - 40, field.bottom};
 
-int CenterX(const RECT& r) { return (r.left + r.right) / 2; }
-int CenterY(const RECT& r) { return (r.top + r.bottom) / 2; }
+    fixture.settings.accelerationUnit = AccelerationUnit::G;
+    const std::vector<uint32_t> g = fixture.RenderedPixels();
+    fixture.settings.accelerationUnit = AccelerationUnit::MetersPerSecondSquared;
+    const std::vector<uint32_t> ms2 = fixture.RenderedPixels();
 
+    CHECK(DeltaFrom(RegionPixels(g, kOpacityMenuWidth, valueBox), RegionPixels(ms2, kOpacityMenuWidth, valueBox)) > 0);
+}
+
+TEST_CASE("the g meter display field renders three distinct values and disables while the g meter is hidden") {
+    SettingsMenuFixture fixture;
+    const RECT field = MenuFieldRect(kFieldGMeterDisplay);
+    const RECT valueBox{field.left + 16, field.top, field.right - 40, field.bottom};
+
+    std::vector<std::vector<uint32_t>> values;
+    for (const GMeterDisplayMode mode : {GMeterDisplayMode::Classic, GMeterDisplayMode::Compact,
+             GMeterDisplayMode::Detailed}) {
+        fixture.settings.gMeterDisplayMode = mode;
+        values.push_back(RegionPixels(fixture.RenderedPixels(), kOpacityMenuWidth, valueBox));
+    }
+    CHECK(DeltaFrom(values[0], values[1]) > 0);
+    CHECK(DeltaFrom(values[1], values[2]) > 0);
+    CHECK(DeltaFrom(values[0], values[2]) > 0);
+
+    fixture.settings.gMeterDisplayMode = GMeterDisplayMode::Classic;
+    const std::vector<uint32_t> enabled = fixture.RenderedPixels();
+    fixture.settings.showGMeter = false;
+    const std::vector<uint32_t> disabled = fixture.RenderedPixels();
+    const RECT enabledField = MenuFieldRect(kFieldGMeterDisplay);
+    CHECK(DeltaFrom(RegionPixels(enabled, kOpacityMenuWidth, enabledField),
+        RegionPixels(disabled, kOpacityMenuWidth, enabledField)) > 0);
 }
 
 TEST_CASE("clicking a dropdown opens it without committing settings") {
-    SettingsMenu menu;
-    SettingsState settings;
+    SettingsMenuFixture fixture;
 
-    const RECT field = MenuFieldRect(kFieldTheme);
-    const MenuAction action = menu.OnLButtonDown(settings, CenterX(field), CenterY(field));
+    const MenuAction action = fixture.ClickField(kFieldTheme);
 
-    CHECK(menu.OpenField() == kFieldTheme);
     CHECK(action.repaint);
     CHECK_FALSE(action.commitSettings);
     CHECK_FALSE(action.closeRequested);
     CHECK_FALSE(action.captureMouse);
     CHECK_FALSE(action.releaseMouse);
     CHECK_FALSE(action.applyLiveTransparency);
+    CHECK(action.overlay == OverlayEffect::None);
+}
+
+TEST_CASE("an open dropdown renders over its field and another field replaces it") {
+    SettingsMenuFixture fixture;
+
+    const std::vector<uint32_t> closed = fixture.RenderedPixels();
+    fixture.ClickField(kFieldTheme);
+    const std::vector<uint32_t> opened = fixture.RenderedPixels();
+    const RECT list = MenuListRect(kFieldTheme);
+    CHECK(DeltaFrom(RegionPixels(closed, kOpacityMenuWidth, list),
+        RegionPixels(opened, kOpacityMenuWidth, list)) > 0);
+
+    const MenuAction switched = fixture.ClickField(kFieldUnits);
+    CHECK(switched.repaint);
+    CHECK_FALSE(switched.commitSettings);
+    const std::vector<uint32_t> switchedPixels = fixture.RenderedPixels();
+    CHECK(DeltaFrom(RegionPixels(opened, kOpacityMenuWidth, MenuListRect(kFieldTheme)),
+        RegionPixels(switchedPixels, kOpacityMenuWidth, MenuListRect(kFieldTheme))) > 0);
+    CHECK(DeltaFrom(RegionPixels(closed, kOpacityMenuWidth, MenuListRect(kFieldUnits)),
+        RegionPixels(switchedPixels, kOpacityMenuWidth, MenuListRect(kFieldUnits))) > 0);
 }
 
 TEST_CASE("selecting a dropdown option applies it and commits settings") {
-    SettingsMenu menu;
-    SettingsState settings;
-    settings.lightTheme = false;
+    SettingsMenuFixture fixture;
+    fixture.settings.lightTheme = false;
 
-    const RECT field = MenuFieldRect(kFieldTheme);
-    menu.OnLButtonDown(settings, CenterX(field), CenterY(field));
+    fixture.ClickField(kFieldTheme);
+    const MenuAction action = fixture.ClickOption(kFieldTheme, 1);
 
-    const RECT option = MenuOptionRect(kFieldTheme, 1);
-    const MenuAction action = menu.OnLButtonDown(settings, CenterX(option), CenterY(option));
-
-    CHECK(settings.lightTheme);
-    CHECK(menu.OpenField() == kHitNone);
+    CHECK(fixture.settings.lightTheme);
     CHECK(action.commitSettings);
     CHECK(action.repaint);
+    CHECK(action.overlay == OverlayEffect::Repaint);
     CHECK_FALSE(action.applyLiveTransparency);
     CHECK_FALSE(action.closeRequested);
+
+    const std::vector<uint32_t> light = fixture.RenderedPixels();
+    fixture.menu.ResetForOpen();
+    fixture.settings.lightTheme = false;
+    const std::vector<uint32_t> dark = fixture.RenderedPixels();
+    const RECT preview{kMenuRightX + 2, kMenuTileTop + 2, kMenuRightX + kMenuColumnWidth - 2, kMenuTileBottom - 2};
+    CHECK(DeltaFrom(RegionPixels(dark, kOpacityMenuWidth, preview),
+        RegionPixels(light, kOpacityMenuWidth, preview)) > 0);
 }
 
-TEST_CASE("selecting a language option requests the live refresh that carries localized titles") {
-    SettingsMenu menu;
-    SettingsState settings;
+TEST_CASE("selecting a language option repaints through a retitle and commits settings") {
+    SettingsMenuFixture fixture;
 
-    const RECT field = MenuFieldRect(kFieldLanguage);
-    menu.OnLButtonDown(settings, CenterX(field), CenterY(field));
+    fixture.ClickField(kFieldLanguage);
+    const MenuAction action = fixture.ClickOption(kFieldLanguage, 2);
 
-    const RECT option = MenuOptionRect(kFieldLanguage, 2);
-    const MenuAction action = menu.OnLButtonDown(settings, CenterX(option), CenterY(option));
-
-    CHECK(settings.language == 2);
+    CHECK(fixture.settings.language == 2);
     CHECK(action.overlay == OverlayEffect::RetitleAndRepaint);
     CHECK(action.commitSettings);
 }
 
+TEST_CASE("selecting a g meter display option relayouts the overlays") {
+    SettingsMenuFixture fixture;
+
+    fixture.ClickField(kFieldGMeterDisplay);
+    const MenuAction action = fixture.ClickOption(kFieldGMeterDisplay, 2);
+
+    CHECK(fixture.settings.gMeterDisplayMode == GMeterDisplayMode::Detailed);
+    CHECK(action.overlay == OverlayEffect::Relayout);
+    CHECK(action.commitSettings);
+}
+
+TEST_CASE("selecting a speed unit option repaints the overlays") {
+    SettingsMenuFixture fixture;
+
+    fixture.ClickField(kFieldUnits);
+    const MenuAction action = fixture.ClickOption(kFieldUnits, 1);
+
+    CHECK(fixture.settings.useMph);
+    CHECK(action.overlay == OverlayEffect::Repaint);
+    CHECK(action.commitSettings);
+}
+
+TEST_CASE("selecting an acceleration unit option repaints the overlays") {
+    SettingsMenuFixture fixture;
+
+    fixture.ClickField(kFieldAccelerationUnits);
+    const MenuAction action = fixture.ClickOption(kFieldAccelerationUnits, 1);
+
+    CHECK(fixture.settings.accelerationUnit == AccelerationUnit::MetersPerSecondSquared);
+    CHECK(action.overlay == OverlayEffect::Repaint);
+    CHECK(action.commitSettings);
+}
+
 TEST_CASE("the g meter display field is unresponsive while the g meter is hidden") {
-    SettingsMenu menu;
-    SettingsState settings;
-    settings.showGMeter = false;
+    SettingsMenuFixture fixture;
+    fixture.settings.showGMeter = false;
 
-    const RECT field = MenuFieldRect(kFieldGMeterDisplay);
-    const MenuAction action = menu.OnLButtonDown(settings, CenterX(field), CenterY(field));
+    const MenuAction action = fixture.ClickField(kFieldGMeterDisplay);
 
-    CHECK(menu.OpenField() == kHitNone);
     CHECK_FALSE(action.commitSettings);
     CHECK_FALSE(action.closeRequested);
 
-    const RECT option = MenuOptionRect(kFieldGMeterDisplay, 2);
-    menu.OnLButtonDown(settings, CenterX(option), CenterY(option));
-    CHECK(settings.gMeterDisplayMode == GMeterDisplayMode::Classic);
+    fixture.ClickOption(kFieldGMeterDisplay, 2);
+    CHECK(fixture.settings.gMeterDisplayMode == GMeterDisplayMode::Classic);
 }
 
 TEST_CASE("clicking outside an open dropdown only closes the dropdown") {
-    SettingsMenu menu;
-    SettingsState settings;
+    SettingsMenuFixture fixture;
 
-    const RECT field = MenuFieldRect(kFieldGMeterDisplay);
-    menu.OnLButtonDown(settings, CenterX(field), CenterY(field));
-    REQUIRE(menu.OpenField() == kFieldGMeterDisplay);
+    fixture.ClickField(kFieldGMeterDisplay);
+    const MenuAction action = fixture.ClickCheck(kCheckShowG);
 
-    const RECT show = MenuCheckRect(kCheckShowG);
-    const MenuAction action = menu.OnLButtonDown(settings, CenterX(show), CenterY(show));
-
-    CHECK(settings.showGMeter);
-    CHECK(menu.OpenField() == kHitNone);
+    CHECK(fixture.settings.showGMeter);
     CHECK_FALSE(action.commitSettings);
     CHECK(action.repaint);
 }
 
-TEST_CASE("toggling the show check hides the g meter and commits the layout") {
-    SettingsMenu menu;
-    SettingsState settings;
-    settings.showGMeter = true;
+TEST_CASE("toggling the show check hides the g meter, relayouts and raises the menu") {
+    SettingsMenuFixture fixture;
 
-    const RECT show = MenuCheckRect(kCheckShowG);
-    const MenuAction action = menu.OnLButtonDown(settings, CenterX(show), CenterY(show));
+    const MenuAction action = fixture.ClickCheck(kCheckShowG);
 
-    CHECK_FALSE(settings.showGMeter);
+    CHECK_FALSE(fixture.settings.showGMeter);
     CHECK(action.commitSettings);
     CHECK(action.overlay == OverlayEffect::RelayoutAndRaise);
     CHECK(action.repaint);
     CHECK_FALSE(action.closeRequested);
 }
 
+TEST_CASE("toggling the separation check relayouts and raises the menu") {
+    SettingsMenuFixture fixture;
+
+    const MenuAction action = fixture.ClickCheck(kCheckSeparateG);
+
+    CHECK(fixture.settings.gMeterSeparate);
+    CHECK(action.commitSettings);
+    CHECK(action.overlay == OverlayEffect::RelayoutAndRaise);
+}
+
 TEST_CASE("dragging the slider previews transparency live and commits only on release") {
-    SettingsMenu menu;
-    SettingsState settings;
-    settings.transparency = 40;
+    SettingsMenuFixture fixture;
+    fixture.settings.transparency = 40;
 
     const RECT slider = MenuSliderRect();
     const int pressed = slider.left + 10;
-    const MenuAction down = menu.OnLButtonDown(settings, pressed, CenterY(slider));
+    const MenuAction down = fixture.ClickSlider(pressed);
 
     CHECK(down.captureMouse);
     CHECK(down.applyLiveTransparency);
     CHECK_FALSE(down.commitSettings);
-    CHECK(settings.transparency == 0);
+    CHECK(down.overlay == OverlayEffect::None);
+    CHECK(fixture.settings.transparency == 0);
 
-    const MenuAction unchanged = menu.OnLButtonDown(settings, pressed, CenterY(slider));
+    const MenuAction unchanged = fixture.ClickSlider(pressed);
     CHECK_FALSE(unchanged.applyLiveTransparency);
 
-    const MenuAction move = menu.OnMouseMove(settings, slider.right - 10, CenterY(slider));
+    const MenuAction move = fixture.MoveTo(slider.right - 10, CenterY(slider));
     CHECK(move.applyLiveTransparency);
     CHECK(move.repaint);
     CHECK_FALSE(move.commitSettings);
-    CHECK(settings.transparency == kMaxTransparency);
+    CHECK(fixture.settings.transparency == kMaxTransparency);
 
-    const MenuAction up = menu.OnLButtonUp(settings);
+    const MenuAction up = fixture.menu.OnLButtonUp(fixture.settings);
     CHECK(up.commitSettings);
     CHECK(up.releaseMouse);
     CHECK(up.repaint);
     CHECK_FALSE(up.applyLiveTransparency);
-    CHECK(settings.transparency == kMaxTransparency);
+    CHECK(up.overlay == OverlayEffect::None);
+    CHECK(fixture.settings.transparency == kMaxTransparency);
 }
 
 TEST_CASE("a slider drag keeps the thumb hot until the pointer is released") {
-    SettingsMenu menu;
-    SettingsState settings;
+    SettingsMenuFixture fixture;
 
     const RECT slider = MenuSliderRect();
-    menu.OnLButtonDown(settings, CenterX(slider), CenterY(slider));
-    const MenuAction move = menu.OnMouseMove(settings, slider.left + 10, slider.top - 200);
-
+    fixture.ClickSlider(slider.left + 10);
+    const MenuAction move = fixture.MoveTo(slider.left + 10, slider.top - 200);
     CHECK(move.repaint);
-    CHECK(menu.HotTarget() == kHitSlider);
+    const std::vector<uint32_t> dragging = fixture.RenderedPixels();
+
+    const MenuAction away = fixture.MoveTo(slider.left + 10, slider.top - 200);
+    CHECK_FALSE(away.repaint);
+
+    fixture.menu.OnLButtonUp(fixture.settings);
+    const MenuAction released = fixture.MoveTo(slider.left + 10, slider.top - 200);
+    CHECK(released.repaint);
+    const std::vector<uint32_t> releasedPixels = fixture.RenderedPixels();
+
+    const RECT thumb{slider.left - 2, slider.top - 14, slider.left + 46, slider.bottom + 14};
+    CHECK(DeltaFrom(RegionPixels(dragging, kOpacityMenuWidth, thumb),
+        RegionPixels(releasedPixels, kOpacityMenuWidth, thumb)) > 0);
 }
 
 TEST_CASE("losing the capture during a slider drag commits the settings once") {
-    SettingsMenu menu;
-    SettingsState settings;
+    SettingsMenuFixture fixture;
 
     const RECT slider = MenuSliderRect();
-    menu.OnLButtonDown(settings, slider.left + 10, CenterY(slider));
-    menu.OnMouseMove(settings, slider.right - 10, CenterY(slider));
+    fixture.ClickSlider(slider.left + 10);
+    fixture.MoveTo(slider.right - 10, CenterY(slider));
 
-    const MenuAction lost = menu.OnCaptureChanged(settings);
+    const MenuAction lost = fixture.menu.OnCaptureChanged(fixture.settings);
     CHECK(lost.commitSettings);
     CHECK_FALSE(lost.releaseMouse);
     CHECK_FALSE(lost.repaint);
 
-    const MenuAction release = menu.OnLButtonUp(settings);
+    const MenuAction release = fixture.menu.OnLButtonUp(fixture.settings);
     CHECK_FALSE(release.commitSettings);
     CHECK_FALSE(release.releaseMouse);
 }
 
 TEST_CASE("escape closes an open dropdown before it closes the menu") {
-    SettingsMenu menu;
-    SettingsState settings;
+    SettingsMenuFixture fixture;
 
-    const RECT field = MenuFieldRect(kFieldUnits);
-    menu.OnLButtonDown(settings, CenterX(field), CenterY(field));
-    REQUIRE(menu.OpenField() == kFieldUnits);
+    fixture.ClickField(kFieldUnits);
+    const std::vector<uint32_t> open = fixture.RenderedPixels();
 
-    const MenuAction closedDropdown = menu.OnKeyDown(settings, VK_ESCAPE);
-    CHECK(menu.OpenField() == kHitNone);
+    const MenuAction closedDropdown = fixture.menu.OnKeyDown(fixture.settings, VK_ESCAPE);
     CHECK(closedDropdown.repaint);
     CHECK_FALSE(closedDropdown.closeRequested);
+    const std::vector<uint32_t> closed = fixture.RenderedPixels();
+    const RECT list = MenuListRect(kFieldUnits);
+    CHECK(DeltaFrom(RegionPixels(open, kOpacityMenuWidth, list),
+        RegionPixels(closed, kOpacityMenuWidth, list)) > 0);
 
-    const MenuAction closedMenu = menu.OnKeyDown(settings, VK_ESCAPE);
+    const MenuAction closedMenu = fixture.menu.OnKeyDown(fixture.settings, VK_ESCAPE);
     CHECK(closedMenu.closeRequested);
     CHECK(closedMenu.repaint);
 }
 
 TEST_CASE("a key other than escape leaves the menu untouched") {
-    SettingsMenu menu;
-    SettingsState settings;
+    SettingsMenuFixture fixture;
 
-    const MenuAction action = menu.OnKeyDown(settings, VK_RETURN);
+    const MenuAction action = fixture.menu.OnKeyDown(fixture.settings, VK_RETURN);
     CHECK_FALSE(action.repaint);
     CHECK_FALSE(action.closeRequested);
 }
 
 TEST_CASE("the close and done controls request that the menu closes") {
-    SettingsMenu menu;
-    SettingsState settings;
+    SettingsMenuFixture fixture;
 
-    const RECT close = MenuCloseRect();
-    const MenuAction closeAction = menu.OnLButtonDown(settings, CenterX(close), CenterY(close));
+    const MenuAction closeAction = fixture.ClickControl(MenuCloseRect());
     CHECK(closeAction.closeRequested);
 
-    const RECT done = MenuDoneRect();
-    const MenuAction doneAction = menu.OnLButtonDown(settings, CenterX(done), CenterY(done));
+    const MenuAction doneAction = fixture.ClickControl(MenuDoneRect());
     CHECK(doneAction.closeRequested);
 }
 
 TEST_CASE("deactivation closes an open dropdown") {
-    SettingsMenu menu;
-    SettingsState settings;
+    SettingsMenuFixture fixture;
 
-    const RECT field = MenuFieldRect(kFieldAccelerationUnits);
-    menu.OnLButtonDown(settings, CenterX(field), CenterY(field));
-    REQUIRE(menu.OpenField() == kFieldAccelerationUnits);
-
-    const MenuAction action = menu.OnDeactivate(settings);
-    CHECK(menu.OpenField() == kHitNone);
+    fixture.ClickField(kFieldAccelerationUnits);
+    const std::vector<uint32_t> open = fixture.RenderedPixels();
+    const MenuAction action = fixture.menu.OnDeactivate(fixture.settings);
     CHECK(action.repaint);
 
-    const MenuAction idle = menu.OnDeactivate(settings);
+    const MenuAction idle = fixture.menu.OnDeactivate(fixture.settings);
     CHECK_FALSE(idle.repaint);
+
+    const std::vector<uint32_t> closed = fixture.RenderedPixels();
+    const RECT list = MenuListRect(kFieldAccelerationUnits);
+    CHECK(DeltaFrom(RegionPixels(open, kOpacityMenuWidth, list),
+        RegionPixels(closed, kOpacityMenuWidth, list)) > 0);
 }
 
 TEST_CASE("mouse leave clears the hot target") {
-    SettingsMenu menu;
-    SettingsState settings;
+    SettingsMenuFixture fixture;
 
     const RECT done = MenuDoneRect();
-    const MenuAction hover = menu.OnMouseMove(settings, CenterX(done), CenterY(done));
-    CHECK(menu.HotTarget() == kHitDone);
+    const std::vector<uint32_t> idle = fixture.RenderedPixels();
+    const MenuAction hover = fixture.MoveTo(CenterX(done), CenterY(done));
     CHECK(hover.repaint);
+    const std::vector<uint32_t> hot = fixture.RenderedPixels();
+    CHECK(DeltaFrom(RegionPixels(idle, kOpacityMenuWidth, done), RegionPixels(hot, kOpacityMenuWidth, done)) > 0);
 
-    const MenuAction leave = menu.OnMouseLeave(settings);
-    CHECK(menu.HotTarget() == kHitNone);
-    CHECK_FALSE(menu.Tracking());
+    const MenuAction leave = fixture.menu.OnMouseLeave(fixture.settings);
+    CHECK_FALSE(fixture.menu.Tracking());
     CHECK(leave.repaint);
+    const std::vector<uint32_t> left = fixture.RenderedPixels();
+    CHECK(DeltaFrom(RegionPixels(hot, kOpacityMenuWidth, done), RegionPixels(left, kOpacityMenuWidth, done)) > 0);
 
-    const MenuAction second = menu.OnMouseLeave(settings);
+    const MenuAction second = fixture.menu.OnMouseLeave(fixture.settings);
     CHECK_FALSE(second.repaint);
 }
 
-TEST_CASE("mouse leave keeps the slider hot during a drag") {
-    SettingsMenu menu;
-    SettingsState settings;
+TEST_CASE("mouse leave keeps the slider dragging until the pointer is released") {
+    SettingsMenuFixture fixture;
 
     const RECT slider = MenuSliderRect();
-    menu.OnLButtonDown(settings, CenterX(slider), CenterY(slider));
-    menu.OnMouseMove(settings, CenterX(slider), CenterY(slider));
+    fixture.ClickSlider(slider.left + 10);
+    const MenuAction away = fixture.MoveTo(kMenuPad, 62);
+    CHECK(away.repaint);
+    const std::vector<uint32_t> dragging = fixture.RenderedPixels();
 
-    const MenuAction leave = menu.OnMouseLeave(settings);
+    const MenuAction leave = fixture.menu.OnMouseLeave(fixture.settings);
     CHECK_FALSE(leave.repaint);
-    CHECK(menu.HotTarget() == kHitSlider);
+
+    fixture.menu.OnLButtonUp(fixture.settings);
+    const MenuAction afterRelease = fixture.menu.OnMouseLeave(fixture.settings);
+    CHECK(afterRelease.repaint);
+    const std::vector<uint32_t> released = fixture.RenderedPixels();
+
+    const RECT thumb{slider.left - 2, slider.top - 14, slider.left + 46, slider.bottom + 14};
+    CHECK(DeltaFrom(RegionPixels(dragging, kOpacityMenuWidth, thumb),
+        RegionPixels(released, kOpacityMenuWidth, thumb)) > 0);
 }
 
 TEST_CASE("the caption region excludes the close control and closes over an open dropdown") {
-    SettingsMenu menu;
-    SettingsState settings;
+    SettingsMenuFixture fixture;
 
-    CHECK(menu.InCaptionRegion(kMenuPad, 20));
-    CHECK_FALSE(menu.InCaptionRegion(CenterX(MenuCloseRect()), CenterY(MenuCloseRect())));
-    CHECK_FALSE(menu.InCaptionRegion(kMenuPad, kMenuHeaderHeight + 4));
+    CHECK(fixture.menu.InCaptionRegion(kMenuPad, 20));
+    CHECK_FALSE(fixture.menu.InCaptionRegion(CenterX(MenuCloseRect()), CenterY(MenuCloseRect())));
+    CHECK_FALSE(fixture.menu.InCaptionRegion(kMenuPad, kMenuHeaderHeight + 4));
 
-    const RECT field = MenuFieldRect(kFieldLanguage);
-    menu.OnLButtonDown(settings, CenterX(field), CenterY(field));
-    CHECK_FALSE(menu.InCaptionRegion(kMenuPad, 20));
+    fixture.ClickField(kFieldLanguage);
+    CHECK_FALSE(fixture.menu.InCaptionRegion(kMenuPad, 20));
 }
 
 TEST_CASE("reopening the menu clears the open dropdown and the hot target") {
-    SettingsMenu menu;
-    SettingsState settings;
+    SettingsMenuFixture fixture;
 
-    const RECT field = MenuFieldRect(kFieldTheme);
-    menu.OnLButtonDown(settings, CenterX(field), CenterY(field));
-    const RECT done = MenuDoneRect();
-    menu.OnMouseMove(settings, CenterX(done), CenterY(done));
-    REQUIRE(menu.OpenField() == kFieldTheme);
-    REQUIRE(menu.HotTarget() == kHitDone);
+    fixture.ClickField(kFieldTheme);
+    fixture.MoveTo(CenterX(MenuDoneRect()), CenterY(MenuDoneRect()));
+    const std::vector<uint32_t> before = fixture.RenderedPixels();
 
-    menu.ResetForOpen();
+    fixture.menu.ResetForOpen();
+    const std::vector<uint32_t> after = fixture.RenderedPixels();
 
-    CHECK(menu.OpenField() == kHitNone);
-    CHECK(menu.HotTarget() == kHitNone);
+    CHECK(DeltaFrom(RegionPixels(before, kOpacityMenuWidth, MenuListRect(kFieldTheme)),
+        RegionPixels(after, kOpacityMenuWidth, MenuListRect(kFieldTheme))) > 0);
+    CHECK(DeltaFrom(RegionPixels(before, kOpacityMenuWidth, MenuDoneRect()),
+        RegionPixels(after, kOpacityMenuWidth, MenuDoneRect())) > 0);
 }
-
 TEST_CASE("combined main panel has no vertical divider while preserving the g meter card") {
     MainPanelCompositor compositor;
     MainPanelRequest request;

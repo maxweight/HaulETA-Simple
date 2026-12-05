@@ -2369,8 +2369,6 @@ public:
     void ResetForOpen();
     MenuView Render(const SettingsState& settings, const TelemetrySnapshot& snapshot, const GForceReading& gForce);
     bool InCaptionRegion(int x, int y) const;
-    int OpenField() const { return openField; }
-    int HotTarget() const { return hotTarget; }
     bool Tracking() const { return tracking; }
     void SetTracking(bool value) { tracking = value; }
     MenuAction OnMouseMove(SettingsState& settings, int x, int y);
