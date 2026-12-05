@@ -2120,6 +2120,10 @@ private:
     std::wstring path;
 };
 
+std::function<std::wstring()> AtPath(std::wstring path) {
+    return [path] { return path; };
+}
+
 class TemporaryIniFile {
 public:
     explicit TemporaryIniFile(const wchar_t* name) : file(name) {}
@@ -2855,7 +2859,7 @@ TEST_CASE("game log watcher follows walker enter and exit lines") {
     const TemporaryLogFile log(L"HaulETA_test_gamelog_onfoot.log");
     REQUIRE_FALSE(log.Path().empty());
     log.Replace("");
-    GameLogWatcher watcher(log.Path());
+    GameLogWatcher watcher(AtPath(log.Path()));
 
     watcher.Poll();
     CHECK_FALSE(watcher.OnFoot());
@@ -2876,7 +2880,7 @@ TEST_CASE("game log watcher follows walker enter and exit lines") {
 TEST_CASE("game log watcher ignores walker lines that lack the mod prefix") {
     const TemporaryLogFile log(L"HaulETA_test_gamelog_prefix.log");
     log.Replace("");
-    GameLogWatcher watcher(log.Path());
+    GameLogWatcher watcher(AtPath(log.Path()));
 
     watcher.Poll();
     REQUIRE_FALSE(watcher.OnFoot());
@@ -2897,7 +2901,7 @@ TEST_CASE("game log watcher ignores walker lines that lack the mod prefix") {
 TEST_CASE("game log watcher reassembles walker lines split across writes") {
     const TemporaryLogFile log(L"HaulETA_test_gamelog_split.log");
     log.Replace("");
-    GameLogWatcher watcher(log.Path());
+    GameLogWatcher watcher(AtPath(log.Path()));
 
     log.Append("[TMRealWalk] [walker] ent");
     watcher.Poll();
@@ -2919,7 +2923,7 @@ TEST_CASE("game log watcher reassembles walker lines split across writes") {
 TEST_CASE("game log watcher resets on-foot state when the log is truncated") {
     const TemporaryLogFile log(L"HaulETA_test_gamelog_truncate.log");
     log.Replace("");
-    GameLogWatcher watcher(log.Path());
+    GameLogWatcher watcher(AtPath(log.Path()));
 
     log.Append("[TMRealWalk] [walker] enter at world 7.25\n");
     watcher.Poll();
@@ -2941,7 +2945,7 @@ TEST_CASE("game log watcher resets on-foot state when the log is truncated") {
 TEST_CASE("game log watcher discards a partial line when the game restarts the log") {
     const TemporaryLogFile log(L"HaulETA_test_gamelog_partial.log");
     log.Replace("");
-    GameLogWatcher watcher(log.Path());
+    GameLogWatcher watcher(AtPath(log.Path()));
 
     log.Append("[TMRealWalk] [walker] ent");
     watcher.Poll();
@@ -2956,6 +2960,32 @@ TEST_CASE("game log watcher discards a partial line when the game restarts the l
     CHECK(watcher.OnFoot());
 }
 
+TEST_CASE("game log watcher resolves an absent log path again on the next poll") {
+    const TemporaryLogFile log(L"HaulETA_test_gamelog_lazy.log");
+    log.Replace("");
+    int resolutions = 0;
+    GameLogWatcher watcher([&resolutions, &log] {
+        ++resolutions;
+        return resolutions < 3 ? std::wstring() : log.Path();
+    });
+
+    watcher.Poll();
+    CHECK_FALSE(watcher.OnFoot());
+    watcher.Poll();
+    CHECK_FALSE(watcher.OnFoot());
+    CHECK(resolutions == 2);
+
+    log.Append("[TMRealWalk] [walker] enter at world 5\n");
+    watcher.Poll();
+    CHECK(watcher.OnFoot());
+    CHECK(resolutions == 3);
+
+    log.Append("[TMRealWalk] [walker] exit at world 5\n");
+    watcher.Poll();
+    CHECK_FALSE(watcher.OnFoot());
+    CHECK(resolutions == 3);
+}
+
 TEST_CASE("game log watcher tolerates a log file that is absent or appears later") {
     const TemporaryLogFile log(L"HaulETA_test_gamelog_missing.log");
     REQUIRE_FALSE(log.Path().empty());
@@ -2964,7 +2994,7 @@ TEST_CASE("game log watcher tolerates a log file that is absent or appears later
     watcher.Poll();
     CHECK_FALSE(watcher.OnFoot());
 
-    watcher = GameLogWatcher(log.Path());
+    watcher = GameLogWatcher(AtPath(log.Path()));
     watcher.Poll();
     watcher.Poll();
     CHECK_FALSE(watcher.OnFoot());
@@ -2977,7 +3007,7 @@ TEST_CASE("game log watcher tolerates a log file that is absent or appears later
 TEST_CASE("game log watcher moves its file handle and never copies it") {
     const TemporaryLogFile log(L"HaulETA_test_gamelog_move.log");
     log.Replace("[TMRealWalk] [walker] enter at world 1.5\n");
-    GameLogWatcher watcher(log.Path());
+    GameLogWatcher watcher(AtPath(log.Path()));
     watcher.Poll();
     REQUIRE(watcher.OnFoot());
 

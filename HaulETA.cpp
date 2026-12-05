@@ -2069,7 +2069,7 @@ constexpr size_t kLogPartialLineLimit = 65536;
 class GameLogWatcher {
 public:
     GameLogWatcher() = default;
-    explicit GameLogWatcher(std::wstring logPath) : path(std::move(logPath)) {}
+    explicit GameLogWatcher(std::function<std::wstring()> resolvePath) : resolvePath(std::move(resolvePath)) {}
     ~GameLogWatcher() { Close(); }
     GameLogWatcher(const GameLogWatcher&) = delete;
     GameLogWatcher& operator=(const GameLogWatcher&) = delete;
@@ -2090,6 +2090,7 @@ private:
     void Take(GameLogWatcher& other) noexcept;
     void ScanLine(const std::string& line);
 
+    std::function<std::wstring()> resolvePath;
     std::wstring path;
     HANDLE file = INVALID_HANDLE_VALUE;
     LONGLONG offset = 0;
@@ -2110,6 +2111,7 @@ void GameLogWatcher::Close() {
 }
 
 void GameLogWatcher::Take(GameLogWatcher& other) noexcept {
+    resolvePath = std::move(other.resolvePath);
     path = std::move(other.path);
     file = other.file;
     offset = other.offset;
@@ -2122,6 +2124,7 @@ void GameLogWatcher::Take(GameLogWatcher& other) noexcept {
     other.buffer.clear();
     other.onFoot = false;
     other.path.clear();
+    other.resolvePath = nullptr;
 }
 
 void GameLogWatcher::ScanLine(const std::string& line) {
@@ -2132,6 +2135,7 @@ void GameLogWatcher::ScanLine(const std::string& line) {
 
 void GameLogWatcher::Poll() {
     if (file == INVALID_HANDLE_VALUE) {
+        if (path.empty() && resolvePath) path = resolvePath();
         if (path.empty()) return;
         file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
             nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
@@ -3018,7 +3022,7 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 
 void WindowMain() {
     g_settings = HostSettingsStore().Load();
-    g_gameLog = GameLogWatcher(GameLogPath());
+    g_gameLog = GameLogWatcher(GameLogPath);
     g_menu = std::make_unique<SettingsMenu>(g_module);
     g_compositor = std::make_unique<MainPanelCompositor>(g_module);
     g_retainedMain = RetainedFrame{};
