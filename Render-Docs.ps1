@@ -21,10 +21,11 @@ $resourceScript = Join-Path $root 'HaulETA.rc'
 $resource = Join-Path $outDir 'HaulETA.res'
 $object = Join-Path $outDir 'Render-Docs.obj'
 $include = Join-Path $root 'thirdparty\scs_sdk_include'
+$ruleset = Join-Path $root 'rulesets\HaulETA.ruleset'
 $output = Join-Path $outDir 'Render-Docs.exe'
 
 $rc = 'rc.exe /nologo /fo "{0}" "{1}"' -f $resource, $resourceScript
-$compile = 'cl.exe /nologo /EHsc /std:c++17 /utf-8 /O2 /DUNICODE /D_UNICODE /I "{0}" /Fo"{1}" "{2}" "{3}" user32.lib gdi32.lib shell32.lib ole32.lib windowscodecs.lib /link /OUT:"{4}"' -f $include, $object, $toolSource, $resource, $output
+$compile = 'cl.exe /nologo /std:c++17 /utf-8 /O2 /W4 /WX /permissive- /sdl /GR- /EHsc /DUNICODE /D_UNICODE /analyze /analyze:plugin EspXEngine.dll /analyze:ruleset "{0}" /external:W0 /analyze:external- /external:I "{1}" /Fo"{2}" "{3}" "{4}" user32.lib gdi32.lib shell32.lib ole32.lib windowscodecs.lib /link /OUT:"{5}"' -f $ruleset, $include, $object, $toolSource, $resource, $output
 
 $env:PATH = (Split-Path -Parent $vswhere) + ';' + $env:PATH
 $cmd = 'call "{0}" >nul && cd /d "{1}" && {2} && {3}' -f $vcvars, $root, $rc, $compile

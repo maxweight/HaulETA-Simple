@@ -127,7 +127,7 @@ bool RenderSurfaceSample(const TelemetrySnapshot& snapshot, const GMeter& meter,
 
 }
 
-int wmain(int argc, wchar_t** argv) {
+int wmain(int argc, const wchar_t* const* argv) {
     if (argc < 3) return 2;
     if (FAILED(CoInitializeEx(nullptr, COINIT_MULTITHREADED))) return 1;
 

@@ -514,9 +514,9 @@ enum class AccelerationUnit { G, MetersPerSecondSquared };
 
 bool g_useMph = false;
 AccelerationUnit g_accelerationUnit = AccelerationUnit::G;
-double SpeedInUnits(double metresPerSecond, bool useMph) { return metresPerSecond * (useMph ? 2.2369362921 : 3.6); }
+constexpr double SpeedInUnits(double metresPerSecond, bool useMph) { return metresPerSecond * (useMph ? 2.2369362921 : 3.6); }
 const wchar_t* SpeedUnitText(const UiText* text, bool useMph) { return useMph ? text->mph : text->kmh; }
-double AccelerationInUnits(double g, AccelerationUnit unit) {
+constexpr double AccelerationInUnits(double g, AccelerationUnit unit) {
     return unit == AccelerationUnit::MetersPerSecondSquared ? g * kGravity : g;
 }
 void FormatAccelerationValue(wchar_t* buffer, size_t count, double g, AccelerationUnit unit) {
@@ -590,7 +590,7 @@ long long SteadyMillis() {
 
 std::wstring SettingsPath() {
     wchar_t base[MAX_PATH]{};
-    DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", base, MAX_PATH);
+    const DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", base, MAX_PATH);
     if (!n || n >= MAX_PATH) return L"";
     std::wstring folder = std::wstring(base) + L"\\HaulETA-Simple";
     CreateDirectoryW(folder.c_str(), nullptr);
@@ -814,12 +814,12 @@ COLORREF Ref(Rgb c) { return RGB(c.r, c.g, c.b); }
 
 Rgb Mix(Rgb a, Rgb b, double t) {
     t = std::clamp(t, 0.0, 1.0);
-    return {static_cast<int>(std::lround(a.r + (b.r - a.r) * t)),
-        static_cast<int>(std::lround(a.g + (b.g - a.g) * t)),
-        static_cast<int>(std::lround(a.b + (b.b - a.b) * t))};
+    return {static_cast<int>(std::lround(a.r + (static_cast<double>(b.r) - a.r) * t)),
+        static_cast<int>(std::lround(a.g + (static_cast<double>(b.g) - a.g) * t)),
+        static_cast<int>(std::lround(a.b + (static_cast<double>(b.b) - a.b) * t))};
 }
 
-Rgb Scale(Rgb c, double factor) {
+constexpr Rgb Scale(Rgb c, double factor) {
     return {std::clamp(static_cast<int>(c.r * factor), 0, 255),
         std::clamp(static_cast<int>(c.g * factor), 0, 255),
         std::clamp(static_cast<int>(c.b * factor), 0, 255)};
@@ -994,12 +994,12 @@ double SdSegment(double px, double py, double ax, double ay, double bx, double b
 std::vector<uint32_t> BuildPanelBackground(const PanelPaint& paint, int width) {
     std::vector<uint32_t> background(static_cast<size_t>(width) * kPanelHeight, 0);
     for (int y = 0; y < kPanelHeight; ++y) {
-        const double t = static_cast<double>(y) / (kPanelHeight - 1);
+        const double t = static_cast<double>(y) / (kPanelHeight - 1.0);
         for (int x = 0; x < width; ++x) {
             if (paint.palette.light) {
                 const Rgb paper = paint.paper && paint.paper->Valid() ?
                     paint.paper->At(x % paint.paper->width, y % paint.paper->height) : Rgb{243, 243, 243};
-                const double grain = ((paper.r + paper.g + paper.b) / 3.0 - 243.0) * 0.9;
+                const double grain = ((static_cast<double>(paper.r) + paper.g + paper.b) / 3.0 - 243.0) * 0.9;
                 const double v = 249.0 + grain + 3.0 * (1.0 - t) - 5.0 * t;
                 background[static_cast<size_t>(y) * width + x] = Pack(Rgb{std::clamp(static_cast<int>(v - 2), 0, 255),
                     std::clamp(static_cast<int>(v - 1), 0, 255), std::clamp(static_cast<int>(v + 1), 0, 255)});
@@ -1063,7 +1063,7 @@ bool BuildPanelSurface(Surface& s, int width, int height, const PanelPaint& pain
     auto diffuse = [&paint](int wx, int wy) {
         if (!paint.diffuser || !paint.diffuser->Valid() || paint.diffuserMean <= 0.0) return 1.0;
         const Rgb c = paint.diffuser->At(wx % paint.diffuser->width, wy % paint.diffuser->height);
-        return 0.55 + 0.45 * std::clamp((c.r + c.g + c.b) / (3.0 * paint.diffuserMean), 0.4, 1.8);
+        return 0.55 + 0.45 * std::clamp((static_cast<double>(c.r) + c.g + c.b) / (3.0 * paint.diffuserMean), 0.4, 1.8);
     };
     s.mask.assign(static_cast<size_t>(width) * height, 0);
     s.inner.assign(static_cast<size_t>(width) * height, 0.0f);
@@ -1082,29 +1082,31 @@ bool BuildPanelSurface(Surface& s, int width, int height, const PanelPaint& pain
     for (int wy = 0; wy < s.windowHeight; ++wy)
         for (int wx = 0; wx < s.windowWidth; ++wx) {
             const double d = SdRoundRect(wx + 0.5, wy + 0.5, kGlowMargin, kGlowMargin,
-                kGlowMargin + width, kGlowMargin + height, kPanelRadius);
+                kGlowMargin + static_cast<double>(width), kGlowMargin + static_cast<double>(height), kPanelRadius);
             if (d <= -1.0) continue;
             const double outside = std::max(d, 0.0);
             const double light = 1.0 * std::exp(-outside / 3.0) + 0.6 * std::exp(-outside / 7.0);
-            const double edgeFade = std::clamp(std::min({wx, wy, s.windowWidth - 1 - wx, s.windowHeight - 1 - wy}) / 4.0, 0.0, 1.0);
+            const double edgeFade = std::clamp(std::min({static_cast<double>(wx), static_cast<double>(wy),
+                static_cast<double>(s.windowWidth) - 1.0 - wx, static_cast<double>(s.windowHeight) - 1.0 - wy}) / 4.0, 0.0, 1.0);
             s.halo[static_cast<size_t>(wy) * s.windowWidth + wx] = static_cast<float>(light * edgeFade * diffuse(wx, wy));
         }
     s.shadow.assign(static_cast<size_t>(s.windowWidth) * s.windowHeight, 0.0f);
     for (int wy = 0; wy < s.windowHeight; ++wy)
         for (int wx = 0; wx < s.windowWidth; ++wx) {
             const double d = SdRoundRect(wx + 0.5, wy + 0.5, kGlowMargin, kGlowMargin + 3.0,
-                kGlowMargin + width, kGlowMargin + height + 3.0, kPanelRadius);
-            const double edgeFade = std::clamp(std::min({wx, wy, s.windowWidth - 1 - wx, s.windowHeight - 1 - wy}) / 3.0, 0.0, 1.0);
+                kGlowMargin + static_cast<double>(width), kGlowMargin + static_cast<double>(height) + 3.0, kPanelRadius);
+            const double edgeFade = std::clamp(std::min({static_cast<double>(wx), static_cast<double>(wy),
+                static_cast<double>(s.windowWidth) - 1.0 - wx, static_cast<double>(s.windowHeight) - 1.0 - wy}) / 3.0, 0.0, 1.0);
             s.shadow[static_cast<size_t>(wy) * s.windowWidth + wx] =
                 static_cast<float>(0.26 * std::exp(-std::max(d, 0.0) / 4.5) * edgeFade);
         }
     s.leftSide.assign(s.windowWidth, 0.0f);
     s.rightSide.assign(s.windowWidth, 0.0f);
     for (int wx = 0; wx < s.windowWidth; ++wx) {
-        const double t = std::clamp(((wx - kGlowMargin) - 0.28 * width) / (0.30 * width), 0.0, 1.0);
+        const double t = std::clamp((static_cast<double>(wx) - kGlowMargin - 0.28 * width) / (0.30 * width), 0.0, 1.0);
         const double fromLeft = 1.0 - t * t * (3.0 - 2.0 * t);
         s.leftSide[wx] = static_cast<float>(fromLeft);
-        s.rightSide[s.windowWidth - 1 - wx] = static_cast<float>(fromLeft);
+        s.rightSide[static_cast<size_t>(s.windowWidth) - 1u - static_cast<size_t>(wx)] = static_cast<float>(fromLeft);
     }
     s.columns.assign(s.windowWidth, GlowColumn{});
     return true;
@@ -1183,8 +1185,8 @@ Rgb GComfortColor(double g) {
     return g < kGComfortGood ? kGood : (g < kGComfortCaution ? kCaution : kWarning);
 }
 
-Rgb LatAxisColor(bool light) { return light ? Rgb{26, 115, 232} : Rgb{86, 194, 255}; }
-Rgb LonAxisColor(bool light) { return light ? Rgb{103, 65, 217} : Rgb{177, 151, 252}; }
+constexpr Rgb LatAxisColor(bool light) { return light ? Rgb{26, 115, 232} : Rgb{86, 194, 255}; }
+constexpr Rgb LonAxisColor(bool light) { return light ? Rgb{103, 65, 217} : Rgb{177, 151, 252}; }
 
 struct BarBounds {
     double left;
@@ -1193,7 +1195,7 @@ struct BarBounds {
     double bottom;
 };
 
-BarBounds DetailedBarBounds(double top, int rightEdge) {
+constexpr BarBounds DetailedBarBounds(double top, int rightEdge) {
     return BarBounds{static_cast<double>(kDetailedTextLeft), top, static_cast<double>(rightEdge), top + 5.0};
 }
 
@@ -1259,15 +1261,15 @@ void UpdateGMeter(std::optional<Vec2> acceleration) {
     g_gmeter.Advance(acceleration, dt);
 }
 
-double DialRightAxis(double bodyRight) { return -bodyRight; }
+constexpr double DialRightAxis(double bodyRight) { return -bodyRight; }
 
-double LongitudinalForwardAxis(double bodyBackward) { return -bodyBackward; }
+constexpr double LongitudinalForwardAxis(double bodyBackward) { return -bodyBackward; }
 
 void GDialPoint(double right, double forward, double& x, double& y) {
-    const double scale = (kGFaceRadius - 4.0) / kGFullScale;
+    constexpr double scale = (kGFaceRadius - 4.0) / kGFullScale;
     double dx = right * scale, dy = -forward * scale;
     const double length = std::hypot(dx, dy);
-    const double limit = kGFaceRadius - 4.0;
+    constexpr double limit = kGFaceRadius - 4.0;
     if (length > limit) { dx *= limit / length; dy *= limit / length; }
     x = kGCenterX + dx;
     y = kGCenterY + dy;
@@ -1276,7 +1278,7 @@ void GDialPoint(double right, double forward, double& x, double& y) {
 void DrawGMeterDial(HDC dc, PixelTarget target, const PanelPaint& paint) {
     GdiFlush();
     const Palette& pal = paint.palette;
-    const double cx = kGCenterX, cy = kGCenterY, R = kGBezelRadius, F = kGFaceRadius;
+    constexpr double cx = kGCenterX, cy = kGCenterY, R = kGBezelRadius, F = kGFaceRadius;
     FillShape(target, cx - R - 5, cy - R - 3, cx + R + 5, cy + R + 7,
         [=](double px, double py) { return SdCircle(px, py, cx, cy + 1.5, R); }, Solid({0, 0, 0}), pal.shadowAlpha, 3.0);
     FillShape(target, cx - R, cy - R, cx + R, cy + R,
@@ -1296,10 +1298,10 @@ void DrawGMeterDial(HDC dc, PixelTarget target, const PanelPaint& paint) {
     FillShape(target, cx - F, cy - F, cx + F, cy + F,
         [=](double px, double py) { const double d = SdCircle(px, py, cx, cy, F); return std::max(d, -(d + 1.0)); },
         Solid({0, 0, 0}), pal.light ? 0.18 : 0.6);
-    const double scale = (F - 4.0) / kGFullScale;
+    constexpr double scale = (F - 4.0) / kGFullScale;
     FillShape(target, cx - F, cy - F, cx + F, cy + F,
         [=](double px, double py) { return SdCircle(px, py, cx, cy, kGComfortGood * scale); }, Solid(kGood), 0.10);
-    for (double g : {kGFullScale / 2.0, kGFullScale}) {
+    for (const double g : {kGFullScale / 2.0, kGFullScale}) {
         const double r = g * scale;
         FillShape(target, cx - r - 2, cy - r - 2, cx + r + 2, cy + r + 2,
             [=](double px, double py) { return std::abs(SdCircle(px, py, cx, cy, r)) - 0.5; },
@@ -1346,7 +1348,7 @@ void DrawGMeterDynamic(HDC dc, PixelTarget target, const PanelPaint& paint, cons
             const Vec2& sample = reading.trail[static_cast<size_t>(index)];
             double x = 0.0, y = 0.0;
             GDialPoint(DialRightAxis(sample.x), sample.z, x, y);
-            const double age = static_cast<double>(sampleCount - 1 - index) / kGTrailLength;
+            const double age = (static_cast<double>(sampleCount) - 1.0 - index) / kGTrailLength;
             FillShape(target, x - 3, y - 3, x + 3, y + 3, [=](double px, double py) { return SdCircle(px, py, x, y, 1.6); },
                 Solid(paint.palette.accent), 0.45 * (1.0 - age));
         }
@@ -1372,7 +1374,7 @@ void DrawGMeterDynamic(HDC dc, PixelTarget target, const PanelPaint& paint, cons
         }
         wchar_t maxText[32]{};
         _snwprintf_s(maxText, _countof(maxText), _TRUNCATE, L"%ls %ls", paint.text->peak, peakValue);
-        const int leftEdge = kGCardLeft + kCompactLeftPad;
+        constexpr int leftEdge = kGCardLeft + kCompactLeftPad;
         const int rightEdge = paint.compositeWidth - kCompactRightPad;
         const int headerSpan = rightEdge - leftEdge;
         constexpr int kHeaderGap = 5;
@@ -1492,7 +1494,7 @@ void FinishPanelSurface(Surface& s, const PanelPaint& paint, const GlowLevels& g
     if (s.glowActive) {
         for (int y = 0; y < s.height; ++y)
             for (int x = 0; x < s.width; ++x) {
-                const GlowColumn& c = s.columns[x + kGlowMargin];
+                const GlowColumn& c = s.columns[static_cast<size_t>(x) + kGlowMargin];
                 const double light = s.inner[static_cast<size_t>(y) * s.width + x] * c.level;
                 if (light > 0.002)
                     BlendPixel(target, x, y, Rgb{static_cast<int>(c.rimR), static_cast<int>(c.rimG), static_cast<int>(c.rimB)},
@@ -1604,6 +1606,8 @@ public:
     ~MainPanelCompositor();
     MainPanelCompositor(const MainPanelCompositor&) = delete;
     MainPanelCompositor& operator=(const MainPanelCompositor&) = delete;
+    MainPanelCompositor(MainPanelCompositor&&) = delete;
+    MainPanelCompositor& operator=(MainPanelCompositor&&) = delete;
 
     PanelFrames Render(const MainPanelRequest& request);
 
@@ -1655,8 +1659,8 @@ MainPanelCompositor::MainPanelCompositor(HINSTANCE module) {
         paperTexture = LoadTexture(module, kPaperTextureId);
         diffuserTexture = LoadTexture(module, kDiffuserTextureId);
         if (diffuserTexture.Valid()) {
-            for (uint32_t p : diffuserTexture.pixels)
-                diffuserMean += ((p >> 16) & 255) + ((p >> 8) & 255) + (p & 255);
+            for (const uint32_t p : diffuserTexture.pixels)
+                diffuserMean += static_cast<double>((p >> 16) & 255) + static_cast<double>((p >> 8) & 255) + static_cast<double>(p & 255);
             diffuserMean /= 3.0 * diffuserTexture.pixels.size();
         }
     }
@@ -1887,7 +1891,7 @@ BOOL CALLBACK FindGameWindowCallback(HWND hwnd, LPARAM parameter) {
     if (!IsGameExecutable(executable)) return TRUE;
     RECT bounds{};
     if (!GetWindowRect(hwnd, &bounds)) return TRUE;
-    const long long area = static_cast<long long>(bounds.right - bounds.left) * (bounds.bottom - bounds.top);
+    const long long area = (static_cast<long long>(bounds.right) - bounds.left) * (static_cast<long long>(bounds.bottom) - bounds.top);
     auto* search = reinterpret_cast<GameWindowSearch*>(parameter);
     if (area > search->area) {
         search->window = hwnd;
@@ -2075,8 +2079,15 @@ constexpr int kMenuHeaderHeight = 72;
 constexpr int kMenuFooterTop = 640;
 constexpr int kMenuOptionStep = 42;
 
-enum MenuFieldId { kFieldTheme, kFieldLanguage, kFieldUnits, kFieldAccelerationUnits, kFieldGMeterDisplay, kFieldCount };
-enum MenuCheckId { kCheckShowG, kCheckSeparateG, kCheckCount };
+constexpr int kFieldTheme = 0;
+constexpr int kFieldLanguage = 1;
+constexpr int kFieldUnits = 2;
+constexpr int kFieldAccelerationUnits = 3;
+constexpr int kFieldGMeterDisplay = 4;
+constexpr int kFieldCount = 5;
+constexpr int kCheckShowG = 0;
+constexpr int kCheckSeparateG = 1;
+constexpr int kCheckCount = 2;
 constexpr int kMenuCheckTop = 114;
 constexpr int kMenuCheckStep = 44;
 constexpr int kMenuSectionGap = 16;
@@ -2103,21 +2114,21 @@ bool g_menuSliding = false;
 bool g_menuTracking = false;
 
 bool InRect(const RECT& r, int x, int y) { return x >= r.left && x < r.right && y >= r.top && y < r.bottom; }
-RECT MenuCloseRect() { return {kOpacityMenuWidth - 64, 14, kOpacityMenuWidth - 20, 58}; }
-RECT MenuBadgeRect() { return {kOpacityMenuWidth - 76 - 96, 24, kOpacityMenuWidth - 76, 48}; }
-RECT MenuSliderRect() { return {kMenuPad, 116, kMenuPad + kMenuColumnWidth, 148}; }
+constexpr RECT MenuCloseRect() { return {kOpacityMenuWidth - 64, 14, kOpacityMenuWidth - 20, 58}; }
+constexpr RECT MenuBadgeRect() { return {kOpacityMenuWidth - 76 - 96, 24, kOpacityMenuWidth - 76, 48}; }
+constexpr RECT MenuSliderRect() { return {kMenuPad, 116, kMenuPad + kMenuColumnWidth, 148}; }
 RECT MenuFieldRect(int f) {
     if (f == kFieldGMeterDisplay)
         return {kMenuRightX, kMenuGMeterDisplayTop, kMenuRightX + kMenuColumnWidth, kMenuGMeterDisplayTop + kMenuFieldHeight};
     const int top = 190 + 92 * f;
     return {kMenuPad, top, kMenuPad + kMenuColumnWidth, top + kMenuFieldHeight};
 }
-RECT MenuCheckRect(int c) {
+constexpr RECT MenuCheckRect(int c) {
     const int top = c < kCheckSeparateG ? kMenuCheckTop + kMenuCheckStep * (c - kCheckShowG)
         : kMenuSeparateTop + kMenuCheckStep * (c - kCheckSeparateG);
     return {kMenuRightX, top, kMenuRightX + kMenuColumnWidth, top + kMenuCheckStep};
 }
-RECT MenuDoneRect() { return {kOpacityMenuWidth - kMenuPad - 120, kMenuFooterTop + 14, kOpacityMenuWidth - kMenuPad, kMenuFooterTop + 58}; }
+constexpr RECT MenuDoneRect() { return {kOpacityMenuWidth - kMenuPad - 120, kMenuFooterTop + 14, kOpacityMenuWidth - kMenuPad, kMenuFooterTop + 58}; }
 int MenuOptionCount(int f) {
     if (f == kFieldLanguage) return kLanguageCount;
     if (f == kFieldGMeterDisplay) return kGMeterDisplayModeCount;
@@ -2286,24 +2297,24 @@ void RenderMenu(const TelemetrySnapshot& snapshot) {
     std::fill(g_menuCanvas.pixels, g_menuCanvas.pixels + static_cast<size_t>(W) * H, Pack(kMenuGround));
 
     MenuFill(target, 0, 0, W, 1, 0, kMenuLine);
-    MenuFill(target, 0, H - 1, W, H, 0, kMenuLine);
+    MenuFill(target, 0, H - 1.0, W, H, 0, kMenuLine);
     MenuFill(target, 0, 0, 1, H, 0, kMenuLine);
-    MenuFill(target, W - 1, 0, W, H, 0, kMenuLine);
-    MenuFill(target, kMenuPad, 22, kMenuPad + 8, 50, 2, kMenuYellow);
-    MenuFill(target, 0, kMenuHeaderHeight - 1, W, kMenuHeaderHeight, 0, kMenuLine);
+    MenuFill(target, W - 1.0, 0, W, H, 0, kMenuLine);
+    MenuFill(target, kMenuPad, 22, kMenuPad + 8.0, 50, 2, kMenuYellow);
+    MenuFill(target, 0, kMenuHeaderHeight - 1.0, W, kMenuHeaderHeight, 0, kMenuLine);
     const RECT badge = MenuBadgeRect();
     MenuBox(target, badge, 6, kMenuYellow, kMenuGround);
     const RECT close = MenuCloseRect();
     if (g_menuHot == kHitClose) MenuFill(target, close, 8, kMenuHover);
     {
-        const double cx = (close.left + close.right) / 2.0, cy = (close.top + close.bottom) / 2.0;
+        const double cx = (static_cast<double>(close.left) + close.right) / 2.0, cy = (static_cast<double>(close.top) + close.bottom) / 2.0;
         MenuStroke(target, cx - 7, cy - 7, cx + 7, cy + 7, 2.0, kMenuText);
         MenuStroke(target, cx + 7, cy - 7, cx - 7, cy + 7, 2.0, kMenuText);
     }
 
     const RECT slider = MenuSliderRect();
     const double trackL = slider.left + 10.0, trackR = slider.right - 10.0;
-    const double trackY = (slider.top + slider.bottom) / 2.0;
+    const double trackY = (static_cast<double>(slider.top) + slider.bottom) / 2.0;
     const double thumbX = trackL + (trackR - trackL) * g_transparency / static_cast<double>(kMaxTransparency);
     MenuFill(target, trackL - 3, trackY - 3, trackR + 3, trackY + 3, 3, kMenuBorder);
     MenuFill(target, trackL - 3, trackY - 3, thumbX + 3, trackY + 3, 3, kMenuYellow);
@@ -2320,7 +2331,7 @@ void RenderMenu(const TelemetrySnapshot& snapshot) {
         const Rgb border = !enabled ? kMenuLine : (open || g_menuHot == kHitField + f ? kMenuYellow : kMenuBorder);
         const Rgb chevron = enabled ? kMenuYellow : Mix(kMenuMuted, kMenuGround, 0.5);
         MenuBox(target, box, 10, border, kMenuField);
-        MenuChevron(target, box.right - 22, (box.top + box.bottom) / 2.0, open, chevron);
+        MenuChevron(target, box.right - 22.0, (static_cast<double>(box.top) + box.bottom) / 2.0, open, chevron);
     }
 
     for (int c = 0; c < kCheckCount; ++c) {
@@ -2339,7 +2350,7 @@ void RenderMenu(const TelemetrySnapshot& snapshot) {
     const Rgb previewFill = g_pal.light ? Rgb{228, 232, 238} : kMenuField;
     MenuBox(target, previewBox, 10, kMenuLine, previewFill);
 
-    MenuFill(target, 0, kMenuFooterTop, W, kMenuFooterTop + 1, 0, kMenuLine);
+    MenuFill(target, 0, kMenuFooterTop, W, kMenuFooterTop + 1.0, 0, kMenuLine);
     const RECT done = MenuDoneRect();
     MenuFill(target, done, 10, g_menuHot == kHitDone ? kMenuYellowHot : kMenuYellow);
     GdiFlush();
@@ -2411,8 +2422,8 @@ void RenderMenu(const TelemetrySnapshot& snapshot) {
     if (g_menuOpen >= 0 && MenuFieldEnabled(g_menuOpen)) {
         GdiFlush();
         const RECT list = MenuListRect(g_menuOpen);
-        FillShape(target, list.left - 14, list.top - 8, list.right + 14, list.bottom + 22,
-            [=](double px, double py) { return SdRoundRect(px, py, list.left, list.top + 4, list.right, list.bottom + 4, 10); },
+        FillShape(target, list.left - 14.0, list.top - 8.0, list.right + 14.0, list.bottom + 22.0,
+            [=](double px, double py) { return SdRoundRect(px, py, list.left, list.top + 4.0, list.right, list.bottom + 4.0, 10); },
             Solid(kMenuInk), 0.6, 12.0);
         MenuBox(target, list, 10, kMenuYellow, kMenuField);
         const int selected = MenuSelected(g_menuOpen);
@@ -2420,7 +2431,7 @@ void RenderMenu(const TelemetrySnapshot& snapshot) {
             const RECT o = MenuOptionRect(g_menuOpen, i);
             if (i == selected) {
                 MenuFill(target, o, 7, kMenuYellow);
-                MenuTick(target, o.right - 26.0, (o.top + o.bottom) / 2.0 - 6.0, 12.0, kMenuInk);
+                MenuTick(target, o.right - 26.0, (static_cast<double>(o.top) + o.bottom) / 2.0 - 6.0, 12.0, kMenuInk);
             } else if (g_menuHot == kHitOption + i) {
                 MenuFill(target, o, 7, kMenuHover);
             }
@@ -2596,6 +2607,8 @@ LRESULT CALLBACK OpacityMenuProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
         g_previewCompositor.reset();
         DestroyCanvas(g_menuCanvas);
         return 0;
+    default:
+        break;
     }
     return DefWindowProcW(hwnd, msg, wParam, lParam);
 }
@@ -2634,6 +2647,8 @@ LRESULT CALLBACK CardProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         EndPaint(hwnd, &ps);
         return 0;
     }
+    default:
+        break;
     }
     return DefWindowProcW(hwnd, msg, wParam, lParam);
 }
@@ -2702,6 +2717,8 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         g_window = nullptr;
         PostQuitMessage(0);
         return 0;
+    default:
+        break;
     }
     return DefWindowProcW(hwnd, msg, wParam, lParam);
 }
@@ -2753,7 +2770,7 @@ void WindowMain() {
             WS_POPUP, CW_USEDEFAULT, CW_USEDEFAULT,
             kOpacityMenuWidth, kOpacityMenuHeight, nullptr, nullptr, g_module, nullptr);
         if (g_opacityMenu) {
-            const DWORD roundCorners = 2;
+            constexpr DWORD roundCorners = 2;
             DwmSetWindowAttribute(g_opacityMenu, 33, &roundCorners, sizeof(roundCorners));
         }
     }
@@ -2869,8 +2886,8 @@ std::optional<Vec2> VehicleBodyAcceleration::Step(const MotionFrame& frame) {
         const Mat3 rotation = Multiply(Transpose(OrientationMatrix(*frame.orientation)),
             OrientationMatrix(*previous->orientation));
         const Vec3 earlier = Rotate(rotation, *previous->bodyVelocity);
-        reading = Vec2{static_cast<float>((frame.bodyVelocity->x - earlier.x) / interval),
-            static_cast<float>((frame.bodyVelocity->z - earlier.z) / interval)};
+        reading = Vec2{static_cast<float>((static_cast<double>(frame.bodyVelocity->x) - earlier.x) / interval),
+            static_cast<float>((static_cast<double>(frame.bodyVelocity->z) - earlier.z) / interval)};
     }
     previous = frame;
     return reading;
