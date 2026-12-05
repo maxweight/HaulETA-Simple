@@ -1,8 +1,23 @@
 #define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN
-#include "../HaulETA.cpp"
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+
+#include "../src/Overlay.h"
+#include "../src/PanelCompositor.h"
+#include "../src/Settings.h"
+#include "../src/SettingsMenu.h"
+#include "../src/Telemetry.h"
+
 #include "doctest/doctest.h"
 
-#include <type_traits>
+#include <common/scssdk_telemetry_truck_common_channels.h>
+
+#include <algorithm>
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <vector>
 
 namespace {
 
@@ -1220,7 +1235,8 @@ TEST_CASE("a shape draws only into the target it is given") {
     const PixelTarget firstTarget{first.data(), 6, 5};
     const PixelTarget secondTarget{second.data(), 6, 5};
 
-    BlendPixel(firstTarget, 1, 1, Rgb{255, 0, 0}, 1.0);
+    FillShape(firstTarget, 1.0, 1.0, 2.0, 2.0,
+        [](double, double) { return -1.0; }, Solid(Rgb{255, 0, 0}));
     CHECK(first[1 * 6 + 1] == Pack(Rgb{255, 0, 0}));
     CHECK(std::count(second.begin(), second.end(), 0u) == static_cast<long>(second.size()));
 

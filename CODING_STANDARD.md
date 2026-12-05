@@ -2,7 +2,7 @@
 
 ## Compiler and static analysis baseline
 
-All project C++ targets (`HaulETA.cpp`, `tests\HaulETA.tests.cpp`, and `tools\Render-Docs.cpp`) compile with:
+All project C++ targets (`HaulETA.cpp`, the `src\` modules, `tests\HaulETA.tests.cpp`, and `tools\Render-Docs.cpp`) compile with:
 
 - `/std:c++17 /W4 /WX /permissive- /sdl /GR- /EHsc`
 - `/analyze /analyze:plugin EspXEngine.dll` with `rulesets\HaulETA.ruleset` (or `rulesets\HaulETA.tests.ruleset` for unit tests)
