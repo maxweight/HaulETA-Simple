@@ -1226,10 +1226,13 @@ void DrawBidirectionalBar(PixelTarget target, const BarBounds& bounds,
             const double fillRight = valueG > 0.0 ? cx + span : cx;
             const double radius = (bounds.bottom - bounds.top) / 2.0;
             const bool positive = valueG > 0.0;
+            const double pillLeft = positive ? std::min(fillLeft - radius, fillRight - 2.0 * radius) : fillLeft;
+            const double pillRight = positive ? fillRight : std::max(fillRight + radius, fillLeft + 2.0 * radius);
             FillShape(target, fillLeft - 1.0, bounds.top - 1.0, fillRight + 1.0, bounds.bottom + 1.0,
                 [=](double px, double py) {
-                    return std::max(SdRoundRect(px, py, bounds.left, bounds.top, bounds.right, bounds.bottom, radius),
-                        std::max(fillLeft - px, px - fillRight));
+                    const double capD = SdRoundRect(px, py, pillLeft, bounds.top, pillRight, bounds.bottom, radius);
+                    const double centerClip = positive ? (fillLeft - px) : (px - fillRight);
+                    return std::max(capD, centerClip);
                 },
                 [=](double px, double) {
                     const double width = std::max(1.0, fillRight - fillLeft);
@@ -1362,10 +1365,10 @@ void DrawGMeterDynamic(HDC dc, PixelTarget target, const PanelPaint& paint, cons
         wchar_t lonValue[16] = L"--";
         if (available) {
             FormatAccelerationValue(peakValue, _countof(peakValue), reading.peak, paint.accelerationUnit);
-            FormatAccelerationValue(latValue, _countof(latValue),
-                std::abs(static_cast<double>(reading.bodyG.x)), paint.accelerationUnit);
-            FormatAccelerationValue(lonValue, _countof(lonValue),
-                std::abs(static_cast<double>(reading.bodyG.z)), paint.accelerationUnit);
+            FormatSignedAccelerationValue(latValue, _countof(latValue),
+                static_cast<double>(reading.bodyG.x), paint.accelerationUnit);
+            FormatSignedAccelerationValue(lonValue, _countof(lonValue),
+                LongitudinalForwardAxis(static_cast<double>(reading.bodyG.z)), paint.accelerationUnit);
         }
         wchar_t maxText[32]{};
         _snwprintf_s(maxText, _countof(maxText), _TRUNCATE, L"%ls %ls", paint.text->peak, peakValue);
@@ -1387,9 +1390,14 @@ void DrawGMeterDynamic(HDC dc, PixelTarget target, const PanelPaint& paint, cons
             RECT{maxLeft, 6, rightEdge, 24}, DT_RIGHT);
         const Rgb latColor = available ? LatAxisColor(paint.palette.light) : paint.palette.textLabel;
         const Rgb lonColor = available ? LonAxisColor(paint.palette.light) : paint.palette.textLabel;
-        DrawTextIn(dc, paint.fonts.compactValue, Ref(latColor), latValue,
+        const int valueSpan = rightEdge - kCompactTextLeft;
+        HFONT latFont = MeasureTextWidth(dc, paint.fonts.compactValue, latValue) > valueSpan
+            ? paint.fonts.smallLabel : paint.fonts.compactValue;
+        HFONT lonFont = MeasureTextWidth(dc, paint.fonts.compactValue, lonValue) > valueSpan
+            ? paint.fonts.smallLabel : paint.fonts.compactValue;
+        DrawTextIn(dc, latFont, Ref(latColor), latValue,
             RECT{kCompactTextLeft, 40, rightEdge, 59}, DT_RIGHT);
-        DrawTextIn(dc, paint.fonts.compactValue, Ref(lonColor), lonValue,
+        DrawTextIn(dc, lonFont, Ref(lonColor), lonValue,
             RECT{kCompactTextLeft, 72, rightEdge, 91}, DT_RIGHT);
         GdiFlush();
         return;

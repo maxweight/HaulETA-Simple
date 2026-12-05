@@ -1858,6 +1858,10 @@ TEST_CASE("detailed mode renders signed lat lon, bidirectional bars, divider, ma
         CHECK(RegionHasPixel(detailedFull, w, 232, 43, 239, 48, IsCyanPixel));
         CHECK(RegionHasPixel(detailedFull, w, 232, 68, 239, 73, IsPurplePixel));
 
+        CHECK(IsCyanPixel(detailed[static_cast<size_t>(14 + 45) * w + (14 + 170)]));
+        CHECK_FALSE(IsCyanPixel(detailed[static_cast<size_t>(14 + 43) * w + (14 + 169)]));
+        CHECK_FALSE(IsCyanPixel(detailed[static_cast<size_t>(14 + 47) * w + (14 + 169)]));
+
         MainPanelRequest clamped = full;
         clamped.gForce.bodyG = Vec2{0.80f, -0.80f};
         const std::vector<uint32_t> detailedClamped = CaptureSurfacePixels(compositor.Render(clamped).main);
@@ -1992,7 +1996,8 @@ TEST_CASE("compact mode renders flush header, unsigned lat lon values, and match
         flipped.gForce.bodyG = Vec2{0.16f, -0.06f};
         flipped.gForce.trail = {Vec2{0.0f, 0.0f}, Vec2{0.16f, -0.06f}};
         const std::vector<uint32_t> compactFlipped = CaptureSurfacePixels(compositor.Render(flipped).main);
-        CHECK(RegionsEqual(compact, compactFlipped, w, 145, 28, 188, 92));
+        CHECK_FALSE(RegionsEqual(compact, compactFlipped, w, 145, 40, 188, 60));
+        CHECK_FALSE(RegionsEqual(compact, compactFlipped, w, 145, 70, 188, 92));
 
         MainPanelRequest ms2Request = request;
         ms2Request.accelerationUnit = AccelerationUnit::MetersPerSecondSquared;
