@@ -2,6 +2,8 @@
 #include "../HaulETA.cpp"
 #include "doctest/doctest.h"
 
+#include <type_traits>
+
 namespace {
 
 struct ChannelCall {
@@ -2124,6 +2126,40 @@ private:
     std::wstring path;
 };
 
+std::wstring TemporaryLogPath(const wchar_t* name) {
+    wchar_t tempDir[MAX_PATH]{};
+    if (GetTempPathW(MAX_PATH, tempDir) == 0) return std::wstring();
+    return std::wstring(tempDir) + name;
+}
+
+class TemporaryLogFile {
+public:
+    explicit TemporaryLogFile(const wchar_t* name) : path(TemporaryLogPath(name)) { DeleteFileW(path.c_str()); }
+    ~TemporaryLogFile() { DeleteFileW(path.c_str()); }
+    TemporaryLogFile(const TemporaryLogFile&) = delete;
+    TemporaryLogFile& operator=(const TemporaryLogFile&) = delete;
+    TemporaryLogFile(TemporaryLogFile&&) = delete;
+    TemporaryLogFile& operator=(TemporaryLogFile&&) = delete;
+
+    const std::wstring& Path() const { return path; }
+
+    void Append(const char* text) const { Write(text, OPEN_ALWAYS, FILE_APPEND_DATA); }
+    void Replace(const char* text) const { Write(text, CREATE_ALWAYS, GENERIC_WRITE); }
+
+private:
+    void Write(const char* text, DWORD disposition, DWORD access) const {
+        HANDLE file = CreateFileW(path.c_str(), access, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            nullptr, disposition, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (file == INVALID_HANDLE_VALUE) return;
+        const std::string content(text);
+        DWORD written = 0;
+        WriteFile(file, content.data(), static_cast<DWORD>(content.size()), &written, nullptr);
+        CloseHandle(file);
+    }
+
+    std::wstring path;
+};
+
 struct SettingsMenuFixture {
     SettingsMenu menu;
     SettingsState settings;
@@ -2813,4 +2849,108 @@ TEST_CASE("combined main panel has no vertical divider while preserving the g me
             }
         }
     }
+}
+
+TEST_CASE("game log watcher follows walker enter and exit lines") {
+    const TemporaryLogFile log(L"HaulETA_test_gamelog_onfoot.log");
+    REQUIRE_FALSE(log.Path().empty());
+    log.Replace("");
+    GameLogWatcher watcher(log.Path());
+
+    watcher.Poll();
+    CHECK_FALSE(watcher.OnFoot());
+
+    log.Append("[TMRealWalk] [walker] enter at world 12.5\n");
+    watcher.Poll();
+    CHECK(watcher.OnFoot());
+
+    log.Append("[TMRealWalk] unrelated walker line\n");
+    watcher.Poll();
+    CHECK(watcher.OnFoot());
+
+    log.Append("[TMRealWalk] [walker] exit at world 12.5\n");
+    watcher.Poll();
+    CHECK_FALSE(watcher.OnFoot());
+}
+
+TEST_CASE("game log watcher reassembles walker lines split across writes") {
+    const TemporaryLogFile log(L"HaulETA_test_gamelog_split.log");
+    log.Replace("");
+    GameLogWatcher watcher(log.Path());
+
+    log.Append("[TMRealWalk] [walker] ent");
+    watcher.Poll();
+    CHECK_FALSE(watcher.OnFoot());
+
+    log.Append("er at world 4.5\n");
+    watcher.Poll();
+    CHECK(watcher.OnFoot());
+
+    log.Append("[TMRealWalk] [walker] ex");
+    watcher.Poll();
+    CHECK(watcher.OnFoot());
+
+    log.Append("it at world 4.5\n");
+    watcher.Poll();
+    CHECK_FALSE(watcher.OnFoot());
+}
+
+TEST_CASE("game log watcher resets on-foot state when the log is truncated") {
+    const TemporaryLogFile log(L"HaulETA_test_gamelog_truncate.log");
+    log.Replace("");
+    GameLogWatcher watcher(log.Path());
+
+    log.Append("[TMRealWalk] [walker] enter at world 7.25\n");
+    watcher.Poll();
+    REQUIRE(watcher.OnFoot());
+
+    log.Append("[TMRealWalk] [walker] ent");
+    watcher.Poll();
+    REQUIRE(watcher.OnFoot());
+
+    log.Replace("tail\n");
+    watcher.Poll();
+    CHECK_FALSE(watcher.OnFoot());
+
+    log.Append("[TMRealWalk] [walker] enter at world 8\n");
+    watcher.Poll();
+    CHECK(watcher.OnFoot());
+}
+
+TEST_CASE("game log watcher tolerates a log file that is absent or appears later") {
+    const TemporaryLogFile log(L"HaulETA_test_gamelog_missing.log");
+    REQUIRE_FALSE(log.Path().empty());
+
+    GameLogWatcher watcher;
+    watcher.Poll();
+    CHECK_FALSE(watcher.OnFoot());
+
+    watcher = GameLogWatcher(log.Path());
+    watcher.Poll();
+    watcher.Poll();
+    CHECK_FALSE(watcher.OnFoot());
+
+    log.Append("[TMRealWalk] [walker] enter at world 3\n");
+    watcher.Poll();
+    CHECK(watcher.OnFoot());
+}
+
+TEST_CASE("game log watcher moves its file handle and never copies it") {
+    const TemporaryLogFile log(L"HaulETA_test_gamelog_move.log");
+    log.Replace("[TMRealWalk] [walker] enter at world 1.5\n");
+    GameLogWatcher watcher(log.Path());
+    watcher.Poll();
+    REQUIRE(watcher.OnFoot());
+
+    GameLogWatcher moved(std::move(watcher));
+    CHECK(moved.OnFoot());
+
+    log.Append("[TMRealWalk] [walker] exit at world 1.5\n");
+    moved.Poll();
+    CHECK_FALSE(moved.OnFoot());
+
+    CHECK_FALSE(std::is_copy_constructible_v<GameLogWatcher>);
+    CHECK_FALSE(std::is_copy_assignable_v<GameLogWatcher>);
+    CHECK(std::is_move_constructible_v<GameLogWatcher>);
+    CHECK(std::is_move_assignable_v<GameLogWatcher>);
 }
