@@ -3189,8 +3189,13 @@ TEST_CASE("overlay controller clamps saved placement inside the game client area
 
     settings.position = WindowPosition{-500, 5000, true};
     const OverlayRefresh clamped = controller.Refresh(DrivingSnapshot(), settings, ClientViewport(), false, 1000, true);
+    const MainPanelLayout layout(settings.showGMeter, settings.gMeterSeparate, settings.gMeterDisplayMode);
     CHECK(clamped.mainX == 100);
     CHECK(clamped.mainY == 746);
+    CHECK(clamped.mainX != settings.position.x);
+    CHECK(clamped.mainY != settings.position.y);
+    CHECK(clamped.cardX == clamped.mainX + layout.CardOffset());
+    CHECK(clamped.cardY == clamped.mainY - layout.MainHeight() - layout.CardGap());
 
     GameViewport withoutClient = ClientViewport();
     withoutClient.hasClient = false;
