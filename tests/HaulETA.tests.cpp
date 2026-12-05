@@ -2092,26 +2092,21 @@ TEST_CASE("compact mode renders 14.71 m/s2 and all language headers without clip
 }
 
 TEST_CASE("settings preview reflects theme, visibility, separation, display mode, and units") {
-    const int savedOpen = g_menuOpen;
-    const int savedHot = g_menuHot;
-
-    CreateFonts();
-    g_menuOpen = -1;
-    g_menuHot = kHitNone;
-
+    SettingsMenu menu;
     TelemetrySnapshot snapshot;
     snapshot.speedLimitMps = 25.0f;
+    const GForceReading reading = DemoGForceReading();
 
     SettingsState settings;
 
     auto capturePreview = [&]() {
-        RenderMenu(settings, snapshot);
-        REQUIRE(g_menuCanvas.pixels != nullptr);
+        const MenuView view = menu.Render(settings, snapshot, reading);
+        REQUIRE(view.Valid());
         std::vector<uint32_t> out;
         out.reserve(static_cast<size_t>(kMenuColumnWidth) * (kMenuTileBottom - kMenuTileTop));
         for (int y = kMenuTileTop + 2; y < kMenuTileBottom - 2; ++y) {
             for (int x = kMenuRightX + 2; x < kMenuRightX + kMenuColumnWidth - 2; ++x) {
-                out.push_back(g_menuCanvas.pixels[static_cast<size_t>(y) * kOpacityMenuWidth + x]);
+                out.push_back(view.Pixels()[static_cast<size_t>(y) * view.Width() + x]);
             }
         }
         return out;
@@ -2168,12 +2163,6 @@ TEST_CASE("settings preview reflects theme, visibility, separation, display mode
     settings.showGMeter = false;
     const std::vector<uint32_t> hidden = capturePreview();
     CHECK(hidden != separated);
-
-    DestroyCanvas(g_menuCanvas);
-    DestroyFonts();
-
-    g_menuOpen = savedOpen;
-    g_menuHot = savedHot;
 }
 
 namespace {
@@ -2355,7 +2344,6 @@ TEST_CASE("acceleration unit menu field exposes two options in every language") 
 TEST_CASE("g meter display menu field exposes three options in every language and disables when hidden") {
     CHECK(MenuOptionCount(kFieldGMeterDisplay) == 3);
 
-    const int savedOpen = g_menuOpen;
     SettingsState settings;
 
     for (int i = 0; i < kLanguageCount; ++i) {
@@ -2387,24 +2375,290 @@ TEST_CASE("g meter display menu field exposes three options in every language an
     CHECK(fieldRect.left == kMenuRightX);
     CHECK(fieldRect.top > showRect.bottom);
     CHECK(fieldRect.bottom < separateRect.top);
+}
 
-    const int cx = (fieldRect.left + fieldRect.right) / 2;
-    const int cy = (fieldRect.top + fieldRect.bottom) / 2;
+namespace {
 
-    g_menuOpen = -1;
-    settings.showGMeter = true;
-    CHECK(MenuFieldEnabled(settings, kFieldGMeterDisplay));
-    CHECK(MenuHitTest(settings, cx, cy) == kHitField + kFieldGMeterDisplay);
+int CenterX(const RECT& r) { return (r.left + r.right) / 2; }
+int CenterY(const RECT& r) { return (r.top + r.bottom) / 2; }
 
+}
+
+TEST_CASE("clicking a dropdown opens it without committing settings") {
+    SettingsMenu menu;
+    SettingsState settings;
+
+    const RECT field = MenuFieldRect(kFieldTheme);
+    const MenuAction action = menu.OnLButtonDown(settings, CenterX(field), CenterY(field));
+
+    CHECK(menu.OpenField() == kFieldTheme);
+    CHECK(action.repaint);
+    CHECK_FALSE(action.commitSettings);
+    CHECK_FALSE(action.closeRequested);
+    CHECK_FALSE(action.captureMouse);
+    CHECK_FALSE(action.releaseMouse);
+    CHECK_FALSE(action.applyLiveTransparency);
+}
+
+TEST_CASE("selecting a dropdown option applies it and commits settings") {
+    SettingsMenu menu;
+    SettingsState settings;
+    settings.lightTheme = false;
+
+    const RECT field = MenuFieldRect(kFieldTheme);
+    menu.OnLButtonDown(settings, CenterX(field), CenterY(field));
+
+    const RECT option = MenuOptionRect(kFieldTheme, 1);
+    const MenuAction action = menu.OnLButtonDown(settings, CenterX(option), CenterY(option));
+
+    CHECK(settings.lightTheme);
+    CHECK(menu.OpenField() == kHitNone);
+    CHECK(action.commitSettings);
+    CHECK(action.repaint);
+    CHECK_FALSE(action.applyLiveTransparency);
+    CHECK_FALSE(action.closeRequested);
+}
+
+TEST_CASE("selecting a language option requests the live refresh that carries localized titles") {
+    SettingsMenu menu;
+    SettingsState settings;
+
+    const RECT field = MenuFieldRect(kFieldLanguage);
+    menu.OnLButtonDown(settings, CenterX(field), CenterY(field));
+
+    const RECT option = MenuOptionRect(kFieldLanguage, 2);
+    const MenuAction action = menu.OnLButtonDown(settings, CenterX(option), CenterY(option));
+
+    CHECK(settings.language == 2);
+    CHECK(action.applyLiveTransparency);
+    CHECK(action.commitSettings);
+}
+
+TEST_CASE("the g meter display field is unresponsive while the g meter is hidden") {
+    SettingsMenu menu;
+    SettingsState settings;
     settings.showGMeter = false;
-    CHECK_FALSE(MenuFieldEnabled(settings, kFieldGMeterDisplay));
-    CHECK(MenuHitTest(settings, cx, cy) == kHitNone);
 
-    const RECT optRect = MenuOptionRect(kFieldGMeterDisplay, 0);
-    g_menuOpen = kFieldGMeterDisplay;
-    CHECK(MenuHitTest(settings, (optRect.left + optRect.right) / 2, (optRect.top + optRect.bottom) / 2) == kHitNone);
+    const RECT field = MenuFieldRect(kFieldGMeterDisplay);
+    const MenuAction action = menu.OnLButtonDown(settings, CenterX(field), CenterY(field));
 
-    g_menuOpen = savedOpen;
+    CHECK(menu.OpenField() == kHitNone);
+    CHECK_FALSE(action.commitSettings);
+    CHECK_FALSE(action.closeRequested);
+
+    const RECT option = MenuOptionRect(kFieldGMeterDisplay, 2);
+    menu.OnLButtonDown(settings, CenterX(option), CenterY(option));
+    CHECK(settings.gMeterDisplayMode == GMeterDisplayMode::Classic);
+}
+
+TEST_CASE("clicking outside an open dropdown only closes the dropdown") {
+    SettingsMenu menu;
+    SettingsState settings;
+
+    const RECT field = MenuFieldRect(kFieldGMeterDisplay);
+    menu.OnLButtonDown(settings, CenterX(field), CenterY(field));
+    REQUIRE(menu.OpenField() == kFieldGMeterDisplay);
+
+    const RECT show = MenuCheckRect(kCheckShowG);
+    const MenuAction action = menu.OnLButtonDown(settings, CenterX(show), CenterY(show));
+
+    CHECK(settings.showGMeter);
+    CHECK(menu.OpenField() == kHitNone);
+    CHECK_FALSE(action.commitSettings);
+    CHECK(action.repaint);
+}
+
+TEST_CASE("toggling the show check hides the g meter and commits the layout") {
+    SettingsMenu menu;
+    SettingsState settings;
+    settings.showGMeter = true;
+
+    const RECT show = MenuCheckRect(kCheckShowG);
+    const MenuAction action = menu.OnLButtonDown(settings, CenterX(show), CenterY(show));
+
+    CHECK_FALSE(settings.showGMeter);
+    CHECK(action.commitSettings);
+    CHECK(action.applyLiveTransparency);
+    CHECK(action.repaint);
+    CHECK_FALSE(action.closeRequested);
+}
+
+TEST_CASE("dragging the slider previews transparency live and commits only on release") {
+    SettingsMenu menu;
+    SettingsState settings;
+    settings.transparency = 40;
+
+    const RECT slider = MenuSliderRect();
+    const int pressed = slider.left + 10;
+    const MenuAction down = menu.OnLButtonDown(settings, pressed, CenterY(slider));
+
+    CHECK(down.captureMouse);
+    CHECK(down.applyLiveTransparency);
+    CHECK_FALSE(down.commitSettings);
+    CHECK(settings.transparency == 0);
+
+    const MenuAction unchanged = menu.OnLButtonDown(settings, pressed, CenterY(slider));
+    CHECK_FALSE(unchanged.applyLiveTransparency);
+
+    const MenuAction move = menu.OnMouseMove(settings, slider.right - 10, CenterY(slider));
+    CHECK(move.applyLiveTransparency);
+    CHECK(move.repaint);
+    CHECK_FALSE(move.commitSettings);
+    CHECK(settings.transparency == kMaxTransparency);
+
+    const MenuAction up = menu.OnLButtonUp(settings);
+    CHECK(up.commitSettings);
+    CHECK(up.releaseMouse);
+    CHECK(up.repaint);
+    CHECK_FALSE(up.applyLiveTransparency);
+    CHECK(settings.transparency == kMaxTransparency);
+}
+
+TEST_CASE("a slider drag keeps the thumb hot until the pointer is released") {
+    SettingsMenu menu;
+    SettingsState settings;
+
+    const RECT slider = MenuSliderRect();
+    menu.OnLButtonDown(settings, CenterX(slider), CenterY(slider));
+    const MenuAction move = menu.OnMouseMove(settings, slider.left + 10, slider.top - 200);
+
+    CHECK(move.repaint);
+    CHECK(menu.HotTarget() == kHitSlider);
+}
+
+TEST_CASE("losing the capture during a slider drag commits the settings once") {
+    SettingsMenu menu;
+    SettingsState settings;
+
+    const RECT slider = MenuSliderRect();
+    menu.OnLButtonDown(settings, slider.left + 10, CenterY(slider));
+    menu.OnMouseMove(settings, slider.right - 10, CenterY(slider));
+
+    const MenuAction lost = menu.OnCaptureChanged(settings);
+    CHECK(lost.commitSettings);
+    CHECK_FALSE(lost.releaseMouse);
+    CHECK_FALSE(lost.repaint);
+
+    const MenuAction release = menu.OnLButtonUp(settings);
+    CHECK_FALSE(release.commitSettings);
+    CHECK_FALSE(release.releaseMouse);
+}
+
+TEST_CASE("escape closes an open dropdown before it closes the menu") {
+    SettingsMenu menu;
+    SettingsState settings;
+
+    const RECT field = MenuFieldRect(kFieldUnits);
+    menu.OnLButtonDown(settings, CenterX(field), CenterY(field));
+    REQUIRE(menu.OpenField() == kFieldUnits);
+
+    const MenuAction closedDropdown = menu.OnKeyDown(settings, VK_ESCAPE);
+    CHECK(menu.OpenField() == kHitNone);
+    CHECK(closedDropdown.repaint);
+    CHECK_FALSE(closedDropdown.closeRequested);
+
+    const MenuAction closedMenu = menu.OnKeyDown(settings, VK_ESCAPE);
+    CHECK(closedMenu.closeRequested);
+    CHECK(closedMenu.repaint);
+}
+
+TEST_CASE("a key other than escape leaves the menu untouched") {
+    SettingsMenu menu;
+    SettingsState settings;
+
+    const MenuAction action = menu.OnKeyDown(settings, VK_RETURN);
+    CHECK_FALSE(action.repaint);
+    CHECK_FALSE(action.closeRequested);
+}
+
+TEST_CASE("the close and done controls request that the menu closes") {
+    SettingsMenu menu;
+    SettingsState settings;
+
+    const RECT close = MenuCloseRect();
+    const MenuAction closeAction = menu.OnLButtonDown(settings, CenterX(close), CenterY(close));
+    CHECK(closeAction.closeRequested);
+
+    const RECT done = MenuDoneRect();
+    const MenuAction doneAction = menu.OnLButtonDown(settings, CenterX(done), CenterY(done));
+    CHECK(doneAction.closeRequested);
+}
+
+TEST_CASE("deactivation closes an open dropdown") {
+    SettingsMenu menu;
+    SettingsState settings;
+
+    const RECT field = MenuFieldRect(kFieldAccelerationUnits);
+    menu.OnLButtonDown(settings, CenterX(field), CenterY(field));
+    REQUIRE(menu.OpenField() == kFieldAccelerationUnits);
+
+    const MenuAction action = menu.OnDeactivate(settings);
+    CHECK(menu.OpenField() == kHitNone);
+    CHECK(action.repaint);
+
+    const MenuAction idle = menu.OnDeactivate(settings);
+    CHECK_FALSE(idle.repaint);
+}
+
+TEST_CASE("mouse leave clears the hot target") {
+    SettingsMenu menu;
+    SettingsState settings;
+
+    const RECT done = MenuDoneRect();
+    const MenuAction hover = menu.OnMouseMove(settings, CenterX(done), CenterY(done));
+    CHECK(menu.HotTarget() == kHitDone);
+    CHECK(hover.repaint);
+
+    const MenuAction leave = menu.OnMouseLeave(settings);
+    CHECK(menu.HotTarget() == kHitNone);
+    CHECK_FALSE(menu.Tracking());
+    CHECK(leave.repaint);
+
+    const MenuAction second = menu.OnMouseLeave(settings);
+    CHECK_FALSE(second.repaint);
+}
+
+TEST_CASE("mouse leave keeps the slider hot during a drag") {
+    SettingsMenu menu;
+    SettingsState settings;
+
+    const RECT slider = MenuSliderRect();
+    menu.OnLButtonDown(settings, CenterX(slider), CenterY(slider));
+    menu.OnMouseMove(settings, CenterX(slider), CenterY(slider));
+
+    const MenuAction leave = menu.OnMouseLeave(settings);
+    CHECK_FALSE(leave.repaint);
+    CHECK(menu.HotTarget() == kHitSlider);
+}
+
+TEST_CASE("the caption region excludes the close control and closes over an open dropdown") {
+    SettingsMenu menu;
+    SettingsState settings;
+
+    CHECK(menu.InCaptionRegion(kMenuPad, 20));
+    CHECK_FALSE(menu.InCaptionRegion(CenterX(MenuCloseRect()), CenterY(MenuCloseRect())));
+    CHECK_FALSE(menu.InCaptionRegion(kMenuPad, kMenuHeaderHeight + 4));
+
+    const RECT field = MenuFieldRect(kFieldLanguage);
+    menu.OnLButtonDown(settings, CenterX(field), CenterY(field));
+    CHECK_FALSE(menu.InCaptionRegion(kMenuPad, 20));
+}
+
+TEST_CASE("reopening the menu clears the open dropdown and the hot target") {
+    SettingsMenu menu;
+    SettingsState settings;
+
+    const RECT field = MenuFieldRect(kFieldTheme);
+    menu.OnLButtonDown(settings, CenterX(field), CenterY(field));
+    const RECT done = MenuDoneRect();
+    menu.OnMouseMove(settings, CenterX(done), CenterY(done));
+    REQUIRE(menu.OpenField() == kFieldTheme);
+    REQUIRE(menu.HotTarget() == kHitDone);
+
+    menu.ResetForOpen();
+
+    CHECK(menu.OpenField() == kHitNone);
+    CHECK(menu.HotTarget() == kHitNone);
 }
 
 TEST_CASE("combined main panel has no vertical divider while preserving the g meter card") {
