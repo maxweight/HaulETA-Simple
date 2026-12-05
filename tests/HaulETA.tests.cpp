@@ -2198,45 +2198,153 @@ TEST_CASE("settings preview reflects theme, visibility, separation, display mode
     g_menuHot = savedHot;
 }
 
-TEST_CASE("acceleration unit preference round-trips and defaults to g") {
+namespace {
+
+std::wstring TemporaryIniPath(const wchar_t* name) {
     wchar_t tempDir[MAX_PATH]{};
-    REQUIRE(GetTempPathW(MAX_PATH, tempDir) > 0);
-    const std::wstring iniPath = std::wstring(tempDir) + L"HaulETA_test_acceleration_units.ini";
+    if (GetTempPathW(MAX_PATH, tempDir) == 0) return std::wstring();
+    return std::wstring(tempDir) + name;
+}
+
+}
+
+TEST_CASE("settings store loads the documented defaults when the file is missing") {
+    const std::wstring iniPath = TemporaryIniPath(L"HaulETA_test_settings_defaults.ini");
+    REQUIRE_FALSE(iniPath.empty());
     DeleteFileW(iniPath.c_str());
 
-    CHECK(LoadAccelerationUnitFrom(iniPath.c_str()) == AccelerationUnit::G);
+    const SettingsStore store(iniPath);
+    const SettingsState settings = store.Load();
 
-    WritePrivateProfileStringW(L"appearance", L"acceleration_units", L"unknown", iniPath.c_str());
-    CHECK(LoadAccelerationUnitFrom(iniPath.c_str()) == AccelerationUnit::G);
+    CHECK(settings.language == 0);
+    CHECK_FALSE(settings.useMph);
+    CHECK(settings.accelerationUnit == AccelerationUnit::G);
+    CHECK_FALSE(settings.lightTheme);
+    CHECK(settings.transparency == kDefaultTransparency);
+    CHECK(settings.position.x == 0);
+    CHECK(settings.position.y == 0);
+    CHECK_FALSE(settings.position.saved);
+    CHECK(settings.gMeterPosition.x == 0);
+    CHECK(settings.gMeterPosition.y == 0);
+    CHECK_FALSE(settings.gMeterPosition.saved);
+    CHECK_FALSE(settings.gMeterSeparate);
+    CHECK(settings.showGMeter);
+    CHECK(settings.gMeterDisplayMode == GMeterDisplayMode::Classic);
+}
 
-    SaveAccelerationUnitTo(iniPath.c_str(), AccelerationUnit::MetersPerSecondSquared);
-    CHECK(LoadAccelerationUnitFrom(iniPath.c_str()) == AccelerationUnit::MetersPerSecondSquared);
+TEST_CASE("settings store falls back to defaults for unknown values") {
+    const std::wstring iniPath = TemporaryIniPath(L"HaulETA_test_settings_invalid.ini");
+    REQUIRE_FALSE(iniPath.empty());
+    DeleteFileW(iniPath.c_str());
 
-    SaveAccelerationUnitTo(iniPath.c_str(), AccelerationUnit::G);
-    CHECK(LoadAccelerationUnitFrom(iniPath.c_str()) == AccelerationUnit::G);
+    WritePrivateProfileStringW(L"appearance", L"theme", L"7", iniPath.c_str());
+    WritePrivateProfileStringW(L"appearance", L"language", L"xx", iniPath.c_str());
+    WritePrivateProfileStringW(L"appearance", L"units", L"knots", iniPath.c_str());
+    WritePrivateProfileStringW(L"appearance", L"acceleration_units", L"ms3", iniPath.c_str());
+    WritePrivateProfileStringW(L"layout", L"gmeter_display", L"unknown", iniPath.c_str());
+
+    const SettingsStore store(iniPath);
+    const SettingsState settings = store.Load();
+
+    CHECK_FALSE(settings.lightTheme);
+    CHECK(settings.language == 0);
+    CHECK_FALSE(settings.useMph);
+    CHECK(settings.accelerationUnit == AccelerationUnit::G);
+    CHECK(settings.gMeterDisplayMode == GMeterDisplayMode::Classic);
 
     DeleteFileW(iniPath.c_str());
 }
 
-TEST_CASE("g meter display mode preference round-trips and defaults to classic") {
-    wchar_t tempDir[MAX_PATH]{};
-    REQUIRE(GetTempPathW(MAX_PATH, tempDir) > 0);
-    const std::wstring iniPath = std::wstring(tempDir) + L"HaulETA_test_gmeter_display.ini";
+TEST_CASE("settings store reads the legacy window and transparency keys") {
+    const std::wstring iniPath = TemporaryIniPath(L"HaulETA_test_settings_legacy.ini");
+    REQUIRE_FALSE(iniPath.empty());
     DeleteFileW(iniPath.c_str());
 
-    CHECK(LoadGMeterDisplayModeFrom(iniPath.c_str()) == GMeterDisplayMode::Classic);
+    WritePrivateProfileStringW(L"window", L"x", L"120", iniPath.c_str());
+    WritePrivateProfileStringW(L"window", L"y", L"240", iniPath.c_str());
+    WritePrivateProfileStringW(L"window", L"saved", L"1", iniPath.c_str());
+    WritePrivateProfileStringW(L"transparency", L"eta", L"35", iniPath.c_str());
 
-    WritePrivateProfileStringW(L"layout", L"gmeter_display", L"unknown", iniPath.c_str());
-    CHECK(LoadGMeterDisplayModeFrom(iniPath.c_str()) == GMeterDisplayMode::Classic);
+    SettingsStore store(iniPath);
+    SettingsState settings = store.Load();
 
-    SaveGMeterDisplayModeTo(iniPath.c_str(), GMeterDisplayMode::Compact);
-    CHECK(LoadGMeterDisplayModeFrom(iniPath.c_str()) == GMeterDisplayMode::Compact);
+    CHECK(settings.position.x == 120);
+    CHECK(settings.position.y == 240);
+    CHECK(settings.position.saved);
+    CHECK(settings.transparency == 35);
 
-    SaveGMeterDisplayModeTo(iniPath.c_str(), GMeterDisplayMode::Detailed);
-    CHECK(LoadGMeterDisplayModeFrom(iniPath.c_str()) == GMeterDisplayMode::Detailed);
+    WritePrivateProfileStringW(L"simple", L"x", L"10", iniPath.c_str());
+    WritePrivateProfileStringW(L"simple", L"y", L"20", iniPath.c_str());
+    WritePrivateProfileStringW(L"simple", L"saved", L"1", iniPath.c_str());
+    WritePrivateProfileStringW(L"transparency", L"slider", L"12", iniPath.c_str());
 
-    SaveGMeterDisplayModeTo(iniPath.c_str(), GMeterDisplayMode::Classic);
-    CHECK(LoadGMeterDisplayModeFrom(iniPath.c_str()) == GMeterDisplayMode::Classic);
+    settings = store.Load();
+
+    CHECK(settings.position.x == 10);
+    CHECK(settings.position.y == 20);
+    CHECK(settings.position.saved);
+    CHECK(settings.transparency == 12);
+
+    DeleteFileW(iniPath.c_str());
+}
+
+TEST_CASE("settings store clamps transparency to the supported range") {
+    const std::wstring iniPath = TemporaryIniPath(L"HaulETA_test_settings_clamp.ini");
+    REQUIRE_FALSE(iniPath.empty());
+    DeleteFileW(iniPath.c_str());
+
+    SettingsStore store(iniPath);
+
+    WritePrivateProfileStringW(L"transparency", L"slider", L"140", iniPath.c_str());
+    CHECK(store.Load().transparency == kMaxTransparency);
+
+    WritePrivateProfileStringW(L"transparency", L"slider", L"-5", iniPath.c_str());
+    CHECK(store.Load().transparency == 0);
+
+    WritePrivateProfileStringW(L"transparency", L"slider", L"37", iniPath.c_str());
+    CHECK(store.Load().transparency == 37);
+
+    WritePrivateProfileStringW(L"transparency", L"slider", L"opaque", iniPath.c_str());
+    CHECK(store.Load().transparency == 0);
+
+    DeleteFileW(iniPath.c_str());
+}
+
+TEST_CASE("settings state round-trips through the settings store") {
+    const std::wstring iniPath = TemporaryIniPath(L"HaulETA_test_settings_roundtrip.ini");
+    REQUIRE_FALSE(iniPath.empty());
+    DeleteFileW(iniPath.c_str());
+
+    SettingsState saved;
+    saved.language = 3;
+    saved.useMph = true;
+    saved.accelerationUnit = AccelerationUnit::MetersPerSecondSquared;
+    saved.lightTheme = true;
+    saved.transparency = 37;
+    saved.position = WindowPosition{120, 240, true};
+    saved.gMeterPosition = WindowPosition{-40, 15, true};
+    saved.gMeterSeparate = true;
+    saved.showGMeter = false;
+    saved.gMeterDisplayMode = GMeterDisplayMode::Detailed;
+
+    const SettingsStore store(iniPath);
+    store.Save(saved);
+    const SettingsState loaded = store.Load();
+
+    CHECK(loaded.language == 3);
+    CHECK(loaded.useMph);
+    CHECK(loaded.accelerationUnit == AccelerationUnit::MetersPerSecondSquared);
+    CHECK(loaded.lightTheme);
+    CHECK(loaded.transparency == 37);
+    CHECK(loaded.position.x == 120);
+    CHECK(loaded.position.y == 240);
+    CHECK(loaded.position.saved);
+    CHECK(loaded.gMeterPosition.x == -40);
+    CHECK(loaded.gMeterPosition.y == 15);
+    CHECK(loaded.gMeterPosition.saved);
+    CHECK(loaded.gMeterSeparate);
+    CHECK_FALSE(loaded.showGMeter);
+    CHECK(loaded.gMeterDisplayMode == GMeterDisplayMode::Detailed);
 
     DeleteFileW(iniPath.c_str());
 }
