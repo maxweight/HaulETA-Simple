@@ -1827,8 +1827,8 @@ TEST_CASE("detailed mode renders signed lat lon, bidirectional bars, divider, ma
 
         CHECK(RegionHasPixel(detailed, w, 146, 43, 191, 48, IsCyanPixel));
         CHECK_FALSE(RegionHasPixel(detailed, w, 196, 43, 240, 48, IsCyanPixel));
-        CHECK(RegionHasPixel(detailed, w, 196, 68, 240, 73, IsPurplePixel));
-        CHECK_FALSE(RegionHasPixel(detailed, w, 146, 68, 191, 73, IsPurplePixel));
+        CHECK(RegionHasPixel(detailed, w, 146, 68, 191, 73, IsPurplePixel));
+        CHECK_FALSE(RegionHasPixel(detailed, w, 196, 68, 240, 73, IsPurplePixel));
 
         int dividerDiffs = 0;
         for (int x = 146; x < 240; ++x) {
@@ -1845,13 +1845,13 @@ TEST_CASE("detailed mode renders signed lat lon, bidirectional bars, divider, ma
         const std::vector<uint32_t> detailedFlipped = CaptureSurfacePixels(compositor.Render(flipped).main);
         CHECK_FALSE(RegionHasPixel(detailedFlipped, w, 146, 43, 191, 48, IsCyanPixel));
         CHECK(RegionHasPixel(detailedFlipped, w, 196, 43, 240, 48, IsCyanPixel));
-        CHECK(RegionHasPixel(detailedFlipped, w, 146, 68, 191, 73, IsPurplePixel));
-        CHECK_FALSE(RegionHasPixel(detailedFlipped, w, 196, 68, 240, 73, IsPurplePixel));
+        CHECK_FALSE(RegionHasPixel(detailedFlipped, w, 146, 68, 191, 73, IsPurplePixel));
+        CHECK(RegionHasPixel(detailedFlipped, w, 196, 68, 240, 73, IsPurplePixel));
         CHECK_FALSE(RegionsEqual(detailed, detailedFlipped, w, 146, 26, 240, 42));
         CHECK_FALSE(RegionsEqual(detailed, detailedFlipped, w, 146, 50, 240, 66));
 
         MainPanelRequest full = request;
-        full.gForce.bodyG = Vec2{0.50f, 0.50f};
+        full.gForce.bodyG = Vec2{0.50f, -0.50f};
         full.gForce.magnitude = 0.71;
         full.gForce.peak = 0.71;
         const std::vector<uint32_t> detailedFull = CaptureSurfacePixels(compositor.Render(full).main);
@@ -1859,10 +1859,18 @@ TEST_CASE("detailed mode renders signed lat lon, bidirectional bars, divider, ma
         CHECK(RegionHasPixel(detailedFull, w, 232, 68, 239, 73, IsPurplePixel));
 
         MainPanelRequest clamped = full;
-        clamped.gForce.bodyG = Vec2{0.80f, 0.80f};
+        clamped.gForce.bodyG = Vec2{0.80f, -0.80f};
         const std::vector<uint32_t> detailedClamped = CaptureSurfacePixels(compositor.Render(clamped).main);
         CHECK(RegionsEqual(detailedFull, detailedClamped, w, 146, 43, 240, 48));
         CHECK(RegionsEqual(detailedFull, detailedClamped, w, 146, 68, 240, 73));
+
+        MainPanelRequest symmetricAccel = request;
+        symmetricAccel.gForce.bodyG = Vec2{-0.25f, -0.25f};
+        const std::vector<uint32_t> detailedSymmetric = CaptureSurfacePixels(compositor.Render(symmetricAccel).main);
+        CHECK(RegionsEqual(detailed, detailedSymmetric, w, 146, 26, 240, 42));
+        CHECK_FALSE(RegionsEqual(detailedSymmetric, detailed, w, 146, 50, 240, 66));
+        CHECK(RegionHasPixel(detailedSymmetric, w, 196, 68, 240, 73, IsPurplePixel));
+        CHECK_FALSE(RegionHasPixel(detailedSymmetric, w, 146, 68, 191, 73, IsPurplePixel));
 
         MainPanelRequest ms2Request = request;
         ms2Request.accelerationUnit = AccelerationUnit::MetersPerSecondSquared;

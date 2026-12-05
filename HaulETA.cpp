@@ -1258,6 +1258,8 @@ void UpdateGMeter(std::optional<Vec2> acceleration) {
 
 double DialRightAxis(double bodyRight) { return -bodyRight; }
 
+double LongitudinalForwardAxis(double bodyBackward) { return -bodyBackward; }
+
 void GDialPoint(double right, double forward, double& x, double& y) {
     const double scale = (kGFaceRadius - 4.0) / kGFullScale;
     double dx = right * scale, dy = -forward * scale;
@@ -1395,6 +1397,7 @@ void DrawGMeterDynamic(HDC dc, PixelTarget target, const PanelPaint& paint, cons
 
     if (paint.gMeterDisplayMode == GMeterDisplayMode::Detailed) {
         const int rightEdge = paint.compositeWidth - 8;
+        const double longitudinalG = LongitudinalForwardAxis(static_cast<double>(reading.bodyG.z));
         wchar_t latValue[16] = L"--";
         wchar_t lonValue[16] = L"--";
         wchar_t peakValue[16] = L"--";
@@ -1402,7 +1405,7 @@ void DrawGMeterDynamic(HDC dc, PixelTarget target, const PanelPaint& paint, cons
             FormatSignedAccelerationValue(latValue, _countof(latValue),
                 static_cast<double>(reading.bodyG.x), paint.accelerationUnit);
             FormatSignedAccelerationValue(lonValue, _countof(lonValue),
-                static_cast<double>(reading.bodyG.z), paint.accelerationUnit);
+                longitudinalG, paint.accelerationUnit);
             FormatAccelerationValue(peakValue, _countof(peakValue), reading.peak, paint.accelerationUnit);
         }
         const Rgb latColor = available ? LatAxisColor(paint.palette.light) : paint.palette.textLabel;
@@ -1421,7 +1424,7 @@ void DrawGMeterDynamic(HDC dc, PixelTarget target, const PanelPaint& paint, cons
             light ? Rgb{26, 115, 232} : Rgb{43, 142, 255},
             light ? Rgb{77, 171, 247} : Rgb{86, 194, 255}, light);
         DrawBidirectionalBar(target, DetailedBarBounds(68.0, rightEdge),
-            static_cast<double>(reading.bodyG.z), available,
+            longitudinalG, available,
             light ? Rgb{91, 61, 245} : Rgb{124, 92, 255},
             light ? Rgb{132, 94, 247} : Rgb{177, 151, 252}, light);
         GdiFlush();
