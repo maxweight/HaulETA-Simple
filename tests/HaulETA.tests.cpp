@@ -2430,7 +2430,7 @@ TEST_CASE("selecting a language option requests the live refresh that carries lo
     const MenuAction action = menu.OnLButtonDown(settings, CenterX(option), CenterY(option));
 
     CHECK(settings.language == 2);
-    CHECK(action.applyLiveTransparency);
+    CHECK(action.overlay == OverlayEffect::RetitleAndRepaint);
     CHECK(action.commitSettings);
 }
 
@@ -2478,7 +2478,7 @@ TEST_CASE("toggling the show check hides the g meter and commits the layout") {
 
     CHECK_FALSE(settings.showGMeter);
     CHECK(action.commitSettings);
-    CHECK(action.applyLiveTransparency);
+    CHECK(action.overlay == OverlayEffect::RelayoutAndRaise);
     CHECK(action.repaint);
     CHECK_FALSE(action.closeRequested);
 }

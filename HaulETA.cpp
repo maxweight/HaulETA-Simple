@@ -2287,6 +2287,8 @@ void BlitMenuPreviewFrame(PixelTarget dst, const SurfaceFrame& frame, int dx, in
     }
 }
 
+enum class OverlayEffect { None, Repaint, Relayout, RelayoutAndRaise, RetitleAndRepaint };
+
 struct MenuAction {
     bool repaint = false;
     bool applyLiveTransparency = false;
@@ -2294,6 +2296,7 @@ struct MenuAction {
     bool closeRequested = false;
     bool captureMouse = false;
     bool releaseMouse = false;
+    OverlayEffect overlay = OverlayEffect::None;
 };
 
 class MenuView {
@@ -2343,7 +2346,7 @@ public:
 
 private:
     static int TransparencyAt(int x);
-    static bool Choose(SettingsState& settings, int field, int option);
+    static OverlayEffect Choose(SettingsState& settings, int field, int option);
 
     Canvas canvas;
     MainPanelCompositor previewCompositor;
@@ -2372,20 +2375,26 @@ int SettingsMenu::TransparencyAt(int x) {
         0, kMaxTransparency);
 }
 
-bool SettingsMenu::Choose(SettingsState& settings, int field, int option) {
+OverlayEffect SettingsMenu::Choose(SettingsState& settings, int field, int option) {
     if (field == kFieldTheme) {
         settings.lightTheme = option == 1;
-    } else if (field == kFieldLanguage) {
+        return OverlayEffect::Repaint;
+    }
+    if (field == kFieldLanguage) {
         settings.language = std::clamp(option, 0, kLanguageCount - 1);
-    } else if (field == kFieldUnits) {
+        return OverlayEffect::RetitleAndRepaint;
+    }
+    if (field == kFieldUnits) {
         settings.useMph = option == 1;
-    } else if (field == kFieldGMeterDisplay) {
+        return OverlayEffect::Repaint;
+    }
+    if (field == kFieldGMeterDisplay) {
         const int index = (option >= 0 && option < kGMeterDisplayModeCount) ? option : 0;
         settings.gMeterDisplayMode = kGMeterDisplayModes[index].mode;
-    } else {
-        settings.accelerationUnit = option == 1 ? AccelerationUnit::MetersPerSecondSquared : AccelerationUnit::G;
+        return OverlayEffect::Relayout;
     }
-    return field == kFieldLanguage || field == kFieldGMeterDisplay;
+    settings.accelerationUnit = option == 1 ? AccelerationUnit::MetersPerSecondSquared : AccelerationUnit::G;
+    return OverlayEffect::Repaint;
 }
 
 MenuAction SettingsMenu::OnMouseMove(SettingsState& settings, int x, int y) {
@@ -2424,7 +2433,7 @@ MenuAction SettingsMenu::OnLButtonDown(SettingsState& settings, int x, int y) {
         if (hit == kHitList) return action;
         openField = kHitNone;
         if (hit >= kHitOption) {
-            if (Choose(settings, open, hit - kHitOption)) action.applyLiveTransparency = true;
+            action.overlay = Choose(settings, open, hit - kHitOption);
             action.commitSettings = true;
         } else if (hit >= kHitField && hit < kHitField + kFieldCount && hit - kHitField != open) {
             openField = hit - kHitField;
@@ -2449,7 +2458,7 @@ MenuAction SettingsMenu::OnLButtonDown(SettingsState& settings, int x, int y) {
         bool& flag = check == kCheckShowG ? settings.showGMeter : settings.gMeterSeparate;
         flag = !flag;
         if (!settings.showGMeter && openField == kFieldGMeterDisplay) openField = kHitNone;
-        action.applyLiveTransparency = true;
+        action.overlay = OverlayEffect::RelayoutAndRaise;
         action.commitSettings = true;
     }
     action.repaint = true;
@@ -2654,22 +2663,27 @@ std::wstring WindowTitle(const wchar_t* caption) {
     return std::wstring(kVersionTitle) + L" - " + caption;
 }
 
-void ApplyMenuLiveState(const SettingsState& settings) {
-    const UiText* text = TextFor(settings);
-    if (g_opacityMenu) SetWindowTextW(g_opacityMenu, WindowTitle(text->settingsTitle).c_str());
-    if (g_gWindow) SetWindowTextW(g_gWindow, WindowTitle(text->showGMeter).c_str());
-    ApplyLayout(settings);
+void ApplyMenuOverlay(OverlayEffect effect) {
+    const UiText* text = TextFor(g_settings);
+    if (effect == OverlayEffect::RetitleAndRepaint) {
+        if (g_opacityMenu) SetWindowTextW(g_opacityMenu, WindowTitle(text->settingsTitle).c_str());
+        if (g_gWindow) SetWindowTextW(g_gWindow, WindowTitle(text->showGMeter).c_str());
+        PresentAll(g_settings);
+    } else if (effect == OverlayEffect::Relayout || effect == OverlayEffect::RelayoutAndRaise) {
+        ApplyLayout(g_settings);
+    } else if (effect == OverlayEffect::Repaint) {
+        PresentAll(g_settings);
+    }
 }
 
 void ApplyMenuAction(HWND hwnd, const MenuAction& action) {
     if (action.releaseMouse) ReleaseCapture();
-    if (action.commitSettings) ApplyMenuLiveState(g_settings);
-    else if (action.applyLiveTransparency) ApplyWindowTransparency(g_settings);
     if (action.captureMouse) SetCapture(hwnd);
-    if (action.commitSettings) {
+    if (action.overlay != OverlayEffect::None) ApplyMenuOverlay(action.overlay);
+    else if (action.applyLiveTransparency) ApplyWindowTransparency(g_settings);
+    if (action.overlay == OverlayEffect::RelayoutAndRaise)
         SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-        HostSettingsStore().Save(g_settings);
-    }
+    if (action.commitSettings) HostSettingsStore().Save(g_settings);
     if (action.closeRequested) ShowWindow(hwnd, SW_HIDE);
     if (action.repaint) InvalidateRect(hwnd, nullptr, FALSE);
 }
