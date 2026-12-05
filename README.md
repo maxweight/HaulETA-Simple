@@ -1,8 +1,8 @@
-# HaulETA Simple (BETA)
+# HaulETA Simple
 
 **A lightweight telemetry overlay plugin for Euro Truck Simulator 2 and American Truck Simulator.**
 
-**Version 0.2.0-beta.1** · see [CHANGELOG.md](CHANGELOG.md)
+**Version 0.2.0** · see [CHANGELOG.md](CHANGELOG.md)
 
 This repository (`maxweight/HaulETA-Simple`) is an independent, heavily customized fork of [Sosan992/HaulETA-Simple](https://github.com/Sosan992/HaulETA-Simple) and does not track upstream releases.
 
@@ -19,13 +19,13 @@ HaulETA Simple displays the current speed limit and the G-forces acting on the c
 | | |
 |---|---|
 | **Speed limit** | Current speed limit from the GPS as a road-sign style speed limit badge. |
-| **G-meter** | Round dial showing cab lateral and longitudinal G-forces computed from vehicle body velocity and orientation (including turning centripetal acceleration), with a fading trail, current value, and held peak coloured by passenger comfort. |
+| **G-meter** | Displays cab lateral and longitudinal forces computed from `VehicleBodyVelocity`, orientation, and physics timestamps (including turning centripetal acceleration) in `Classic` (dial), `Compact`, or `Detailed` (bidirectional bars) mode, in `g` or `m/s²`. |
 | **Headlight edge glow** | The panel edge glows faint white with parking lights, brighter white with low beam, and blue with high beam. |
 | **Indicator edge glow** | The left or right side of the panel pulses amber in step with the indicator (both sides for hazard lights). |
 | **Themes** | *Dark (carbon)*: carbon fibre and brushed metal. *Light*: white paper card with soft shadow, violet accents, and a violet frame around the G-meter face. |
 | **Separate G-meter** | Show the G-meter as a separate card anywhere on screen; the main panel shrinks to the speed limit column. |
 | **Show / hide** | Show or hide the G-meter; the main panel adapts automatically. |
-| **km/h or mph** | Speed limit in kilometres per hour or miles per hour. |
+| **Units** | Speed limit in `km/h` or `mph`; acceleration in `g` or `m/s²`. |
 | **Languages** | English (default), Magyar, Русский, Türkçe, Deutsch, Polski. |
 | **TM Real Walk aware** | With the TM Real Walk plugin, the panels hide while walking outside the truck and return when sitting back inside. |
 | **Smooth & light** | Anti-aliased drawing with per-pixel transparency; animations run only during active changes. |
@@ -66,9 +66,11 @@ A minimalist yellow-and-black window drawn directly by the plugin. Drag by the h
 - **Background** – Dark (carbon) or Light
 - **Language** – English, Magyar, Русский, Türkçe, Deutsch, Polski
 - **Units** – Kilometres per hour · km/h, or Miles per hour · mph
+- **Acceleration units** – `g` or `m/s²`
 - **Show** – show or hide the G-meter
+- **G-meter display** – `Classic`, `Compact`, or `Detailed`
 - **Separate elements** – G-meter as a separate element
-- **Preview** – live speed limit badge in the selected units
+- **Preview** – live Main panel and G-meter preview in the selected theme, units, and display mode
 
 Every panel stays clamped inside the game window. Settings are stored in `%LOCALAPPDATA%\HaulETA-Simple\settings.ini`:
 
@@ -81,15 +83,17 @@ saved=1
 ; transparency in percent, 0-80
 [transparency]
 slider=4
-; theme: 0 = dark, 1 = light / language: en, hu, ru, tr, de, pl / units: kmh or mph
+; theme: 0 = dark, 1 = light / language: en, hu, ru, tr, de, pl / units: kmh or mph / acceleration_units: g or ms2
 [appearance]
 theme=0
 language=en
 units=kmh
-; separate: 1 = shown as a separate element / show: 0 = hidden
+acceleration_units=g
+; separate: 1 = shown as a separate element / show: 0 = hidden / gmeter_display: classic, compact, or detailed
 [layout]
 gmeter_separate=0
 show_gmeter=1
+gmeter_display=classic
 ```
 
 Keep comments on their own lines — trailing comments on value lines become part of the value.
