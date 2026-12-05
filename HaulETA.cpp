@@ -2317,7 +2317,10 @@ private:
 class SettingsMenu {
 public:
     explicit SettingsMenu(HINSTANCE module = nullptr) : previewCompositor(module) { fonts.Create(); }
-    ~SettingsMenu() { fonts.Destroy(); }
+    ~SettingsMenu() {
+        DestroyCanvas(canvas);
+        fonts.Destroy();
+    }
     SettingsMenu(const SettingsMenu&) = delete;
     SettingsMenu& operator=(const SettingsMenu&) = delete;
     SettingsMenu(SettingsMenu&&) = delete;
