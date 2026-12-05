@@ -83,6 +83,20 @@ function Get-CppSpans {
             continue
         }
 
+        if ($c -ceq "'") {
+            $runStart = $i - 1
+            while ($runStart -ge 0 -and (
+                    [char]::IsLetterOrDigit($Text[$runStart]) -or
+                    $Text[$runStart] -ceq '_' -or
+                    $Text[$runStart] -ceq '.')) {
+                $runStart--
+            }
+            if (($i - 1 - $runStart) -gt 0 -and [char]::IsDigit($Text[$runStart + 1])) {
+                $i++
+                continue
+            }
+        }
+
         if ($c -ceq '"' -or $c -ceq "'") {
             $begin = $i
             $quote = $c
