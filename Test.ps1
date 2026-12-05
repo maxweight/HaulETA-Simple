@@ -17,8 +17,12 @@ $expectedHash = 'CFD518A3EF90F67E1F3BA514DF23FB3627437DE1A2FEEBA78CF5062A4002142
 $actualHash = (Get-FileHash -LiteralPath $header -Algorithm SHA256).Hash
 if ($actualHash -ne $expectedHash) { throw "doctest.h does not match the pinned v2.5.3 checksum: $actualHash" }
 
-& (Join-Path $root 'Check-Comments.ps1') $testSource (Join-Path $root 'Test.ps1')
-if ($LASTEXITCODE -ne 0) { throw 'Comments found in the test sources.' }
+& (Join-Path $root 'Check-Comments.ps1')
+if ($LASTEXITCODE -ne 0) { throw 'Comments found in the sources.' }
+& (Join-Path $root 'Check-CppRules.ps1')
+if ($LASTEXITCODE -ne 0) { throw 'Banned constructs found in the C++ sources.' }
+& (Join-Path $root 'tests\CppRules.Tests.ps1')
+if ($LASTEXITCODE -ne 0) { throw 'The C++ rule gate harness failed.' }
 
 $outDir = Join-Path $root 'build'
 New-Item -ItemType Directory -Path $outDir -Force | Out-Null
