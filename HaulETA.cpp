@@ -2675,27 +2675,27 @@ std::wstring WindowTitle(const wchar_t* caption) {
     return std::wstring(kVersionTitle) + L" - " + caption;
 }
 
-void ApplyMenuOverlay(OverlayEffect effect) {
-    const UiText* text = TextFor(g_settings);
+void ApplyMenuOverlay(OverlayEffect effect, const SettingsState& settings) {
     if (effect == OverlayEffect::RetitleAndRepaint) {
+        const UiText* text = TextFor(settings);
         if (g_opacityMenu) SetWindowTextW(g_opacityMenu, WindowTitle(text->settingsTitle).c_str());
         if (g_gWindow) SetWindowTextW(g_gWindow, WindowTitle(text->showGMeter).c_str());
-        PresentAll(g_settings);
+        PresentAll(settings);
     } else if (effect == OverlayEffect::Relayout || effect == OverlayEffect::RelayoutAndRaise) {
-        ApplyLayout(g_settings);
+        ApplyLayout(settings);
     } else if (effect == OverlayEffect::Repaint) {
-        PresentAll(g_settings);
+        PresentAll(settings);
     }
 }
 
-void ApplyMenuAction(HWND hwnd, const MenuAction& action) {
+void ApplyMenuAction(HWND hwnd, const MenuAction& action, const SettingsState& settings) {
     if (action.releaseMouse) ReleaseCapture();
     if (action.captureMouse) SetCapture(hwnd);
-    if (action.overlay != OverlayEffect::None) ApplyMenuOverlay(action.overlay);
-    else if (action.applyLiveTransparency) ApplyWindowTransparency(g_settings);
+    if (action.overlay != OverlayEffect::None) ApplyMenuOverlay(action.overlay, settings);
+    else if (action.applyLiveTransparency) ApplyWindowTransparency(settings);
     if (action.overlay == OverlayEffect::RelayoutAndRaise)
         SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-    if (action.commitSettings) HostSettingsStore().Save(g_settings);
+    if (action.commitSettings) HostSettingsStore().Save(settings);
     if (action.closeRequested) ShowWindow(hwnd, SW_HIDE);
     if (action.repaint) InvalidateRect(hwnd, nullptr, FALSE);
 }
@@ -2717,29 +2717,29 @@ LRESULT CALLBACK OpacityMenuProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
             menu.SetTracking(TrackMouseEvent(&track) != FALSE);
         }
         const int x = GET_X_LPARAM(lParam), y = GET_Y_LPARAM(lParam);
-        ApplyMenuAction(hwnd, menu.OnMouseMove(g_settings, x, y));
+        ApplyMenuAction(hwnd, menu.OnMouseMove(g_settings, x, y), g_settings);
         return 0;
     }
     case WM_MOUSELEAVE:
-        ApplyMenuAction(hwnd, menu.OnMouseLeave(g_settings));
+        ApplyMenuAction(hwnd, menu.OnMouseLeave(g_settings), g_settings);
         return 0;
     case WM_LBUTTONDOWN:
-        ApplyMenuAction(hwnd, menu.OnLButtonDown(g_settings, GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)));
+        ApplyMenuAction(hwnd, menu.OnLButtonDown(g_settings, GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)), g_settings);
         return 0;
     case WM_LBUTTONUP:
-        ApplyMenuAction(hwnd, menu.OnLButtonUp(g_settings));
+        ApplyMenuAction(hwnd, menu.OnLButtonUp(g_settings), g_settings);
         return 0;
     case WM_CAPTURECHANGED:
-        ApplyMenuAction(hwnd, menu.OnCaptureChanged(g_settings));
+        ApplyMenuAction(hwnd, menu.OnCaptureChanged(g_settings), g_settings);
         return 0;
     case WM_KEYDOWN: {
         const MenuAction action = menu.OnKeyDown(g_settings, static_cast<int>(wParam));
         if (!action.repaint && !action.closeRequested) break;
-        ApplyMenuAction(hwnd, action);
+        ApplyMenuAction(hwnd, action, g_settings);
         return 0;
     }
     case WM_ACTIVATE:
-        if (LOWORD(wParam) == WA_INACTIVE) ApplyMenuAction(hwnd, menu.OnDeactivate(g_settings));
+        if (LOWORD(wParam) == WA_INACTIVE) ApplyMenuAction(hwnd, menu.OnDeactivate(g_settings), g_settings);
         break;
     case WM_ERASEBKGND:
         return 1;
