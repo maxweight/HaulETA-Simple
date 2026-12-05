@@ -335,18 +335,6 @@ constexpr UINT_PTR kGlowTimerId = 2;
 
 enum class GMeterDisplayMode { Classic, Compact, Detailed };
 
-inline int PanelWidthForMode(GMeterDisplayMode mode) {
-    if (mode == GMeterDisplayMode::Compact) return kCompactPanelWidth;
-    if (mode == GMeterDisplayMode::Detailed) return kDetailedPanelWidth;
-    return kPanelWidth;
-}
-
-inline int CardWidthForMode(GMeterDisplayMode mode) {
-    if (mode == GMeterDisplayMode::Compact) return kCompactCardWidth;
-    if (mode == GMeterDisplayMode::Detailed) return kDetailedCardWidth;
-    return kGCardWidth;
-}
-
 struct PanelSize {
     int width = 0;
     int height = 0;
@@ -357,29 +345,34 @@ struct PanelSize {
 class MainPanelLayout {
 public:
     MainPanelLayout(bool showGMeter, bool separate, GMeterDisplayMode mode = GMeterDisplayMode::Classic)
-        : fullWidth(PanelWidthForMode(mode)),
-          mainWidth(showGMeter && !separate ? fullWidth : kSpeedColumnWidth),
-          cardWidth(CardWidthForMode(mode)),
+        : mainWidth(showGMeter && !separate ? ModePanelWidth(mode) : kSpeedColumnWidth),
+          cardWidth(ModeCardWidth(mode)),
           cardShown(showGMeter && separate) {}
 
-    int FullWidth() const { return fullWidth; }
-    int MainWidth() const { return mainWidth; }
-    int MainHeight() const { return kPanelHeight; }
-    int MainWindowWidth() const { return mainWidth + 2 * kGlowMargin; }
-    int MainWindowHeight() const { return kPanelHeight + 2 * kGlowMargin; }
-    int CardWidth() const { return cardWidth; }
-    int CardHeight() const { return kPanelHeight; }
-    int CardWindowWidth() const { return cardWidth + 2 * kGlowMargin; }
-    int CardWindowHeight() const { return kPanelHeight + 2 * kGlowMargin; }
+    PanelSize Main() const { return PanelSizeFor(mainWidth); }
+    PanelSize Card() const { return PanelSizeFor(cardWidth); }
+    bool CardShown() const { return cardShown; }
     int CardGap() const { return kCardGap; }
     int CardOffset() const { return kGCardLeft; }
     int GlowMargin() const { return kGlowMargin; }
-    bool CardShown() const { return cardShown; }
-    PanelSize Main() const { return {MainWidth(), MainHeight(), MainWindowWidth(), MainWindowHeight()}; }
-    PanelSize Card() const { return {CardWidth(), CardHeight(), CardWindowWidth(), CardWindowHeight()}; }
 
 private:
-    int fullWidth = kPanelWidth;
+    static constexpr int ModePanelWidth(GMeterDisplayMode mode) {
+        if (mode == GMeterDisplayMode::Compact) return kCompactPanelWidth;
+        if (mode == GMeterDisplayMode::Detailed) return kDetailedPanelWidth;
+        return kPanelWidth;
+    }
+
+    static constexpr int ModeCardWidth(GMeterDisplayMode mode) {
+        if (mode == GMeterDisplayMode::Compact) return kCompactCardWidth;
+        if (mode == GMeterDisplayMode::Detailed) return kDetailedCardWidth;
+        return kGCardWidth;
+    }
+
+    static constexpr PanelSize PanelSizeFor(int width) {
+        return PanelSize{width, kPanelHeight, width + 2 * kGlowMargin, kPanelHeight + 2 * kGlowMargin};
+    }
+
     int mainWidth = kSpeedColumnWidth;
     int cardWidth = kGCardWidth;
     bool cardShown = false;
@@ -868,11 +861,87 @@ struct PanelPaint {
     double diffuserMean = 0.0;
 };
 
-struct Canvas {
-    HDC dc = nullptr;
-    HBITMAP bitmap = nullptr;
-    HGDIOBJ oldBitmap = nullptr;
-    uint32_t* pixels = nullptr;
+class Canvas {
+public:
+    Canvas() = default;
+    ~Canvas() { Reset(); }
+    Canvas(const Canvas&) = delete;
+    Canvas& operator=(const Canvas&) = delete;
+    Canvas(Canvas&& other) noexcept { Adopt(other); }
+    Canvas& operator=(Canvas&& other) noexcept {
+        if (this != &other) {
+            Reset();
+            Adopt(other);
+        }
+        return *this;
+    }
+
+    bool Create(int width, int height) {
+        if (device && pixelWidth == width && pixelHeight == height) return true;
+        Reset();
+        BITMAPINFO info{};
+        info.bmiHeader.biSize = sizeof(info.bmiHeader);
+        info.bmiHeader.biWidth = width;
+        info.bmiHeader.biHeight = -height;
+        info.bmiHeader.biPlanes = 1;
+        info.bmiHeader.biBitCount = 32;
+        info.bmiHeader.biCompression = BI_RGB;
+        void* bits = nullptr;
+        HDC context = CreateCompatibleDC(nullptr);
+        HBITMAP buffer = context ? CreateDIBSection(context, &info, DIB_RGB_COLORS, &bits, nullptr, 0) : nullptr;
+        if (!context || !buffer || !bits) {
+            if (buffer) DeleteObject(buffer);
+            if (context) DeleteDC(context);
+            return false;
+        }
+        device = context;
+        surface = buffer;
+        restore = SelectObject(device, surface);
+        pixelData = static_cast<uint32_t*>(bits);
+        pixelWidth = width;
+        pixelHeight = height;
+        SetBkMode(device, TRANSPARENT);
+        return true;
+    }
+
+    void Reset() {
+        if (device) {
+            if (restore) SelectObject(device, restore);
+            if (surface) DeleteObject(surface);
+            DeleteDC(device);
+        }
+        Forget();
+    }
+
+    HDC Dc() const { return device; }
+    uint32_t* Pixels() const { return pixelData; }
+
+private:
+    void Adopt(Canvas& other) noexcept {
+        device = other.device;
+        surface = other.surface;
+        restore = other.restore;
+        pixelData = other.pixelData;
+        pixelWidth = other.pixelWidth;
+        pixelHeight = other.pixelHeight;
+        other.Forget();
+    }
+
+    void Forget() noexcept {
+        device = nullptr;
+        surface = nullptr;
+        restore = nullptr;
+        pixelData = nullptr;
+        pixelWidth = 0;
+        pixelHeight = 0;
+    }
+
+    HDC device = nullptr;
+    HBITMAP surface = nullptr;
+    HGDIOBJ restore = nullptr;
+    uint32_t* pixelData = nullptr;
+    int pixelWidth = 0;
+    int pixelHeight = 0;
 };
 
 constexpr Rgb kGlowHalo{255, 166, 34};
@@ -1007,39 +1076,6 @@ std::vector<uint32_t> BuildPanelBackground(const PanelPaint& paint, int width) {
     return background;
 }
 
-bool CreateCanvas(Canvas& canvas, int width, int height) {
-    if (canvas.dc) return true;
-    BITMAPINFO info{};
-    info.bmiHeader.biSize = sizeof(info.bmiHeader);
-    info.bmiHeader.biWidth = width;
-    info.bmiHeader.biHeight = -height;
-    info.bmiHeader.biPlanes = 1;
-    info.bmiHeader.biBitCount = 32;
-    info.bmiHeader.biCompression = BI_RGB;
-    void* bits = nullptr;
-    HDC dc = CreateCompatibleDC(nullptr);
-    HBITMAP bitmap = dc ? CreateDIBSection(dc, &info, DIB_RGB_COLORS, &bits, nullptr, 0) : nullptr;
-    if (!dc || !bitmap || !bits) {
-        if (bitmap) DeleteObject(bitmap);
-        if (dc) DeleteDC(dc);
-        return false;
-    }
-    canvas.dc = dc;
-    canvas.bitmap = bitmap;
-    canvas.oldBitmap = SelectObject(dc, bitmap);
-    canvas.pixels = static_cast<uint32_t*>(bits);
-    SetBkMode(dc, TRANSPARENT);
-    return true;
-}
-
-void DestroyCanvas(Canvas& canvas) {
-    if (!canvas.dc) return;
-    SelectObject(canvas.dc, canvas.oldBitmap);
-    DeleteObject(canvas.bitmap);
-    DeleteDC(canvas.dc);
-    canvas = Canvas{};
-}
-
 bool BuildPanelSurface(Surface& s, int width, int height, const PanelPaint& paint) {
     if (s.width == width && s.height == height && !s.mask.empty()) return false;
     s.width = width;
@@ -1047,8 +1083,7 @@ bool BuildPanelSurface(Surface& s, int width, int height, const PanelPaint& pain
     s.windowWidth = width + 2 * kGlowMargin;
     s.windowHeight = height + 2 * kGlowMargin;
     s.panel.assign(static_cast<size_t>(width) * height, 0);
-    DestroyCanvas(s.frame);
-    CreateCanvas(s.frame, s.windowWidth, s.windowHeight);
+    s.frame.Create(s.windowWidth, s.windowHeight);
 
     auto diffuse = [&paint](int wx, int wy) {
         if (!paint.diffuser || !paint.diffuser->Valid() || paint.diffuserMean <= 0.0) return 1.0;
@@ -1496,9 +1531,9 @@ void FinishPanelSurface(Surface& s, const PanelPaint& paint, const GlowLevels& g
 }
 
 void ComposePanelFrame(Surface& s, const PanelPaint& paint) {
-    if (!s.frame.pixels) return;
+    if (!s.frame.Pixels()) return;
     for (int wy = 0; wy < s.windowHeight; ++wy) {
-        uint32_t* row = s.frame.pixels + static_cast<size_t>(wy) * s.windowWidth;
+        uint32_t* row = s.frame.Pixels() + static_cast<size_t>(wy) * s.windowWidth;
         const int py = wy - kGlowMargin;
         for (int wx = 0; wx < s.windowWidth; ++wx) {
             uint32_t a = 0, r = 0, g = 0, b = 0;
@@ -1756,9 +1791,48 @@ private:
     bool changed = false;
 };
 
+namespace {
+void BlendPremultiplied(PixelTarget target, const SurfaceFrame& source, int x, int y,
+    const std::optional<RECT>& clip) {
+    const uint32_t* src = source.Pixels();
+    if (!src || !target.pixels) return;
+    const int srcW = source.WindowWidth();
+    const int srcH = source.WindowHeight();
+    for (int sy = 0; sy < srcH; ++sy) {
+        const int ty = y + sy;
+        if (ty < 0 || ty >= target.height || (clip && (ty < clip->top || ty >= clip->bottom))) continue;
+        for (int sx = 0; sx < srcW; ++sx) {
+            const int tx = x + sx;
+            if (tx < 0 || tx >= target.width || (clip && (tx < clip->left || tx >= clip->right))) continue;
+            const uint32_t p = src[static_cast<size_t>(sy) * srcW + sx];
+            const uint32_t alpha = p >> 24;
+            if (alpha == 0) continue;
+            uint32_t& destination = target.pixels[static_cast<size_t>(ty) * target.width + tx];
+            const uint32_t keep = 255 - alpha;
+            const uint32_t r = std::min(255u, ((p >> 16) & 255) + ((destination >> 16) & 255) * keep / 255);
+            const uint32_t g = std::min(255u, ((p >> 8) & 255) + ((destination >> 8) & 255) * keep / 255);
+            const uint32_t b = std::min(255u, (p & 255) + (destination & 255) * keep / 255);
+            destination = 0xFF000000u | (r << 16) | (g << 8) | b;
+        }
+    }
+}
+}
+
 struct PanelFrames {
     SurfaceFrame main;
     SurfaceFrame gCard;
+
+    int PanelWidth() const {
+        return gCard.Active() ? main.PanelWidth() + kCardGap + gCard.PanelWidth() : main.PanelWidth();
+    }
+
+    int PanelHeight() const { return main.PanelHeight(); }
+
+    void BlitPreview(PixelTarget target, int panelX, int panelY, const std::optional<RECT>& clip) const {
+        BlendPremultiplied(target, main, panelX - kGlowMargin, panelY - kGlowMargin, clip);
+        if (!gCard.Active()) return;
+        BlendPremultiplied(target, gCard, panelX + main.PanelWidth() + kCardGap - kGlowMargin, panelY - kGlowMargin, clip);
+    }
 };
 
 class MainPanelCompositor {
@@ -1789,7 +1863,7 @@ private:
         }
     };
 
-    PanelPaint MakePaint(const MainPanelRequest& request) const;
+    PanelPaint MakePaint(const MainPanelRequest& request, int compositeWidth) const;
 
     Canvas canvas;
     Surface mainSurface;
@@ -1805,7 +1879,6 @@ private:
     bool backgroundValid = false;
     bool backgroundLight = false;
     int backgroundWidth = 0;
-    int canvasWidth = 0;
     std::optional<PanelBaseKey> panelBaseKey;
     std::optional<GForceReading> lastReading;
     std::optional<AccelerationUnit> lastAccelerationUnit;
@@ -1845,25 +1918,16 @@ MainPanelCompositor::~MainPanelCompositor() {
              fonts.compactLabel, fonts.compactValue, fonts.detailedValue}) {
         if (font) DeleteObject(font);
     }
-    for (Surface* surface : {&mainSurface, &cardSurface}) {
-        DestroyCanvas(surface->frame);
-        *surface = Surface{};
-    }
-    DestroyCanvas(canvas);
-    carbonTexture = Texture{};
-    metalTexture = Texture{};
-    paperTexture = Texture{};
-    diffuserTexture = Texture{};
 }
 
-PanelPaint MainPanelCompositor::MakePaint(const MainPanelRequest& request) const {
+PanelPaint MainPanelCompositor::MakePaint(const MainPanelRequest& request, int compositeWidth) const {
     PanelPaint paint;
     paint.palette = request.lightTheme ? kLightPalette : kDarkPalette;
     paint.text = &kTexts[std::clamp(request.language, 0, kLanguageCount - 1)];
     paint.useMph = request.useMph;
     paint.accelerationUnit = request.accelerationUnit;
     paint.gMeterDisplayMode = request.gMeterDisplayMode;
-    paint.compositeWidth = PanelWidthForMode(request.gMeterDisplayMode);
+    paint.compositeWidth = compositeWidth;
     paint.dragMode = request.dragMode;
     paint.fonts = fonts;
     paint.carbon = &carbonTexture;
@@ -1877,28 +1941,25 @@ PanelPaint MainPanelCompositor::MakePaint(const MainPanelRequest& request) const
 namespace {
 SurfaceFrame MakeSurfaceFrame(const Surface& surface, bool active, bool updated) {
     const PanelSize size{surface.width, surface.height, surface.windowWidth, surface.windowHeight};
-    return SurfaceFrame(surface.frame.pixels, size, surface.frame.dc, active, updated);
+    return SurfaceFrame(surface.frame.Pixels(), size, surface.frame.Dc(), active, updated);
 }
 }
 
 PanelFrames MainPanelCompositor::Render(const MainPanelRequest& request) {
     const MainPanelLayout layout(request.showGMeter, request.gMeterSeparate, request.gMeterDisplayMode);
-    const PanelPaint paint = MakePaint(request);
-    const int totalWidth = layout.FullWidth();
-    if (canvasWidth != totalWidth) {
-        DestroyCanvas(canvas);
-        canvasWidth = 0;
-    }
-    if (!CreateCanvas(canvas, totalWidth, kPanelHeight)) return PanelFrames{};
-    canvasWidth = totalWidth;
+    const PanelSize mainSize = layout.Main();
+    const PanelSize cardSize = layout.Card();
+    const int compositeWidth = layout.CardOffset() + cardSize.width;
+    const PanelPaint paint = MakePaint(request, compositeWidth);
+    if (!canvas.Create(compositeWidth, kPanelHeight)) return PanelFrames{};
 
-    const bool surfacesDirty = BuildPanelSurface(mainSurface, layout.MainWidth(), layout.MainHeight(), paint);
-    const bool cardSurfacesDirty = BuildPanelSurface(cardSurface, layout.CardWidth(), layout.CardHeight(), paint);
+    const bool surfacesDirty = BuildPanelSurface(mainSurface, mainSize.width, mainSize.height, paint);
+    const bool cardSurfacesDirty = BuildPanelSurface(cardSurface, cardSize.width, cardSize.height, paint);
 
-    if (!backgroundValid || backgroundLight != request.lightTheme || backgroundWidth != totalWidth) {
-        background = BuildPanelBackground(paint, totalWidth);
+    if (!backgroundValid || backgroundLight != request.lightTheme || backgroundWidth != compositeWidth) {
+        background = BuildPanelBackground(paint, compositeWidth);
         backgroundLight = request.lightTheme;
-        backgroundWidth = totalWidth;
+        backgroundWidth = compositeWidth;
         backgroundValid = true;
     }
 
@@ -1906,7 +1967,7 @@ PanelFrames MainPanelCompositor::Render(const MainPanelRequest& request) {
         request.useMph, request.gMeterDisplayMode, request.language, request.speedLimitMps};
     const bool baseDirty = !panelBaseKey || !(*panelBaseKey == key);
     if (baseDirty) {
-        PaintPanelBase(canvas.dc, canvas.pixels, paint, background, request.speedLimitMps, panelBase);
+        PaintPanelBase(canvas.Dc(), canvas.Pixels(), paint, background, request.speedLimitMps, panelBase);
         panelBaseKey = key;
     }
 
@@ -1920,17 +1981,17 @@ PanelFrames MainPanelCompositor::Render(const MainPanelRequest& request) {
         (dynamicDirty && !request.gMeterSeparate);
     const bool cardUpdated = layout.CardShown() && (panelDirty || glowChanged || dragChanged || dynamicDirty);
     if (mainUpdated || cardUpdated) {
-        std::copy(panelBase.begin(), panelBase.end(), canvas.pixels);
+        std::copy(panelBase.begin(), panelBase.end(), canvas.Pixels());
         if (request.showGMeter) {
-            const PixelTarget target{canvas.pixels, totalWidth, kPanelHeight};
-            DrawGMeterDynamic(canvas.dc, target, paint, request.gForce);
+            const PixelTarget target{canvas.Pixels(), compositeWidth, kPanelHeight};
+            DrawGMeterDynamic(canvas.Dc(), target, paint, request.gForce);
         }
     }
 
     if (mainUpdated)
-        UpdateSurfaceFrame(mainSurface, canvas.pixels, totalWidth, paint, request.glow, 0, layout.MainWidth());
+        UpdateSurfaceFrame(mainSurface, canvas.Pixels(), compositeWidth, paint, request.glow, 0, mainSize.width);
     if (cardUpdated)
-        UpdateSurfaceFrame(cardSurface, canvas.pixels, totalWidth, paint, request.glow, layout.CardOffset(), totalWidth);
+        UpdateSurfaceFrame(cardSurface, canvas.Pixels(), compositeWidth, paint, request.glow, layout.CardOffset(), compositeWidth);
 
     lastReading = request.gForce;
     lastAccelerationUnit = request.accelerationUnit;
@@ -2463,36 +2524,6 @@ GForceReading DemoGForceReading() {
     return demo;
 }
 
-void BlitMenuPreviewFrame(PixelTarget dst, const SurfaceFrame& frame, int dx, int dy, const RECT& clip) {
-    const uint32_t* src = frame.Pixels();
-    if (!src || !dst.pixels) return;
-    const int srcW = frame.WindowWidth();
-    const int srcH = frame.WindowHeight();
-    for (int y = 0; y < srcH; ++y) {
-        const int ty = dy + y;
-        if (ty < clip.top || ty >= clip.bottom || ty < 0 || ty >= dst.height) continue;
-        for (int x = 0; x < srcW; ++x) {
-            const int tx = dx + x;
-            if (tx < clip.left || tx >= clip.right || tx < 0 || tx >= dst.width) continue;
-            const uint32_t p = src[static_cast<size_t>(y) * srcW + x];
-            const uint32_t pa = p >> 24;
-            if (pa == 0) continue;
-            const uint32_t pr = (p >> 16) & 255;
-            const uint32_t pg = (p >> 8) & 255;
-            const uint32_t pb = p & 255;
-            uint32_t& dstPixel = dst.pixels[static_cast<size_t>(ty) * dst.width + tx];
-            const uint32_t dr = (dstPixel >> 16) & 255;
-            const uint32_t dg = (dstPixel >> 8) & 255;
-            const uint32_t db = dstPixel & 255;
-            const uint32_t keep = 255 - pa;
-            const int r = static_cast<int>(std::min(255u, pr + dr * keep / 255));
-            const int g = static_cast<int>(std::min(255u, pg + dg * keep / 255));
-            const int b = static_cast<int>(std::min(255u, pb + db * keep / 255));
-            dstPixel = Pack(Rgb{r, g, b});
-        }
-    }
-}
-
 struct MenuAction {
     bool repaint = false;
     bool applyLiveTransparency = false;
@@ -2524,10 +2555,7 @@ private:
 class SettingsMenu {
 public:
     explicit SettingsMenu(HINSTANCE module = nullptr) : previewCompositor(module) { fonts.Create(); }
-    ~SettingsMenu() {
-        DestroyCanvas(canvas);
-        fonts.Destroy();
-    }
+    ~SettingsMenu() { fonts.Destroy(); }
     SettingsMenu(const SettingsMenu&) = delete;
     SettingsMenu& operator=(const SettingsMenu&) = delete;
     SettingsMenu(SettingsMenu&&) = delete;
@@ -2689,10 +2717,10 @@ MenuView SettingsMenu::Render(const SettingsState& settings, const TelemetrySnap
     constexpr int W = kOpacityMenuWidth, H = kOpacityMenuHeight;
     const UiText* text = TextFor(settings);
     const wchar_t* locale = kLanguageCodes[LanguageIndex(settings)];
-    if (!CreateCanvas(canvas, W, H)) return MenuView(nullptr, 0, 0, nullptr);
-    const PixelTarget target{canvas.pixels, W, H};
-    HDC dc = canvas.dc;
-    std::fill(canvas.pixels, canvas.pixels + static_cast<size_t>(W) * H, Pack(kMenuGround));
+    if (!canvas.Create(W, H)) return MenuView(nullptr, 0, 0, nullptr);
+    const PixelTarget target{canvas.Pixels(), W, H};
+    HDC dc = canvas.Dc();
+    std::fill(canvas.Pixels(), canvas.Pixels() + static_cast<size_t>(W) * H, Pack(kMenuGround));
 
     MenuFill(target, 0, 0, W, 1, 0, kMenuLine);
     MenuFill(target, 0, H - 1.0, W, H, 0, kMenuLine);
@@ -2757,20 +2785,10 @@ MenuView SettingsMenu::Render(const SettingsState& settings, const TelemetrySnap
     previewReq.speedLimitMps = snapshot.speedLimitMps;
     previewReq.gForce = gForce;
     const PanelFrames previewFrames = previewCompositor.Render(previewReq);
-    const MainPanelLayout previewLayout(previewReq.showGMeter, previewReq.gMeterSeparate, previewReq.gMeterDisplayMode);
-    const int totalPanelW = previewFrames.gCard.Active()
-        ? previewFrames.main.PanelWidth() + previewLayout.CardGap() + previewFrames.gCard.PanelWidth()
-        : previewFrames.main.PanelWidth();
-    const int panelX = previewBox.left + (kMenuColumnWidth - totalPanelW) / 2;
-    const int panelY = previewBox.top + ((kMenuTileBottom - kMenuTileTop) - previewFrames.main.PanelHeight()) / 2;
+    const int panelX = previewBox.left + (kMenuColumnWidth - previewFrames.PanelWidth()) / 2;
+    const int panelY = previewBox.top + ((kMenuTileBottom - kMenuTileTop) - previewFrames.PanelHeight()) / 2;
     const RECT previewClip{previewBox.left + 2, previewBox.top + 2, previewBox.right - 2, previewBox.bottom - 2};
-    BlitMenuPreviewFrame(target, previewFrames.main,
-        panelX - previewLayout.GlowMargin(), panelY - previewLayout.GlowMargin(), previewClip);
-    if (previewFrames.gCard.Active()) {
-        BlitMenuPreviewFrame(target, previewFrames.gCard,
-            panelX + previewFrames.main.PanelWidth() + previewLayout.CardGap() - previewLayout.GlowMargin(),
-            panelY - previewLayout.GlowMargin(), previewClip);
-    }
+    previewFrames.BlitPreview(target, panelX, panelY, previewClip);
 
     DrawTextIn(dc, fonts.menuTitle, Ref(kMenuText), MenuUpper(locale, text->settingsTitle).c_str(),
         RECT{kMenuPad + 22, 14, badge.left - 12, 38}, DT_LEFT | DT_END_ELLIPSIS);
@@ -2834,7 +2852,7 @@ MenuView SettingsMenu::Render(const SettingsState& settings, const TelemetrySnap
         }
     }
     GdiFlush();
-    return MenuView(canvas.pixels, W, H, canvas.dc);
+    return MenuView(canvas.Pixels(), W, H, canvas.Dc());
 }
 
 std::wstring WindowTitle(const wchar_t* caption) {
