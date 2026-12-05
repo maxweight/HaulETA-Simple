@@ -3026,6 +3026,9 @@ TEST_CASE("game log watcher moves its file handle and never copies it") {
 
 namespace {
 
+bool Armed() { return true; }
+bool Disarmed() { return false; }
+
 constexpr TelemetrySnapshot DrivingSnapshot() {
     TelemetrySnapshot snapshot;
     snapshot.driverActive = true;
@@ -3081,7 +3084,7 @@ TEST_CASE("overlay controller keeps the overlays shown on foot while drag mode i
     OverlayController controller;
 
     CHECK(controller.Refresh(DrivingSnapshot(), settings, viewport, false, 0, true).place);
-    CHECK_FALSE(controller.ToggleDragMode());
+    CHECK(controller.ToggleDragMode() == PersistPositions::Save);
     CHECK(controller.DragMode());
 
     const OverlayRefresh dragging = controller.Refresh(DrivingSnapshot(), settings, viewport, true, 0, true);
@@ -3112,13 +3115,28 @@ TEST_CASE("overlay controller throttles the window refresh to the 250 ms cadence
     CHECK_FALSE(controller.Refresh(DrivingSnapshot(), settings, viewport, false, 1499, true).throttled);
 }
 
+TEST_CASE("overlay controller answers whether a refresh is throttled without recording one") {
+    const SettingsState settings;
+    const GameViewport viewport = ClientViewport();
+    OverlayController controller;
+
+    CHECK_FALSE(controller.Throttled(1249));
+    CHECK_FALSE(controller.Throttled(5000));
+    CHECK_FALSE(controller.Refresh(DrivingSnapshot(), settings, viewport, false, 1000, false).throttled);
+    CHECK(controller.Throttled(1249));
+    CHECK_FALSE(controller.Throttled(1250));
+    CHECK_FALSE(controller.Throttled(1249, true));
+    CHECK(controller.Throttled(1200));
+    CHECK_FALSE(controller.Refresh(DrivingSnapshot(), settings, viewport, false, 1500, false).throttled);
+}
+
 TEST_CASE("overlay controller reports when a panel glow should start") {
     const SettingsState settings;
     const GameViewport viewport = ClientViewport();
     OverlayController controller;
 
     CHECK(controller.Refresh(LowBeamSnapshot(), settings, viewport, false, 0, true).startGlow);
-    CHECK(controller.StartGlow(0));
+    CHECK(controller.StartGlow(0, Armed));
     CHECK_FALSE(controller.Refresh(LowBeamSnapshot(), settings, viewport, false, 0, true).startGlow);
     CHECK_FALSE(controller.Refresh(TelemetrySnapshot{}, settings, viewport, false, 0, true).startGlow);
 }
@@ -3215,29 +3233,68 @@ TEST_CASE("overlay controller asks to persist positions when drag mode ends") {
     OverlayController controller;
     CHECK_FALSE(controller.DragMode());
 
-    CHECK_FALSE(controller.ToggleDragMode());
+    CHECK(controller.ToggleDragMode() == PersistPositions::Save);
     CHECK(controller.DragMode());
 
-    CHECK(controller.ToggleDragMode());
+    CHECK(controller.ToggleDragMode() == PersistPositions::Keep);
     CHECK_FALSE(controller.DragMode());
+
+    CHECK(controller.ToggleDragMode() == PersistPositions::Save);
+    CHECK(controller.ToggleDragMode() == PersistPositions::Keep);
+}
+
+TEST_CASE("overlay controller persists positions when the window is destroyed in drag mode") {
+    const SettingsState settings;
+    OverlayController controller;
+    CHECK(controller.PersistPositions() == PersistPositions::Keep);
+
+    controller.ToggleDragMode();
+    CHECK(controller.PersistPositions() == PersistPositions::Save);
+
+    controller.Refresh(DrivingSnapshot(), settings, ClientViewport(), false, 0, true);
+    CHECK(controller.PersistPositions() == PersistPositions::Save);
+
+    controller.Reset();
+    CHECK(controller.PersistPositions() == PersistPositions::Keep);
+}
+
+TEST_CASE("overlay controller treats visible and dragged overlays as one live overlay state") {
+    const SettingsState settings;
+    OverlayController controller;
+    CHECK_FALSE(controller.OverlaysLive());
+
+    controller.Refresh(DrivingSnapshot(), settings, ClientViewport(), false, 0, true);
+    CHECK(controller.OverlaysLive());
+
+    controller.Refresh(DrivingSnapshot(), settings, ClientViewport(), true, 0, true);
+    CHECK_FALSE(controller.OverlaysLive());
+
+    controller.ToggleDragMode();
+    CHECK(controller.OverlaysLive());
+
+    controller.Refresh(DrivingSnapshot(), settings, MinimizedViewport(), false, 0, true);
+    CHECK(controller.OverlaysLive());
+
+    controller.Reset();
+    CHECK_FALSE(controller.OverlaysLive());
 }
 
 TEST_CASE("overlay controller steps the g meter only while the overlay is visible or in drag mode") {
     const SettingsState settings;
     OverlayController controller;
 
-    CHECK_FALSE(controller.StepGMeter(Vec2{0.0f, 9.80665f}, true, 1000));
+    CHECK(controller.StepGMeter(Vec2{0.0f, 9.80665f}, true, 1000) == GMeterAdvance::Skipped);
     CHECK_FALSE(controller.CurrentGForce().available);
 
     controller.Refresh(DrivingSnapshot(), settings, ClientViewport(), false, 0, true);
-    CHECK(controller.StepGMeter(Vec2{0.0f, 9.80665f}, true, 1000));
+    CHECK(controller.StepGMeter(Vec2{0.0f, 9.80665f}, true, 1000) == GMeterAdvance::AdvancedAndShown);
     CHECK(controller.CurrentGForce().available);
     CHECK(controller.CurrentGForce().magnitude == doctest::Approx(1.0));
 
-    CHECK(controller.StepGMeter(std::nullopt, true, 1050));
+    CHECK(controller.StepGMeter(std::nullopt, true, 1050) == GMeterAdvance::AdvancedAndShown);
     CHECK_FALSE(controller.CurrentGForce().available);
 
-    CHECK_FALSE(controller.StepGMeter(Vec2{0.0f, 9.80665f}, false, 1100));
+    CHECK(controller.StepGMeter(Vec2{0.0f, 9.80665f}, false, 1100) == GMeterAdvance::Advanced);
     CHECK(controller.CurrentGForce().available);
 }
 
@@ -3245,8 +3302,20 @@ TEST_CASE("overlay controller steps the g meter in drag mode while the overlays 
     OverlayController controller;
     controller.ToggleDragMode();
 
-    CHECK(controller.StepGMeter(Vec2{0.0f, 9.80665f}, true, 1000));
+    CHECK(controller.StepGMeter(Vec2{0.0f, 9.80665f}, true, 1000) == GMeterAdvance::AdvancedAndShown);
     CHECK(controller.CurrentGForce().available);
+}
+
+TEST_CASE("overlay controller steps the g meter without re-presenting it when it is hidden") {
+    const SettingsState settings;
+    OverlayController controller;
+
+    controller.Refresh(DrivingSnapshot(), settings, ClientViewport(), false, 0, true);
+    CHECK(controller.StepGMeter(Vec2{0.0f, 9.80665f}, false, 1000) == GMeterAdvance::Advanced);
+
+    OverlayController dragging;
+    dragging.ToggleDragMode();
+    CHECK(dragging.StepGMeter(Vec2{0.0f, 9.80665f}, false, 1000) == GMeterAdvance::Advanced);
 }
 
 TEST_CASE("overlay controller starts the glow timer and stops it once the glow settles") {
@@ -3255,21 +3324,45 @@ TEST_CASE("overlay controller starts the glow timer and stops it once the glow s
     OverlayController controller;
 
     CHECK(controller.Refresh(LowBeamSnapshot(), settings, viewport, false, 0, true).startGlow);
-    CHECK(controller.StartGlow(1000));
-    CHECK_FALSE(controller.StartGlow(1016));
+    CHECK(controller.StartGlow(1000, Armed));
+    CHECK_FALSE(controller.StartGlow(1016, Armed));
     CHECK_FALSE(controller.Refresh(LowBeamSnapshot(), settings, viewport, false, 0, true).startGlow);
+    CHECK_FALSE(controller.Throttled(1016));
 
     long long now = 1000;
     int steps = 0;
-    while (controller.StepGlow(LowBeamSnapshot(), now + 16)) {
+    while (controller.StepGlow(LowBeamSnapshot(), now + 16) == GlowPresentation::RePresent) {
         now += 16;
         ++steps;
         REQUIRE(steps < 100);
     }
     CHECK(steps > 0);
+    CHECK(controller.StepGlow(LowBeamSnapshot(), now + 16) == GlowPresentation::Settled);
     CHECK(controller.BuildRequest(LowBeamSnapshot(), settings).glow.white == doctest::Approx(0.78));
     CHECK_FALSE(controller.Refresh(LowBeamSnapshot(), settings, viewport, false, 0, true).startGlow);
     CHECK(controller.Refresh(HighBeamSnapshot(), settings, viewport, false, 0, true).startGlow);
+}
+
+TEST_CASE("overlay controller arms the glow timer once and retries a failed arm") {
+    const SettingsState settings;
+    const GameViewport viewport = ClientViewport();
+    OverlayController controller;
+
+    REQUIRE(controller.Refresh(LowBeamSnapshot(), settings, viewport, false, 0, true).startGlow);
+    CHECK_FALSE(controller.StartGlow(1000, Disarmed));
+    CHECK(controller.Refresh(LowBeamSnapshot(), settings, viewport, false, 1100, true).startGlow);
+    CHECK(controller.StartGlow(1200, Armed));
+    CHECK_FALSE(controller.StartGlow(1216, Armed));
+
+    long long now = 1200;
+    int steps = 0;
+    while (controller.StepGlow(LowBeamSnapshot(), now + 16) == GlowPresentation::RePresent) {
+        now += 16;
+        REQUIRE(++steps < 100);
+    }
+    CHECK(controller.StepGlow(LowBeamSnapshot(), now + 16) == GlowPresentation::Settled);
+    CHECK(controller.Refresh(HighBeamSnapshot(), settings, viewport, false, now + 32, true).startGlow);
+    CHECK(controller.StartGlow(now + 32, Armed));
 }
 
 TEST_CASE("overlay controller reset clears drag mode, the g meter and the glow") {
@@ -3277,16 +3370,16 @@ TEST_CASE("overlay controller reset clears drag mode, the g meter and the glow")
     OverlayController controller;
     controller.ToggleDragMode();
     controller.Refresh(DrivingSnapshot(), settings, ClientViewport(), false, 0, true);
-    REQUIRE(controller.StepGMeter(Vec2{0.0f, 9.80665f}, true, 1000));
-    REQUIRE(controller.StartGlow(1000));
-    REQUIRE(controller.StepGlow(LowBeamSnapshot(), 1016));
+    REQUIRE(controller.StepGMeter(Vec2{0.0f, 9.80665f}, true, 1000) == GMeterAdvance::AdvancedAndShown);
+    REQUIRE(controller.StartGlow(1000, Armed));
+    REQUIRE(controller.StepGlow(LowBeamSnapshot(), 1016) == GlowPresentation::RePresent);
 
     controller.Reset();
 
     CHECK_FALSE(controller.DragMode());
     CHECK_FALSE(controller.CurrentGForce().available);
     CHECK_FALSE(controller.BuildRequest(DrivingSnapshot(), settings).gForce.available);
-    CHECK_FALSE(controller.StepGMeter(Vec2{0.0f, 9.80665f}, true, 2000));
+    CHECK(controller.StepGMeter(Vec2{0.0f, 9.80665f}, true, 2000) == GMeterAdvance::Skipped);
     CHECK(controller.Refresh(LowBeamSnapshot(), settings, ClientViewport(), false, 0, true).startGlow);
 }
 
@@ -3301,20 +3394,38 @@ TEST_CASE("overlay controller builds the main panel request from its own state")
     OverlayController controller;
     controller.ToggleDragMode();
     controller.Refresh(DrivingSnapshot(), settings, ClientViewport(), false, 0, true);
-    REQUIRE(controller.StepGMeter(Vec2{0.0f, 4.903325f}, true, 1000));
+    REQUIRE(controller.StepGMeter(Vec2{0.0f, 4.903325f}, true, 1000) == GMeterAdvance::AdvancedAndShown);
 
     TelemetrySnapshot snapshot = DrivingSnapshot();
     snapshot.speedLimitMps = 30.0f;
     const MainPanelRequest request = controller.BuildRequest(snapshot, settings);
 
-    CHECK(request.lightTheme);
-    CHECK(request.gMeterSeparate);
-    CHECK(request.useMph);
-    CHECK(request.accelerationUnit == AccelerationUnit::MetersPerSecondSquared);
-    CHECK(request.gMeterDisplayMode == GMeterDisplayMode::Detailed);
-    CHECK(request.language == 2);
     CHECK(request.dragMode);
     CHECK(request.speedLimitMps == std::optional<float>{30.0f});
     CHECK(request.gForce.available);
     CHECK(request.gForce.bodyG.z == doctest::Approx(0.5f));
+}
+
+TEST_CASE("main panel requests take their settings from the settings projector") {
+    SettingsState settings;
+    settings.lightTheme = true;
+    settings.gMeterSeparate = true;
+    settings.showGMeter = false;
+    settings.useMph = true;
+    settings.accelerationUnit = AccelerationUnit::MetersPerSecondSquared;
+    settings.gMeterDisplayMode = GMeterDisplayMode::Detailed;
+    settings.language = kLanguageCount + 3;
+
+    const MainPanelRequest request = MainPanelRequestFor(settings);
+
+    CHECK(request.lightTheme);
+    CHECK(request.gMeterSeparate);
+    CHECK_FALSE(request.showGMeter);
+    CHECK(request.useMph);
+    CHECK(request.accelerationUnit == AccelerationUnit::MetersPerSecondSquared);
+    CHECK(request.gMeterDisplayMode == GMeterDisplayMode::Detailed);
+    CHECK(request.language == kLanguageCount - 1);
+    CHECK_FALSE(request.dragMode);
+    CHECK_FALSE(request.gForce.available);
+    CHECK_FALSE(request.speedLimitMps.has_value());
 }

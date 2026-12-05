@@ -1555,7 +1555,8 @@ struct MainPanelRequest {
     GlowLevels glow;
 };
 
-void ApplySettings(MainPanelRequest& request, const SettingsState& settings) {
+MainPanelRequest MainPanelRequestFor(const SettingsState& settings) {
+    MainPanelRequest request;
     request.lightTheme = settings.lightTheme;
     request.showGMeter = settings.showGMeter;
     request.gMeterSeparate = settings.gMeterSeparate;
@@ -1563,6 +1564,7 @@ void ApplySettings(MainPanelRequest& request, const SettingsState& settings) {
     request.accelerationUnit = settings.accelerationUnit;
     request.gMeterDisplayMode = settings.gMeterDisplayMode;
     request.language = LanguageIndex(settings);
+    return request;
 }
 
 struct GameViewport {
@@ -1573,6 +1575,10 @@ struct GameViewport {
     int width = 0;
     int height = 0;
 };
+
+enum class PersistPositions { Keep, Save };
+enum class GMeterAdvance { Skipped, Advanced, AdvancedAndShown };
+enum class GlowPresentation { RePresent, Settled };
 
 struct OverlayRefresh {
     bool throttled = false;
@@ -1600,15 +1606,16 @@ class OverlayController {
 public:
     OverlayRefresh Refresh(const TelemetrySnapshot& snapshot, const SettingsState& settings,
         const GameViewport& viewport, bool onFoot, long long nowMs, bool force);
-    bool ToggleDragMode();
-    bool StepGMeter(std::optional<Vec2> acceleration, bool showGMeter, long long nowMs);
-    bool StartGlow(long long nowMs);
-    void StopGlow();
-    bool StepGlow(const TelemetrySnapshot& snapshot, long long nowMs);
+    bool Throttled(long long nowMs, bool force = false) const;
+    PersistPositions ToggleDragMode();
+    PersistPositions PersistPositions() const;
+    GMeterAdvance StepGMeter(std::optional<Vec2> acceleration, bool showGMeter, long long nowMs);
+    bool StartGlow(long long nowMs, std::function<bool()> armTimer);
+    GlowPresentation StepGlow(const TelemetrySnapshot& snapshot, long long nowMs);
     MainPanelRequest BuildRequest(const TelemetrySnapshot& snapshot, const SettingsState& settings) const;
     GForceReading CurrentGForce() const;
     bool DragMode() const { return dragMode; }
-    bool OverlaysVisible() const { return overlayVisible; }
+    bool OverlaysLive() const { return overlayVisible || dragMode; }
     void Reset();
 
 private:
@@ -1617,20 +1624,28 @@ private:
     bool dragMode = false;
     bool overlayVisible = false;
     long long refreshMs = 0;
+    bool refreshed = false;
     long long meterMs = 0;
     long long glowMs = 0;
     bool glowRunning = false;
 };
 
+bool OverlayController::Throttled(long long nowMs, bool force) const {
+    if (force) return false;
+    if (!refreshed) return false;
+    return nowMs - refreshMs < kOverlayRefreshMs;
+}
+
 OverlayRefresh OverlayController::Refresh(const TelemetrySnapshot& snapshot, const SettingsState& settings,
     const GameViewport& viewport, bool onFoot, long long nowMs, bool force) {
     OverlayRefresh refresh;
     refresh.startGlow = !glowRunning && !glow.Settled(snapshot);
-    if (!force && nowMs - refreshMs < kOverlayRefreshMs) {
+    if (Throttled(nowMs, force)) {
         refresh.throttled = true;
         return refresh;
     }
     refreshMs = nowMs;
+    refreshed = true;
     refresh.showMain = snapshot.driverActive && (!onFoot || dragMode) && !viewport.minimized;
     refresh.showCard = refresh.showMain && GMeterCardShown(settings);
     refresh.place = refresh.showMain && !dragMode && viewport.hasClient;
@@ -1658,42 +1673,41 @@ OverlayRefresh OverlayController::Refresh(const TelemetrySnapshot& snapshot, con
     return refresh;
 }
 
-bool OverlayController::ToggleDragMode() {
+PersistPositions OverlayController::ToggleDragMode() {
     dragMode = !dragMode;
-    return !dragMode;
+    return PersistPositions();
 }
 
-bool OverlayController::StepGMeter(std::optional<Vec2> acceleration, bool showGMeter, long long nowMs) {
-    if (!overlayVisible && !dragMode) return false;
+PersistPositions OverlayController::PersistPositions() const {
+    return dragMode ? PersistPositions::Save : PersistPositions::Keep;
+}
+
+GMeterAdvance OverlayController::StepGMeter(std::optional<Vec2> acceleration, bool showGMeter, long long nowMs) {
+    if (!overlayVisible && !dragMode) return GMeterAdvance::Skipped;
     const double dt = meterMs ? static_cast<double>(nowMs - meterMs) / 1000.0 : 0.0;
     meterMs = nowMs;
     meter.Advance(acceleration, dt);
-    return showGMeter;
+    return showGMeter ? GMeterAdvance::AdvancedAndShown : GMeterAdvance::Advanced;
 }
 
-bool OverlayController::StartGlow(long long nowMs) {
+bool OverlayController::StartGlow(long long nowMs, std::function<bool()> armTimer) {
     if (glowRunning) return false;
     glowMs = nowMs;
-    glowRunning = true;
-    return true;
+    glowRunning = armTimer();
+    return glowRunning;
 }
 
-void OverlayController::StopGlow() {
-    glowRunning = false;
-}
-
-bool OverlayController::StepGlow(const TelemetrySnapshot& snapshot, long long nowMs) {
+GlowPresentation OverlayController::StepGlow(const TelemetrySnapshot& snapshot, long long nowMs) {
     const double dt = static_cast<double>(nowMs - glowMs) / 1000.0;
     glowMs = nowMs;
     glow.Advance(snapshot, dt);
-    if (!glow.Settled(snapshot)) return true;
+    if (!glow.Settled(snapshot)) return GlowPresentation::RePresent;
     glowRunning = false;
-    return false;
+    return GlowPresentation::Settled;
 }
 
 MainPanelRequest OverlayController::BuildRequest(const TelemetrySnapshot& snapshot, const SettingsState& settings) const {
-    MainPanelRequest request;
-    ApplySettings(request, settings);
+    MainPanelRequest request = MainPanelRequestFor(settings);
     request.dragMode = dragMode;
     request.speedLimitMps = snapshot.speedLimitMps;
     request.gForce = meter.Read();
@@ -1711,6 +1725,7 @@ void OverlayController::Reset() {
     dragMode = false;
     overlayVisible = false;
     refreshMs = 0;
+    refreshed = false;
     meterMs = 0;
     glowMs = 0;
     glowRunning = false;
@@ -1980,14 +1995,13 @@ void ApplyWindowTransparency(const SettingsState& settings) {
 
 void StartGlowAnimation(HWND window) {
     if (!window) return;
-    if (!g_overlay.StartGlow(SteadyMillis())) return;
-    if (!SetTimer(window, kGlowTimerId, 16, nullptr)) g_overlay.StopGlow();
+    g_overlay.StartGlow(SteadyMillis(), [window] { return SetTimer(window, kGlowTimerId, 16, nullptr) != 0; });
 }
 
 void OnGlowTimer(HWND window, const SettingsState& settings) {
-    const bool animating = g_overlay.StepGlow(g_telemetry.Read(), SteadyMillis());
-    if (g_overlay.OverlaysVisible() || g_overlay.DragMode()) PresentAll(settings);
-    if (!animating) KillTimer(window, kGlowTimerId);
+    const GlowPresentation presentation = g_overlay.StepGlow(g_telemetry.Read(), SteadyMillis());
+    if (g_overlay.OverlaysLive()) PresentAll(settings);
+    if (presentation == GlowPresentation::Settled) KillTimer(window, kGlowTimerId);
 }
 
 struct GameWindowSearch {
@@ -2191,6 +2205,7 @@ GameViewport CaptureGameViewport() {
 
 OverlayRefresh RefreshOverlayState(const SettingsState& settings, bool force = false) {
     HWND window = g_window.load();
+    if (g_overlay.Throttled(SteadyMillis(), force)) return OverlayRefresh{};
     g_gameLog.Poll();
     g_gameWindow = FindGameWindow();
     const GameViewport viewport = CaptureGameViewport();
@@ -2738,8 +2753,7 @@ MenuView SettingsMenu::Render(const SettingsState& settings, const TelemetrySnap
     MenuFill(target, done, 10, hotTarget == kHitDone ? kMenuYellowHot : kMenuYellow);
     GdiFlush();
 
-    MainPanelRequest previewReq;
-    ApplySettings(previewReq, settings);
+    MainPanelRequest previewReq = MainPanelRequestFor(settings);
     previewReq.speedLimitMps = snapshot.speedLimitMps;
     previewReq.gForce = gForce;
     const PanelFrames previewFrames = previewCompositor.Render(previewReq);
@@ -2966,9 +2980,9 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     }
     case WM_HOTKEY:
         if (wParam == kMoveHotkeyId) {
-            const bool persist = g_overlay.ToggleDragMode();
+            const PersistPositions persist = g_overlay.ToggleDragMode();
             SetWindowMovable(g_overlay.DragMode(), g_settings);
-            if (persist) SavePositions(g_settings);
+            if (persist == PersistPositions::Save) SavePositions(g_settings);
         } else if (wParam == kOpacityHotkeyId) {
             ToggleOpacityMenu();
         }
@@ -2981,7 +2995,8 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             return 0;
         }
         if (wParam == kGMeterTimerId) {
-            if (!g_overlay.StepGMeter(g_telemetry.Read().acceleration, g_settings.showGMeter, SteadyMillis())) return 0;
+            if (g_overlay.StepGMeter(g_telemetry.Read().acceleration, g_settings.showGMeter, SteadyMillis()) ==
+                GMeterAdvance::Skipped) return 0;
             PresentAll(g_settings);
             return 0;
         }
@@ -3009,7 +3024,7 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         KillTimer(hwnd, kGMeterTimerId);
         UnregisterHotKey(hwnd, kMoveHotkeyId);
         UnregisterHotKey(hwnd, kOpacityHotkeyId);
-        if (g_overlay.DragMode()) SavePositions(g_settings);
+        if (g_overlay.PersistPositions() == PersistPositions::Save) SavePositions(g_settings);
         g_overlay.Reset();
         g_window = nullptr;
         PostQuitMessage(0);
