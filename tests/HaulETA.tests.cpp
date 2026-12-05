@@ -1,10 +1,23 @@
 #define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN
-#include "../HaulETA.cpp"
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+
+#include "../src/Overlay.h"
+#include "../src/PanelCompositor.h"
+#include "../src/Settings.h"
+#include "../src/SettingsMenu.h"
+#include "../src/Telemetry.h"
+
 #include "doctest/doctest.h"
 
 #include <common/scssdk_telemetry_truck_common_channels.h>
 
-#include <type_traits>
+#include <algorithm>
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <vector>
 
 namespace {
 

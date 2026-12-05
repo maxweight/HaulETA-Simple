@@ -123,7 +123,7 @@ Run the unit tests with:
 .\Test.ps1
 ```
 
-`Test.ps1` compiles `tests\HaulETA.tests.cpp` against `HaulETA.cpp` and runs the doctest suite; a non-zero exit code indicates failure. The doctest header is vendored in `thirdparty\doctest\` and checked against a pinned SHA-256 digest before every run.
+`Test.ps1` compiles `tests\HaulETA.tests.cpp` together with the five `src\` modules and runs the doctest suite; a non-zero exit code indicates failure. The doctest header is vendored in `thirdparty\doctest\` and checked against a pinned SHA-256 digest before every run.
 
 Regenerate documentation screenshots from the plugin renderer with:
 
@@ -141,7 +141,7 @@ Only if textures or panel dimensions change, regenerate the texture assets first
 
 All three workflows compile through `Invoke-MsvcBuild.ps1` with `/W4 /WX /permissive- /sdl /GR- /EHsc`: every compiler and analyzer warning fails the build, C++17 conformance and security checks are on, and RTTI is unavailable. `/analyze` runs the C++ Core Check engine, `EspXEngine.dll`, and the analysis rules come from a rule set file instead of the default selection.
 
-Windows SDK and STL headers are isolated with `/external:W0 /analyze:external-`, and the vendored directories are additionally marked with `/external:I`, so third-party header warnings neither appear in the output nor fail the build. `rulesets\HaulETA.ruleset` covers `HaulETA.cpp` and `tools\Render-Docs.cpp`; `rulesets\HaulETA.tests.ruleset` covers `tests\HaulETA.tests.cpp`, includes the first rule set, and relaxes one further rule for doctest test registration. Both rule sets include `NativeRecommendedRules` and `CppCoreCheckRules`.
+Windows SDK and STL headers are isolated with `/external:W0 /analyze:external-`, and the vendored directories are additionally marked with `/external:I`, so third-party header warnings neither appear in the output nor fail the build. `rulesets\HaulETA.ruleset` covers `HaulETA.cpp`, the `src\` modules, and `tools\Render-Docs.cpp`; `rulesets\HaulETA.tests.ruleset` covers `tests\HaulETA.tests.cpp`, includes the first rule set, and relaxes one further rule for doctest test registration. Both rule sets include `NativeRecommendedRules` and `CppCoreCheckRules`.
 
 Thirteen Core Check rules are excluded, each because its suggested fix is structurally unavailable here rather than because the diagnostic is tolerated:
 
@@ -159,7 +159,8 @@ Native buffer-overrun and null-pointer checks (`C6001`, `C6385`, `C6386`) remain
 
 | Path | Content |
 |---|---|
-| `HaulETA.cpp` | Plugin source |
+| `HaulETA.cpp` | SCS telemetry entry points and the Win32 host adapter |
+| `src\` | Plugin modules: `Telemetry`, `Settings`, `Overlay`, `PanelCompositor`, `SettingsMenu` |
 | `HaulETA.rc` | Texture resources |
 | `Check-Comments.ps1` | Comment gate for project `.cpp`, `.h`, `.rc` and `.ps1` files |
 | `Check-CppRules.ps1` | Lexical C++ rule gate and macro whitelist |
