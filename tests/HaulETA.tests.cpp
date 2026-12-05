@@ -3095,18 +3095,39 @@ TEST_CASE("overlay controller reports when a panel glow should start") {
 
 TEST_CASE("overlay controller defaults the overlays relative to the game viewport") {
     const SettingsState settings;
+    const MainPanelLayout layout(settings.showGMeter, settings.gMeterSeparate, settings.gMeterDisplayMode);
     OverlayController controller;
     const OverlayRefresh refresh = controller.Refresh(DrivingSnapshot(), settings, ClientViewport(), false, 0, true);
 
     CHECK(refresh.place);
-    CHECK(refresh.main.width == 188);
-    CHECK(refresh.main.height == 104);
-    CHECK(refresh.main.windowWidth == 216);
-    CHECK(refresh.main.windowHeight == 132);
+    CHECK(refresh.main.width == layout.MainWidth());
+    CHECK(refresh.main.height == layout.MainHeight());
+    CHECK(refresh.main.windowWidth == layout.MainWindowWidth());
+    CHECK(refresh.main.windowHeight == layout.MainWindowHeight());
     CHECK(refresh.mainX == 412);
     CHECK(refresh.mainY == 498);
-    CHECK(refresh.cardX == 486);
-    CHECK(refresh.cardY == 370);
+    CHECK(refresh.card.width == layout.CardWidth());
+    CHECK(refresh.cardX == 412 + layout.CardOffset());
+    CHECK(refresh.cardY == 498 - layout.MainHeight() - layout.CardGap());
+}
+
+TEST_CASE("overlay controller clamps both axes of the main panel against a clamped main panel") {
+    SettingsState settings;
+    settings.position = WindowPosition{5000, -900, true};
+    const WindowPosition clamped = settings.position;
+    OverlayController controller;
+
+    const OverlayRefresh refresh = controller.Refresh(DrivingSnapshot(), settings, ClientViewport(), false, 0, true);
+    const MainPanelLayout layout(settings.showGMeter, settings.gMeterSeparate, settings.gMeterDisplayMode);
+    const GameViewport viewport = ClientViewport();
+
+    CHECK(refresh.place);
+    CHECK(refresh.mainX == viewport.left + viewport.width - layout.MainWidth());
+    CHECK(refresh.mainX != clamped.x);
+    CHECK(refresh.mainY == viewport.top);
+    CHECK(refresh.mainY != clamped.y);
+    CHECK(refresh.cardX == viewport.left + viewport.width - layout.CardWidth());
+    CHECK(refresh.cardY == viewport.top);
 }
 
 TEST_CASE("overlay controller clamps saved placement inside the game client area") {
@@ -3140,8 +3161,9 @@ TEST_CASE("overlay controller clamps the separated g meter card inside the game 
     OverlayController controller;
 
     const OverlayRefresh refresh = controller.Refresh(DrivingSnapshot(), settings, ClientViewport(), false, 0, true);
+    const MainPanelLayout layout(settings.showGMeter, settings.gMeterSeparate, settings.gMeterDisplayMode);
     CHECK(refresh.showCard);
-    CHECK(refresh.card.width == 114);
+    CHECK(refresh.card.width == layout.CardWidth());
     CHECK(refresh.cardX == 986);
     CHECK(refresh.cardY == 50);
 }
