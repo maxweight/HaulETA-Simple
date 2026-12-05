@@ -291,11 +291,13 @@ constexpr wchar_t kVersionTitle[] = L"HaulETA Simple 0.2.0-beta.1";
 
 constexpr int kSpeedColumnWidth = 72;
 constexpr int kGMeterColumnWidth = 116;
+constexpr int kCompactGMeterColumnWidth = 128;
+constexpr int kDetailedGMeterColumnWidth = 176;
 constexpr int kPanelWidth = kSpeedColumnWidth + kGMeterColumnWidth;
+constexpr int kCompactPanelWidth = kSpeedColumnWidth + kCompactGMeterColumnWidth;
+constexpr int kDetailedPanelWidth = kSpeedColumnWidth + kDetailedGMeterColumnWidth;
 constexpr int kPanelHeight = 104;
 constexpr double kPanelRadius = 18.0;
-constexpr int kDividerTop = 12;
-constexpr int kDividerBottom = kPanelHeight - 12;
 
 constexpr int kSpeedSignX = 12;
 constexpr int kSpeedSignY = 16;
@@ -306,6 +308,10 @@ constexpr double kGFaceRadius = 28.0;
 constexpr int kGCenterX = kSpeedColumnWidth + 6 + kGBezelRadius;
 constexpr int kGCenterY = 61;
 constexpr int kGTextLeft = kGCenterX + kGBezelRadius + 3;
+constexpr int kCompactTextLeft = kGCenterX + kGBezelRadius + 5;
+constexpr int kCompactLeftPad = 4;
+constexpr int kCompactRightPad = 12;
+constexpr int kDetailedTextLeft = kGCenterX + kGBezelRadius + 6;
 constexpr double kGFullScale = 0.5;
 constexpr double kGComfortGood = 0.15;
 constexpr double kGComfortCaution = 0.30;
@@ -314,6 +320,8 @@ constexpr UINT kGMeterIntervalMs = 50;
 
 constexpr int kGCardLeft = kSpeedColumnWidth + 2;
 constexpr int kGCardWidth = kGMeterColumnWidth - 2;
+constexpr int kCompactCardWidth = kCompactGMeterColumnWidth - 2;
+constexpr int kDetailedCardWidth = kDetailedGMeterColumnWidth - 2;
 constexpr int kCardGap = 24;
 
 constexpr int kCarbonTextureId = 101;
@@ -325,6 +333,20 @@ constexpr UINT kGlowMessage = WM_APP + 1;
 constexpr UINT_PTR kGlowTimerId = 2;
 }
 
+enum class GMeterDisplayMode { Classic, Compact, Detailed };
+
+inline int PanelWidthForMode(GMeterDisplayMode mode) {
+    if (mode == GMeterDisplayMode::Compact) return kCompactPanelWidth;
+    if (mode == GMeterDisplayMode::Detailed) return kDetailedPanelWidth;
+    return kPanelWidth;
+}
+
+inline int CardWidthForMode(GMeterDisplayMode mode) {
+    if (mode == GMeterDisplayMode::Compact) return kCompactCardWidth;
+    if (mode == GMeterDisplayMode::Detailed) return kDetailedCardWidth;
+    return kGCardWidth;
+}
+
 struct PanelSize {
     int width = 0;
     int height = 0;
@@ -334,17 +356,20 @@ struct PanelSize {
 
 class MainPanelLayout {
 public:
-    MainPanelLayout(bool showGMeter, bool separate)
-        : mainWidth(showGMeter && !separate ? kPanelWidth : kSpeedColumnWidth),
+    MainPanelLayout(bool showGMeter, bool separate, GMeterDisplayMode mode = GMeterDisplayMode::Classic)
+        : fullWidth(PanelWidthForMode(mode)),
+          mainWidth(showGMeter && !separate ? fullWidth : kSpeedColumnWidth),
+          cardWidth(CardWidthForMode(mode)),
           cardShown(showGMeter && separate) {}
 
+    int FullWidth() const { return fullWidth; }
     int MainWidth() const { return mainWidth; }
     int MainHeight() const { return kPanelHeight; }
     int MainWindowWidth() const { return mainWidth + 2 * kGlowMargin; }
     int MainWindowHeight() const { return kPanelHeight + 2 * kGlowMargin; }
-    int CardWidth() const { return kGCardWidth; }
+    int CardWidth() const { return cardWidth; }
     int CardHeight() const { return kPanelHeight; }
-    int CardWindowWidth() const { return kGCardWidth + 2 * kGlowMargin; }
+    int CardWindowWidth() const { return cardWidth + 2 * kGlowMargin; }
     int CardWindowHeight() const { return kPanelHeight + 2 * kGlowMargin; }
     int CardGap() const { return kCardGap; }
     int CardOffset() const { return kGCardLeft; }
@@ -354,7 +379,9 @@ public:
     PanelSize Card() const { return {CardWidth(), CardHeight(), CardWindowWidth(), CardWindowHeight()}; }
 
 private:
+    int fullWidth = kPanelWidth;
     int mainWidth = kSpeedColumnWidth;
+    int cardWidth = kGCardWidth;
     bool cardShown = false;
 };
 
@@ -367,13 +394,12 @@ struct Palette {
     Rgb accent;
     Rgb tick;
     double shadowAlpha;
-    double dividerDark, dividerLight;
     Rgb rim; double rimAlpha;
 };
 constexpr Palette kDarkPalette{false, {140, 156, 168}, {64, 196, 255},
-    {206, 214, 220}, 0.55, 0.35, 0.10, {255, 255, 255}, 0.16};
+    {206, 214, 220}, 0.55, {255, 255, 255}, 0.16};
 constexpr Palette kLightPalette{true, {126, 126, 140}, {108, 76, 245},
-    {72, 72, 88}, 0.20, 0.10, 0.75, {0, 0, 0}, 0.07};
+    {72, 72, 88}, 0.20, {0, 0, 0}, 0.07};
 Palette g_pal = kDarkPalette;
 constexpr int kPaperTextureId = 106;
 
@@ -400,6 +426,10 @@ struct UiText {
     const wchar_t* unitMps2Option;
     const wchar_t* showTitle;
     const wchar_t* showGMeter;
+    const wchar_t* gMeterDisplay;
+    const wchar_t* gMeterClassic;
+    const wchar_t* gMeterCompact;
+    const wchar_t* gMeterDetailed;
     const wchar_t* preview;
     const wchar_t* done;
 };
@@ -411,46 +441,72 @@ constexpr UiText kTexts[] = {
         L"Separate elements", L"G-meter as a separate element", L"Move: Ctrl+F11, then drag with the mouse", L"Settings",
         L"Speed units", L"Kilometres per hour · km/h", L"Miles per hour · mph", L"mph",
         L"Acceleration units", L"Standard gravity · g", L"Metres per second squared · m/s²",
-        L"Show", L"G-meter", L"Preview", L"Done"},
+        L"Show", L"G-meter",
+        L"G-meter display", L"Total + Max (Classic)", L"Lat / Lon (Compact)", L"Lat / Lon + Bars (Detailed)",
+        L"Preview", L"Done"},
     {L"Magyar",
         L"G-ERŐ", L"MAX", L"km/h", L"Ablak átlátszósága",
         L"Háttér", L"Nyelv", L"Sötét (karbon)", L"Világos",
         L"Külön elemek", L"G-méter külön elemként", L"Áthelyezés: Ctrl+F11, majd húzd az egérrel", L"Beállítások",
         L"Sebesség mértékegysége", L"Kilométer per óra · km/h", L"Mérföld per óra · mph", L"mph",
         L"Gyorsulás mértékegysége", L"Normál nehézségi gyorsulás · g", L"Méter per szekundum négyzet · m/s²",
-        L"Megjelenítés", L"G-méter", L"Előnézet", L"Kész"},
+        L"Megjelenítés", L"G-méter",
+        L"G-méter megjelenítése", L"Összes + Max (Klasszikus)", L"Lat / Lon (Kompakt)", L"Lat / Lon + Sávok (Részletes)",
+        L"Előnézet", L"Kész"},
     {L"Русский",
         L"ПЕРЕГРУЗКА", L"МАКС", L"км/ч", L"Прозрачность окна",
         L"Фон", L"Язык", L"Тёмный (карбон)", L"Светлый",
         L"Отдельные элементы", L"G-метр отдельным элементом", L"Перемещение: Ctrl+F11, затем перетащите мышью", L"Настройки",
         L"Единицы скорости", L"Километры в час · км/ч", L"Мили в час · миль/ч", L"миль/ч",
         L"Единицы ускорения", L"Ускорение свободного падения · g", L"Метры в секунду в квадрате · m/s²",
-        L"Показывать", L"G-метр", L"Предпросмотр", L"Готово"},
+        L"Показывать", L"G-метр",
+        L"Режим G-метра", L"Общее + Макс (Классика)", L"Lat / Lon (Компакт)", L"Lat / Lon + Шкалы (Подробно)",
+        L"Предпросмотр", L"Готово"},
     {L"Türkçe",
         L"G-KUVVETİ", L"MAKS", L"km/s", L"Pencere saydamlığı",
         L"Arka plan", L"Dil", L"Koyu (karbon)", L"Açık",
         L"Ayrı öğeler", L"G-metre ayrı öğe olarak", L"Taşıma: Ctrl+F11, ardından fareyle sürükleyin", L"Ayarlar",
         L"Hız birimleri", L"Kilometre/saat · km/s", L"Mil/saat · mph", L"mph",
         L"İvme birimleri", L"Standart yerçekimi · g", L"Metre bölü saniye kare · m/s²",
-        L"Göster", L"G-metre", L"Önizleme", L"Tamam"},
+        L"Göster", L"G-metre",
+        L"G-metre görünümü", L"Toplam + Maks (Klasik)", L"Lat / Lon (Kompakt)", L"Lat / Lon + Çubuklar (Detaylı)",
+        L"Önizleme", L"Tamam"},
     {L"Deutsch",
         L"G-KRAFT", L"MAX", L"km/h", L"Fenstertransparenz",
         L"Hintergrund", L"Sprache", L"Dunkel (Carbon)", L"Hell",
         L"Separate Elemente", L"G-Meter als separates Element", L"Verschieben: Strg+F11, dann mit der Maus ziehen", L"Einstellungen",
         L"Geschwindigkeitseinheiten", L"Kilometer pro Stunde · km/h", L"Meilen pro Stunde · mph", L"mph",
         L"Beschleunigungseinheiten", L"Fallbeschleunigung · g", L"Meter pro Sekunde im Quadrat · m/s²",
-        L"Anzeigen", L"G-Meter", L"Vorschau", L"Fertig"},
+        L"Anzeigen", L"G-Meter",
+        L"G-Meter-Anzeige", L"Gesamt + Max (Klassisch)", L"Lat / Lon (Kompakt)", L"Lat / Lon + Balken (Detail)",
+        L"Vorschau", L"Fertig"},
     {L"Polski",
         L"SIŁA G", L"MAKS", L"km/h", L"Przezroczystość okna",
         L"Tło", L"Język", L"Ciemny (karbon)", L"Jasny",
         L"Osobne elementy", L"G-metr jako osobny element", L"Przenoszenie: Ctrl+F11, potem przeciągnij myszą", L"Ustawienia",
         L"Jednostki prędkości", L"Kilometry na godzinę · km/h", L"Mile na godzinę · mph", L"mph",
         L"Jednostki przyspieszenia", L"Przyspieszenie ziemskie · g", L"Metry na sekundę do kwadratu · m/s²",
-        L"Pokaż", L"G-metr", L"Podgląd", L"Gotowe"},
+        L"Pokaż", L"G-metr",
+        L"Tryb G-metru", L"Suma + Maks (Klasyczny)", L"Lat / Lon (Kompaktowy)", L"Lat / Lon + Paski (Szczegółowy)",
+        L"Podgląd", L"Gotowe"},
 };
 constexpr int kLanguageCount = static_cast<int>(sizeof(kTexts) / sizeof(kTexts[0]));
 constexpr const wchar_t* kLanguageCodes[] = {L"en", L"hu", L"ru", L"tr", L"de", L"pl"};
 static_assert(sizeof(kLanguageCodes) / sizeof(kLanguageCodes[0]) == sizeof(kTexts) / sizeof(kTexts[0]), "one code per language");
+
+struct GMeterDisplayModeEntry {
+    GMeterDisplayMode mode;
+    const wchar_t* iniValue;
+    const wchar_t* UiText::* label;
+};
+
+constexpr GMeterDisplayModeEntry kGMeterDisplayModes[] = {
+    {GMeterDisplayMode::Classic, L"classic", &UiText::gMeterClassic},
+    {GMeterDisplayMode::Compact, L"compact", &UiText::gMeterCompact},
+    {GMeterDisplayMode::Detailed, L"detailed", &UiText::gMeterDetailed},
+};
+constexpr int kGMeterDisplayModeCount = static_cast<int>(sizeof(kGMeterDisplayModes) / sizeof(kGMeterDisplayModes[0]));
+
 int g_language = 0;
 const UiText* g_txt = &kTexts[0];
 
@@ -465,6 +521,16 @@ double AccelerationInUnits(double g, AccelerationUnit unit) {
 }
 void FormatAccelerationValue(wchar_t* buffer, size_t count, double g, AccelerationUnit unit) {
     _snwprintf_s(buffer, count, _TRUNCATE, L"%.2f", AccelerationInUnits(g, unit));
+}
+void FormatSignedAccelerationValue(wchar_t* buffer, size_t count, double g, AccelerationUnit unit) {
+    const double value = AccelerationInUnits(g, unit);
+    wchar_t digits[16]{};
+    _snwprintf_s(digits, _countof(digits), _TRUNCATE, L"%.2f", std::abs(value));
+    if (wcscmp(digits, L"0.00") == 0) {
+        _snwprintf_s(buffer, count, _TRUNCATE, L"0.00");
+        return;
+    }
+    _snwprintf_s(buffer, count, _TRUNCATE, L"%c%ls", value < 0.0 ? L'-' : L'+', digits);
 }
 constexpr Rgb kGood{88, 214, 140};
 constexpr Rgb kCaution{255, 184, 64};
@@ -502,6 +568,7 @@ WindowPosition g_position{0, 0, false};
 WindowPosition g_gPosition{0, 0, false};
 bool g_gmeterSeparate = false;
 bool g_showGMeter = true;
+GMeterDisplayMode g_gmeterDisplayMode = GMeterDisplayMode::Classic;
 HWND g_gWindow = nullptr;
 
 bool GMeterCardShown() { return g_showGMeter && g_gmeterSeparate; }
@@ -557,6 +624,21 @@ void SaveAccelerationUnitTo(const wchar_t* file, AccelerationUnit unit) {
         unit == AccelerationUnit::MetersPerSecondSquared ? L"ms2" : L"g");
 }
 
+GMeterDisplayMode LoadGMeterDisplayModeFrom(const wchar_t* file) {
+    wchar_t value[16]{};
+    GetPrivateProfileStringW(L"layout", L"gmeter_display", kGMeterDisplayModes[0].iniValue, value, _countof(value), file);
+    for (const GMeterDisplayModeEntry& entry : kGMeterDisplayModes)
+        if (_wcsicmp(value, entry.iniValue) == 0) return entry.mode;
+    return kGMeterDisplayModes[0].mode;
+}
+
+void SaveGMeterDisplayModeTo(const wchar_t* file, GMeterDisplayMode mode) {
+    const wchar_t* value = kGMeterDisplayModes[0].iniValue;
+    for (const GMeterDisplayModeEntry& entry : kGMeterDisplayModes)
+        if (entry.mode == mode) { value = entry.iniValue; break; }
+    WritePrivateProfileStringW(L"layout", L"gmeter_display", value, file);
+}
+
 void LoadSettings() {
     const auto path = SettingsPath();
     if (path.empty()) return;
@@ -578,6 +660,7 @@ void LoadSettings() {
     g_gPosition = readPosition(L"gmeter");
     g_gmeterSeparate = GetPrivateProfileIntW(L"layout", L"gmeter_separate", 0, file) != 0;
     g_showGMeter = GetPrivateProfileIntW(L"layout", L"show_gmeter", 1, file) != 0;
+    g_gmeterDisplayMode = LoadGMeterDisplayModeFrom(file);
     g_useMph = AppearanceSettingEquals(file, L"units", L"kmh", L"mph");
     g_accelerationUnit = LoadAccelerationUnitFrom(file);
     g_pal = GetPrivateProfileIntW(L"appearance", L"theme", 0, file) == 1 ? kLightPalette : kDarkPalette;
@@ -614,6 +697,7 @@ void SaveLayout() {
     if (path.empty()) return;
     WritePrivateProfileStringW(L"layout", L"gmeter_separate", g_gmeterSeparate ? L"1" : L"0", path.c_str());
     WritePrivateProfileStringW(L"layout", L"show_gmeter", g_showGMeter ? L"1" : L"0", path.c_str());
+    SaveGMeterDisplayModeTo(path.c_str(), g_gmeterDisplayMode);
 }
 
 void SaveUnits() {
@@ -761,6 +845,11 @@ struct PanelFonts {
     HFONT limit = nullptr;
     HFONT limitWide = nullptr;
     HFONT gForceValue = nullptr;
+    HFONT compactHeader = nullptr;
+    HFONT compactHeaderNarrow = nullptr;
+    HFONT compactLabel = nullptr;
+    HFONT compactValue = nullptr;
+    HFONT detailedValue = nullptr;
 };
 
 struct PanelPaint {
@@ -768,6 +857,8 @@ struct PanelPaint {
     const UiText* text = &kTexts[0];
     bool useMph = false;
     AccelerationUnit accelerationUnit = AccelerationUnit::G;
+    GMeterDisplayMode gMeterDisplayMode = GMeterDisplayMode::Classic;
+    int compositeWidth = kPanelWidth;
     bool dragMode = false;
     PanelFonts fonts;
     const Texture* carbon = nullptr;
@@ -1092,6 +1183,75 @@ Rgb GComfortColor(double g) {
     return g < kGComfortGood ? kGood : (g < kGComfortCaution ? kCaution : kWarning);
 }
 
+Rgb LatAxisColor(bool light) { return light ? Rgb{26, 115, 232} : Rgb{86, 194, 255}; }
+Rgb LonAxisColor(bool light) { return light ? Rgb{103, 65, 217} : Rgb{177, 151, 252}; }
+
+struct BarBounds {
+    double left;
+    double top;
+    double right;
+    double bottom;
+};
+
+BarBounds DetailedBarBounds(double top, int rightEdge) {
+    return BarBounds{static_cast<double>(kDetailedTextLeft), top, static_cast<double>(rightEdge), top + 5.0};
+}
+
+void DrawBidirectionalCenterTick(PixelTarget target, const BarBounds& bounds, bool light) {
+    const double cx = (bounds.left + bounds.right) / 2.0;
+    const Rgb color = light ? Rgb{0, 0, 0} : Rgb{255, 255, 255};
+    const double alpha = light ? 0.35 : 0.45;
+    FillShape(target, cx - 2.0, bounds.top - 1.0, cx + 2.0, bounds.bottom + 1.0,
+        [=](double px, double py) {
+            return std::max(std::abs(px - cx) - 0.75, std::max(bounds.top - py, py - bounds.bottom));
+        }, Solid(color), alpha);
+}
+
+void DrawBidirectionalTrack(PixelTarget target, const BarBounds& bounds, bool light) {
+    const double radius = (bounds.bottom - bounds.top) / 2.0;
+    const Rgb color = light ? Rgb{0, 0, 0} : Rgb{255, 255, 255};
+    FillShape(target, bounds.left - 1.0, bounds.top - 1.0, bounds.right + 1.0, bounds.bottom + 1.0,
+        [=](double px, double py) { return SdRoundRect(px, py, bounds.left, bounds.top, bounds.right, bounds.bottom, radius); },
+        Solid(color), 0.10);
+}
+
+void DrawBidirectionalBar(PixelTarget target, const BarBounds& bounds,
+    double valueG, bool available, Rgb startColor, Rgb endColor, bool light) {
+    if (available && valueG != 0.0) {
+        const double ratio = std::clamp(std::abs(valueG) / kGFullScale, 0.0, 1.0);
+        const double cx = (bounds.left + bounds.right) / 2.0;
+        const double span = ((bounds.right - bounds.left) / 2.0) * ratio;
+        if (span >= 0.5) {
+            const double fillLeft = valueG > 0.0 ? cx : cx - span;
+            const double fillRight = valueG > 0.0 ? cx + span : cx;
+            const double radius = (bounds.bottom - bounds.top) / 2.0;
+            const bool positive = valueG > 0.0;
+            const double pillLeft = positive ? std::min(fillLeft - radius, fillRight - 2.0 * radius) : fillLeft;
+            const double pillRight = positive ? fillRight : std::max(fillRight + radius, fillLeft + 2.0 * radius);
+            FillShape(target, fillLeft - 1.0, bounds.top - 1.0, fillRight + 1.0, bounds.bottom + 1.0,
+                [=](double px, double py) {
+                    const double capD = SdRoundRect(px, py, pillLeft, bounds.top, pillRight, bounds.bottom, radius);
+                    const double centerClip = positive ? (fillLeft - px) : (px - fillRight);
+                    return std::max(capD, centerClip);
+                },
+                [=](double px, double) {
+                    const double width = std::max(1.0, fillRight - fillLeft);
+                    const double t = positive ? (px - fillLeft) / width : (fillRight - px) / width;
+                    return Mix(startColor, endColor, t);
+                });
+        }
+    }
+    DrawBidirectionalCenterTick(target, bounds, light);
+}
+
+int MeasureTextWidth(HDC dc, HFONT font, const wchar_t* text) {
+    HGDIOBJ oldFont = SelectObject(dc, font);
+    SIZE size{};
+    GetTextExtentPoint32W(dc, text, static_cast<int>(wcslen(text)), &size);
+    SelectObject(dc, oldFont);
+    return size.cx;
+}
+
 void UpdateGMeter(std::optional<Vec2> acceleration) {
     const long long now = SteadyMillis();
     const double dt = g_gmeterLastMs ? (now - g_gmeterLastMs) / 1000.0 : 0.0;
@@ -1100,6 +1260,8 @@ void UpdateGMeter(std::optional<Vec2> acceleration) {
 }
 
 double DialRightAxis(double bodyRight) { return -bodyRight; }
+
+double LongitudinalForwardAxis(double bodyBackward) { return -bodyBackward; }
 
 void GDialPoint(double right, double forward, double& x, double& y) {
     const double scale = (kGFaceRadius - 4.0) / kGFullScale;
@@ -1148,10 +1310,32 @@ void DrawGMeterDial(HDC dc, PixelTarget target, const PanelPaint& paint) {
     FillShape(target, cx - 1, cy - F, cx + 1, cy + F,
         [=](double px, double py) { return SdSegment(px, py, cx, cy - F + 3, cx, cy + F - 3, 0.5); }, Solid(pal.tick), 0.22);
 
-    DrawHeading(dc, paint.fonts.label, pal.textLabel, paint.text->gForce,
-        RECT{kSpeedColumnWidth + 2, 6, kPanelWidth - 6, 24}, DT_CENTER);
-    DrawHeading(dc, paint.fonts.smallLabel, pal.textLabel, paint.text->peak,
-        RECT{kGTextLeft, 62, kPanelWidth - 8, 76}, DT_LEFT);
+    if (paint.gMeterDisplayMode == GMeterDisplayMode::Compact) {
+        const int rightEdge = paint.compositeWidth - kCompactRightPad;
+        DrawTextIn(dc, paint.fonts.compactLabel, Ref(pal.textLabel), L"LAT",
+            RECT{kCompactTextLeft, 29, rightEdge, 41}, DT_RIGHT);
+        DrawTextIn(dc, paint.fonts.compactLabel, Ref(pal.textLabel), L"LON",
+            RECT{kCompactTextLeft, 61, rightEdge, 73}, DT_RIGHT);
+    } else if (paint.gMeterDisplayMode == GMeterDisplayMode::Detailed) {
+        const int rightEdge = paint.compositeWidth - 8;
+        DrawBidirectionalTrack(target, DetailedBarBounds(43.0, rightEdge), pal.light);
+        DrawBidirectionalTrack(target, DetailedBarBounds(68.0, rightEdge), pal.light);
+        const Rgb dividerColor = pal.light ? Rgb{0, 0, 0} : Rgb{255, 255, 255};
+        for (int x = kDetailedTextLeft; x < rightEdge; ++x) BlendPixel(target, x, 76, dividerColor, 0.12);
+        DrawHeading(dc, paint.fonts.label, pal.textLabel, paint.text->gForce,
+            RECT{kGCardLeft + 4, 6, paint.compositeWidth - 4, 24}, DT_CENTER);
+        DrawTextIn(dc, paint.fonts.compactLabel, Ref(pal.textLabel), L"LAT",
+            RECT{kDetailedTextLeft, 27, kDetailedTextLeft + 40, 41}, DT_LEFT);
+        DrawTextIn(dc, paint.fonts.compactLabel, Ref(pal.textLabel), L"LON",
+            RECT{kDetailedTextLeft, 52, kDetailedTextLeft + 40, 66}, DT_LEFT);
+        DrawHeading(dc, paint.fonts.compactLabel, pal.textLabel, paint.text->peak,
+            RECT{kDetailedTextLeft, 80, kDetailedTextLeft + 46, 94}, DT_LEFT);
+    } else {
+        DrawHeading(dc, paint.fonts.label, pal.textLabel, paint.text->gForce,
+            RECT{kSpeedColumnWidth + 2, 6, kPanelWidth - 6, 24}, DT_CENTER);
+        DrawHeading(dc, paint.fonts.smallLabel, pal.textLabel, paint.text->peak,
+            RECT{kGTextLeft, 62, kPanelWidth - 8, 76}, DT_LEFT);
+    }
 }
 
 void DrawGMeterDynamic(HDC dc, PixelTarget target, const PanelPaint& paint, const GForceReading& reading) {
@@ -1175,6 +1359,86 @@ void DrawGMeterDynamic(HDC dc, PixelTarget target, const PanelPaint& paint, cons
             [=](double, double py) { return Mix(Scale(color, 1.2), Scale(color, 0.8), (py - (y - 4.2)) / 8.4); });
     }
 
+    if (paint.gMeterDisplayMode == GMeterDisplayMode::Compact) {
+        wchar_t peakValue[16] = L"--";
+        wchar_t latValue[16] = L"--";
+        wchar_t lonValue[16] = L"--";
+        if (available) {
+            FormatAccelerationValue(peakValue, _countof(peakValue), reading.peak, paint.accelerationUnit);
+            FormatSignedAccelerationValue(latValue, _countof(latValue),
+                static_cast<double>(reading.bodyG.x), paint.accelerationUnit);
+            FormatSignedAccelerationValue(lonValue, _countof(lonValue),
+                LongitudinalForwardAxis(static_cast<double>(reading.bodyG.z)), paint.accelerationUnit);
+        }
+        wchar_t maxText[32]{};
+        _snwprintf_s(maxText, _countof(maxText), _TRUNCATE, L"%ls %ls", paint.text->peak, peakValue);
+        const int leftEdge = kGCardLeft + kCompactLeftPad;
+        const int rightEdge = paint.compositeWidth - kCompactRightPad;
+        const int headerSpan = rightEdge - leftEdge;
+        constexpr int kHeaderGap = 5;
+        HFONT headerFont = paint.fonts.compactHeader;
+        if (MeasureTextWidth(dc, headerFont, paint.text->gForce) +
+            MeasureTextWidth(dc, headerFont, maxText) + kHeaderGap > headerSpan) {
+            headerFont = paint.fonts.compactHeaderNarrow;
+        }
+        const int maxWidth = MeasureTextWidth(dc, headerFont, maxText);
+        const int maxLeft = std::max(leftEdge + 24, rightEdge - maxWidth - 1);
+        DrawTextIn(dc, headerFont, Ref(paint.palette.textLabel), paint.text->gForce,
+            RECT{leftEdge, 6, maxLeft - 3, 24}, DT_LEFT | DT_END_ELLIPSIS);
+        const Rgb peakColor = available ? GComfortColor(reading.peak) : paint.palette.textLabel;
+        DrawTextIn(dc, headerFont, Ref(peakColor), maxText,
+            RECT{maxLeft, 6, rightEdge, 24}, DT_RIGHT);
+        const Rgb latColor = available ? LatAxisColor(paint.palette.light) : paint.palette.textLabel;
+        const Rgb lonColor = available ? LonAxisColor(paint.palette.light) : paint.palette.textLabel;
+        const int valueSpan = rightEdge - kCompactTextLeft;
+        HFONT latFont = MeasureTextWidth(dc, paint.fonts.compactValue, latValue) > valueSpan
+            ? paint.fonts.smallLabel : paint.fonts.compactValue;
+        HFONT lonFont = MeasureTextWidth(dc, paint.fonts.compactValue, lonValue) > valueSpan
+            ? paint.fonts.smallLabel : paint.fonts.compactValue;
+        DrawTextIn(dc, latFont, Ref(latColor), latValue,
+            RECT{kCompactTextLeft, 40, rightEdge, 59}, DT_RIGHT);
+        DrawTextIn(dc, lonFont, Ref(lonColor), lonValue,
+            RECT{kCompactTextLeft, 72, rightEdge, 91}, DT_RIGHT);
+        GdiFlush();
+        return;
+    }
+
+    if (paint.gMeterDisplayMode == GMeterDisplayMode::Detailed) {
+        const int rightEdge = paint.compositeWidth - 8;
+        const double longitudinalG = LongitudinalForwardAxis(static_cast<double>(reading.bodyG.z));
+        wchar_t latValue[16] = L"--";
+        wchar_t lonValue[16] = L"--";
+        wchar_t peakValue[16] = L"--";
+        if (available) {
+            FormatSignedAccelerationValue(latValue, _countof(latValue),
+                static_cast<double>(reading.bodyG.x), paint.accelerationUnit);
+            FormatSignedAccelerationValue(lonValue, _countof(lonValue),
+                longitudinalG, paint.accelerationUnit);
+            FormatAccelerationValue(peakValue, _countof(peakValue), reading.peak, paint.accelerationUnit);
+        }
+        const Rgb latColor = available ? LatAxisColor(paint.palette.light) : paint.palette.textLabel;
+        const Rgb lonColor = available ? LonAxisColor(paint.palette.light) : paint.palette.textLabel;
+        const Rgb peakColor = available ? GComfortColor(reading.peak) : paint.palette.textLabel;
+        DrawTextIn(dc, paint.fonts.detailedValue, Ref(latColor), latValue,
+            RECT{kDetailedTextLeft + 30, 25, rightEdge, 41}, DT_RIGHT);
+        DrawTextIn(dc, paint.fonts.detailedValue, Ref(lonColor), lonValue,
+            RECT{kDetailedTextLeft + 30, 50, rightEdge, 66}, DT_RIGHT);
+        DrawTextIn(dc, paint.fonts.detailedValue, Ref(peakColor), peakValue,
+            RECT{kDetailedTextLeft + 44, 78, rightEdge, 94}, DT_RIGHT);
+        GdiFlush();
+        const bool light = paint.palette.light;
+        DrawBidirectionalBar(target, DetailedBarBounds(43.0, rightEdge),
+            static_cast<double>(reading.bodyG.x), available,
+            light ? Rgb{26, 115, 232} : Rgb{43, 142, 255},
+            light ? Rgb{77, 171, 247} : Rgb{86, 194, 255}, light);
+        DrawBidirectionalBar(target, DetailedBarBounds(68.0, rightEdge),
+            longitudinalG, available,
+            light ? Rgb{91, 61, 245} : Rgb{124, 92, 255},
+            light ? Rgb{132, 94, 247} : Rgb{177, 151, 252}, light);
+        GdiFlush();
+        return;
+    }
+
     wchar_t current[16] = L"--";
     wchar_t peak[16] = L"--";
     Rgb currentColor = paint.palette.textLabel;
@@ -1189,24 +1453,12 @@ void DrawGMeterDynamic(HDC dc, PixelTarget target, const PanelPaint& paint, cons
     GdiFlush();
 }
 
-void DrawDividerAt(PixelTarget target, int x, const Palette& palette) {
-    for (int y = kDividerTop; y < kDividerBottom; ++y) {
-        const double fade = std::sin(kPi * (y - kDividerTop + 0.5) / (kDividerBottom - kDividerTop));
-        BlendPixel(target, x, y, {0, 0, 0}, palette.dividerDark * fade);
-        BlendPixel(target, x + 1, y, {255, 255, 255}, palette.dividerLight * fade);
-    }
-}
-
-void DrawDividers(PixelTarget target, const Palette& palette) {
-    DrawDividerAt(target, kSpeedColumnWidth, palette);
-}
-
 void PaintPanelBase(HDC dc, uint32_t* canvasPixels, const PanelPaint& paint, const std::vector<uint32_t>& background,
     std::optional<float> speedLimitMps, std::vector<uint32_t>& panelBase) {
-    const PixelTarget target{canvasPixels, kPanelWidth, kPanelHeight};
+    const int width = paint.compositeWidth;
+    const PixelTarget target{canvasPixels, width, kPanelHeight};
     std::copy(background.begin(), background.end(), canvasPixels);
 
-    DrawDividers(target, paint.palette);
     DrawSpeedLimitSign(dc, target, paint, kSpeedSignX, kSpeedSignY, kSpeedSignSize, speedLimitMps);
     DrawGMeterDial(dc, target, paint);
 
@@ -1215,7 +1467,7 @@ void PaintPanelBase(HDC dc, uint32_t* canvasPixels, const PanelPaint& paint, con
 
     GdiFlush();
 
-    panelBase.assign(canvasPixels, canvasPixels + static_cast<size_t>(kPanelWidth) * kPanelHeight);
+    panelBase.assign(canvasPixels, canvasPixels + static_cast<size_t>(width) * kPanelHeight);
 }
 
 void CopyPanelColumns(Surface& s, const uint32_t* source, int sourceWidth, int x0, int x1, int to) {
@@ -1295,9 +1547,9 @@ void ComposePanelFrame(Surface& s, const PanelPaint& paint) {
     }
 }
 
-void UpdateSurfaceFrame(Surface& s, const uint32_t* source, const PanelPaint& paint, const GlowLevels& glow,
-    int x0, int x1) {
-    CopyPanelColumns(s, source, kPanelWidth, x0, x1, 0);
+void UpdateSurfaceFrame(Surface& s, const uint32_t* source, int sourceWidth, const PanelPaint& paint,
+    const GlowLevels& glow, int x0, int x1) {
+    CopyPanelColumns(s, source, sourceWidth, x0, x1, 0);
     FinishPanelSurface(s, paint, glow);
     ComposePanelFrame(s, paint);
 }
@@ -1310,6 +1562,7 @@ struct MainPanelRequest {
     bool gMeterSeparate = false;
     bool useMph = false;
     AccelerationUnit accelerationUnit = AccelerationUnit::G;
+    GMeterDisplayMode gMeterDisplayMode = GMeterDisplayMode::Classic;
     int language = 0;
     bool dragMode = false;
     std::optional<float> speedLimitMps;
@@ -1360,11 +1613,13 @@ private:
         bool showGMeter;
         bool gMeterSeparate;
         bool useMph;
+        GMeterDisplayMode gMeterDisplayMode;
         int language;
         std::optional<float> speedLimitMps;
         bool operator==(const PanelBaseKey& other) const {
             return lightTheme == other.lightTheme && showGMeter == other.showGMeter &&
                 gMeterSeparate == other.gMeterSeparate && useMph == other.useMph &&
+                gMeterDisplayMode == other.gMeterDisplayMode &&
                 language == other.language && speedLimitMps == other.speedLimitMps;
         }
     };
@@ -1384,6 +1639,8 @@ private:
     double diffuserMean = 0.0;
     bool backgroundValid = false;
     bool backgroundLight = false;
+    int backgroundWidth = 0;
+    int canvasWidth = 0;
     std::optional<PanelBaseKey> panelBaseKey;
     std::optional<GForceReading> lastReading;
     std::optional<AccelerationUnit> lastAccelerationUnit;
@@ -1410,11 +1667,17 @@ MainPanelCompositor::MainPanelCompositor(HINSTANCE module) {
     fonts.limit = MakeFont(23, true);
     fonts.limitWide = MakeFont(18, true);
     fonts.gForceValue = MakeFont(20, true);
+    fonts.compactHeader = MakeFont(11, true);
+    fonts.compactHeaderNarrow = MakeFont(10, true);
+    fonts.compactLabel = MakeFont(11, true);
+    fonts.compactValue = MakeFont(16, true);
+    fonts.detailedValue = MakeFont(15, true);
 }
 
 MainPanelCompositor::~MainPanelCompositor() {
     for (HFONT font : {fonts.label, fonts.gForcePeak, fonts.smallLabel, fonts.unit, fonts.limit,
-             fonts.limitWide, fonts.gForceValue}) {
+             fonts.limitWide, fonts.gForceValue, fonts.compactHeader, fonts.compactHeaderNarrow,
+             fonts.compactLabel, fonts.compactValue, fonts.detailedValue}) {
         if (font) DeleteObject(font);
     }
     for (Surface* surface : {&mainSurface, &cardSurface}) {
@@ -1434,6 +1697,8 @@ PanelPaint MainPanelCompositor::MakePaint(const MainPanelRequest& request) const
     paint.text = &kTexts[std::clamp(request.language, 0, kLanguageCount - 1)];
     paint.useMph = request.useMph;
     paint.accelerationUnit = request.accelerationUnit;
+    paint.gMeterDisplayMode = request.gMeterDisplayMode;
+    paint.compositeWidth = PanelWidthForMode(request.gMeterDisplayMode);
     paint.dragMode = request.dragMode;
     paint.fonts = fonts;
     paint.carbon = &carbonTexture;
@@ -1452,21 +1717,28 @@ SurfaceFrame MakeSurfaceFrame(const Surface& surface, bool active, bool updated)
 }
 
 PanelFrames MainPanelCompositor::Render(const MainPanelRequest& request) {
-    const MainPanelLayout layout(request.showGMeter, request.gMeterSeparate);
+    const MainPanelLayout layout(request.showGMeter, request.gMeterSeparate, request.gMeterDisplayMode);
     const PanelPaint paint = MakePaint(request);
-    if (!CreateCanvas(canvas, kPanelWidth, kPanelHeight)) return PanelFrames{};
+    const int totalWidth = layout.FullWidth();
+    if (canvasWidth != totalWidth) {
+        DestroyCanvas(canvas);
+        canvasWidth = 0;
+    }
+    if (!CreateCanvas(canvas, totalWidth, kPanelHeight)) return PanelFrames{};
+    canvasWidth = totalWidth;
 
     const bool surfacesDirty = BuildPanelSurface(mainSurface, layout.MainWidth(), layout.MainHeight(), paint);
     const bool cardSurfacesDirty = BuildPanelSurface(cardSurface, layout.CardWidth(), layout.CardHeight(), paint);
 
-    if (!backgroundValid || backgroundLight != request.lightTheme) {
-        background = BuildPanelBackground(paint, kPanelWidth);
+    if (!backgroundValid || backgroundLight != request.lightTheme || backgroundWidth != totalWidth) {
+        background = BuildPanelBackground(paint, totalWidth);
         backgroundLight = request.lightTheme;
+        backgroundWidth = totalWidth;
         backgroundValid = true;
     }
 
     const PanelBaseKey key{request.lightTheme, request.showGMeter, request.gMeterSeparate,
-        request.useMph, request.language, request.speedLimitMps};
+        request.useMph, request.gMeterDisplayMode, request.language, request.speedLimitMps};
     const bool baseDirty = !panelBaseKey || !(*panelBaseKey == key);
     if (baseDirty) {
         PaintPanelBase(canvas.dc, canvas.pixels, paint, background, request.speedLimitMps, panelBase);
@@ -1485,15 +1757,15 @@ PanelFrames MainPanelCompositor::Render(const MainPanelRequest& request) {
     if (mainUpdated || cardUpdated) {
         std::copy(panelBase.begin(), panelBase.end(), canvas.pixels);
         if (request.showGMeter) {
-            const PixelTarget target{canvas.pixels, kPanelWidth, kPanelHeight};
+            const PixelTarget target{canvas.pixels, totalWidth, kPanelHeight};
             DrawGMeterDynamic(canvas.dc, target, paint, request.gForce);
         }
     }
 
     if (mainUpdated)
-        UpdateSurfaceFrame(mainSurface, canvas.pixels, paint, request.glow, 0, layout.MainWidth());
+        UpdateSurfaceFrame(mainSurface, canvas.pixels, totalWidth, paint, request.glow, 0, layout.MainWidth());
     if (cardUpdated)
-        UpdateSurfaceFrame(cardSurface, canvas.pixels, paint, request.glow, layout.CardOffset(), kPanelWidth);
+        UpdateSurfaceFrame(cardSurface, canvas.pixels, totalWidth, paint, request.glow, layout.CardOffset(), totalWidth);
 
     lastReading = request.gForce;
     lastAccelerationUnit = request.accelerationUnit;
@@ -1530,6 +1802,7 @@ MainPanelRequest BuildMainPanelRequest(const TelemetrySnapshot& snapshot) {
     request.gMeterSeparate = g_gmeterSeparate;
     request.useMph = g_useMph;
     request.accelerationUnit = g_accelerationUnit;
+    request.gMeterDisplayMode = g_gmeterDisplayMode;
     request.language = g_language;
     request.dragMode = g_dragMode;
     request.speedLimitMps = snapshot.speedLimitMps;
@@ -1744,7 +2017,7 @@ void RefreshOverlayState(bool force = false) {
 
     const bool show = g_telemetry.Read().driverActive && (!g_onFoot.load() || g_dragMode) && !(g_gameWindow && IsIconic(g_gameWindow));
     const bool place = show && !g_dragMode && hasClient;
-    const MainPanelLayout layout(g_showGMeter, g_gmeterSeparate);
+    const MainPanelLayout layout(g_showGMeter, g_gmeterSeparate, g_gmeterDisplayMode);
     const PanelSize main = layout.Main();
     int mainX = g_position.saved ? g_position.x : left + static_cast<int>(clientWidth * 0.3125f);
     int mainY = g_position.saved ? g_position.y : top + static_cast<int>(clientHeight * 0.56f);
@@ -1802,25 +2075,28 @@ constexpr int kMenuHeaderHeight = 72;
 constexpr int kMenuFooterTop = 640;
 constexpr int kMenuOptionStep = 42;
 
-enum MenuFieldId { kFieldTheme, kFieldLanguage, kFieldUnits, kFieldAccelerationUnits, kFieldCount };
+enum MenuFieldId { kFieldTheme, kFieldLanguage, kFieldUnits, kFieldAccelerationUnits, kFieldGMeterDisplay, kFieldCount };
 enum MenuCheckId { kCheckShowG, kCheckSeparateG, kCheckCount };
 constexpr int kMenuCheckTop = 114;
 constexpr int kMenuCheckStep = 44;
 constexpr int kMenuSectionGap = 16;
 constexpr int kMenuLabelLead = 26;
+constexpr int kMenuFieldHeight = 48;
 constexpr int kMenuShowLabelY = 88;
 constexpr int kMenuShowRows = kCheckSeparateG - kCheckShowG;
-constexpr int kMenuSeparateLabelY = kMenuCheckTop + kMenuShowRows * kMenuCheckStep + kMenuSectionGap;
+constexpr int kMenuGMeterDisplayLabelY = kMenuCheckTop + kMenuShowRows * kMenuCheckStep + kMenuSectionGap;
+constexpr int kMenuGMeterDisplayTop = kMenuGMeterDisplayLabelY + kMenuLabelLead;
+constexpr int kMenuSeparateLabelY = kMenuGMeterDisplayTop + kMenuFieldHeight + kMenuSectionGap;
 constexpr int kMenuSeparateTop = kMenuSeparateLabelY + kMenuLabelLead;
 constexpr int kMenuSeparateRows = kCheckCount - kCheckSeparateG;
 constexpr int kMenuPreviewLabelY = kMenuSeparateTop + kMenuSeparateRows * kMenuCheckStep + kMenuSectionGap;
 constexpr int kMenuTileTop = kMenuPreviewLabelY + 28;
-constexpr int kMenuTileBottom = kMenuTileTop + 96;
-constexpr int kMenuPreviewCardWidth = 120;
+constexpr int kMenuTileBottom = kMenuTileTop + 156;
 constexpr int kHitNone = -1, kHitClose = 0, kHitSlider = 1, kHitDone = 2, kHitList = 3;
 constexpr int kHitField = 10, kHitCheck = 20, kHitOption = 100;
 
 Canvas g_menuCanvas;
+std::unique_ptr<MainPanelCompositor> g_previewCompositor;
 int g_menuOpen = -1;
 int g_menuHot = kHitNone;
 bool g_menuSliding = false;
@@ -1830,14 +2106,24 @@ bool InRect(const RECT& r, int x, int y) { return x >= r.left && x < r.right && 
 RECT MenuCloseRect() { return {kOpacityMenuWidth - 64, 14, kOpacityMenuWidth - 20, 58}; }
 RECT MenuBadgeRect() { return {kOpacityMenuWidth - 76 - 96, 24, kOpacityMenuWidth - 76, 48}; }
 RECT MenuSliderRect() { return {kMenuPad, 116, kMenuPad + kMenuColumnWidth, 148}; }
-RECT MenuFieldRect(int f) { const int top = 190 + 92 * f; return {kMenuPad, top, kMenuPad + kMenuColumnWidth, top + 48}; }
+RECT MenuFieldRect(int f) {
+    if (f == kFieldGMeterDisplay)
+        return {kMenuRightX, kMenuGMeterDisplayTop, kMenuRightX + kMenuColumnWidth, kMenuGMeterDisplayTop + kMenuFieldHeight};
+    const int top = 190 + 92 * f;
+    return {kMenuPad, top, kMenuPad + kMenuColumnWidth, top + kMenuFieldHeight};
+}
 RECT MenuCheckRect(int c) {
     const int top = c < kCheckSeparateG ? kMenuCheckTop + kMenuCheckStep * (c - kCheckShowG)
         : kMenuSeparateTop + kMenuCheckStep * (c - kCheckSeparateG);
     return {kMenuRightX, top, kMenuRightX + kMenuColumnWidth, top + kMenuCheckStep};
 }
 RECT MenuDoneRect() { return {kOpacityMenuWidth - kMenuPad - 120, kMenuFooterTop + 14, kOpacityMenuWidth - kMenuPad, kMenuFooterTop + 58}; }
-int MenuOptionCount(int f) { return f == kFieldLanguage ? kLanguageCount : 2; }
+int MenuOptionCount(int f) {
+    if (f == kFieldLanguage) return kLanguageCount;
+    if (f == kFieldGMeterDisplay) return kGMeterDisplayModeCount;
+    return 2;
+}
+bool MenuFieldEnabled(int f) { return f != kFieldGMeterDisplay || g_showGMeter; }
 RECT MenuListRect(int f) {
     const RECT box = MenuFieldRect(f);
     return {box.left, box.bottom + 6, box.right, box.bottom + 6 + 12 + MenuOptionCount(f) * kMenuOptionStep - 2};
@@ -1852,6 +2138,7 @@ const wchar_t* MenuFieldLabel(int f) {
     case kFieldTheme: return g_txt->background;
     case kFieldLanguage: return g_txt->language;
     case kFieldUnits: return g_txt->units;
+    case kFieldGMeterDisplay: return g_txt->gMeterDisplay;
     default: return g_txt->accelerationUnits;
     }
 }
@@ -1860,6 +2147,10 @@ const wchar_t* MenuOptionText(int f, int i) {
     case kFieldTheme: return i ? g_txt->themeLight : g_txt->themeDark;
     case kFieldLanguage: return kTexts[i].languageName;
     case kFieldUnits: return i ? g_txt->unitMphOption : g_txt->unitKmhOption;
+    case kFieldGMeterDisplay: {
+        const int index = (i >= 0 && i < kGMeterDisplayModeCount) ? i : 0;
+        return g_txt->*(kGMeterDisplayModes[index].label);
+    }
     default: return i ? g_txt->unitMps2Option : g_txt->unitGOption;
     }
 }
@@ -1868,6 +2159,10 @@ int MenuSelected(int f) {
     case kFieldTheme: return g_pal.light ? 1 : 0;
     case kFieldLanguage: return g_language;
     case kFieldUnits: return g_useMph ? 1 : 0;
+    case kFieldGMeterDisplay:
+        for (int i = 0; i < kGMeterDisplayModeCount; ++i)
+            if (kGMeterDisplayModes[i].mode == g_gmeterDisplayMode) return i;
+        return 0;
     default: return g_accelerationUnit == AccelerationUnit::MetersPerSecondSquared ? 1 : 0;
     }
 }
@@ -1885,7 +2180,7 @@ const wchar_t* MenuCheckText(int c) {
 }
 
 int MenuHitTest(int x, int y) {
-    if (g_menuOpen >= 0 && InRect(MenuListRect(g_menuOpen), x, y)) {
+    if (g_menuOpen >= 0 && MenuFieldEnabled(g_menuOpen) && InRect(MenuListRect(g_menuOpen), x, y)) {
         for (int i = 0; i < MenuOptionCount(g_menuOpen); ++i)
             if (InRect(MenuOptionRect(g_menuOpen, i), x, y)) return kHitOption + i;
         return kHitList;
@@ -1893,7 +2188,7 @@ int MenuHitTest(int x, int y) {
     if (InRect(MenuCloseRect(), x, y)) return kHitClose;
     if (InRect(MenuSliderRect(), x, y)) return kHitSlider;
     for (int f = 0; f < kFieldCount; ++f)
-        if (InRect(MenuFieldRect(f), x, y)) return kHitField + f;
+        if (MenuFieldEnabled(f) && InRect(MenuFieldRect(f), x, y)) return kHitField + f;
     for (int c = 0; c < kCheckCount; ++c)
         if (InRect(MenuCheckRect(c), x, y)) return kHitCheck + c;
     if (InRect(MenuDoneRect(), x, y)) return kHitDone;
@@ -1935,10 +2230,52 @@ void MenuTick(PixelTarget target, double x, double y, double size, Rgb c) {
     MenuStroke(target, x, y + 0.52 * size, x + 0.38 * size, y + 0.88 * size, 2.2, c);
     MenuStroke(target, x + 0.38 * size, y + 0.88 * size, x + size, y + 0.12 * size, 2.2, c);
 }
-void MenuLabel(HDC dc, const wchar_t* text, RECT r) {
+void MenuLabel(HDC dc, const wchar_t* text, RECT r, Rgb color = kMenuMuted) {
     const int previous = SetTextCharacterExtra(dc, 1);
-    DrawTextIn(dc, g_fonts.menuSmall, Ref(kMenuMuted), MenuUpper(text).c_str(), r, DT_LEFT | DT_END_ELLIPSIS);
+    DrawTextIn(dc, g_fonts.menuSmall, Ref(color), MenuUpper(text).c_str(), r, DT_LEFT | DT_END_ELLIPSIS);
     SetTextCharacterExtra(dc, previous);
+}
+
+GForceReading PreviewGForceReading() {
+    const GForceReading live = g_gmeter.Read();
+    if (live.available) return live;
+    GForceReading demo;
+    demo.available = true;
+    demo.bodyG = Vec2{-0.16f, 0.06f};
+    demo.magnitude = 0.17;
+    demo.peak = 0.20;
+    demo.trail = {Vec2{0.0f, 0.0f}, Vec2{-0.06f, 0.02f}, Vec2{-0.11f, 0.04f}, Vec2{-0.16f, 0.06f}};
+    return demo;
+}
+
+void BlitMenuPreviewFrame(PixelTarget dst, const SurfaceFrame& frame, int dx, int dy, const RECT& clip) {
+    const uint32_t* src = frame.Pixels();
+    if (!src || !dst.pixels) return;
+    const int srcW = frame.WindowWidth();
+    const int srcH = frame.WindowHeight();
+    for (int y = 0; y < srcH; ++y) {
+        const int ty = dy + y;
+        if (ty < clip.top || ty >= clip.bottom || ty < 0 || ty >= dst.height) continue;
+        for (int x = 0; x < srcW; ++x) {
+            const int tx = dx + x;
+            if (tx < clip.left || tx >= clip.right || tx < 0 || tx >= dst.width) continue;
+            const uint32_t p = src[static_cast<size_t>(y) * srcW + x];
+            const uint32_t pa = p >> 24;
+            if (pa == 0) continue;
+            const uint32_t pr = (p >> 16) & 255;
+            const uint32_t pg = (p >> 8) & 255;
+            const uint32_t pb = p & 255;
+            uint32_t& dstPixel = dst.pixels[static_cast<size_t>(ty) * dst.width + tx];
+            const uint32_t dr = (dstPixel >> 16) & 255;
+            const uint32_t dg = (dstPixel >> 8) & 255;
+            const uint32_t db = dstPixel & 255;
+            const uint32_t keep = 255 - pa;
+            const int r = static_cast<int>(std::min(255u, pr + dr * keep / 255));
+            const int g = static_cast<int>(std::min(255u, pg + dg * keep / 255));
+            const int b = static_cast<int>(std::min(255u, pb + db * keep / 255));
+            dstPixel = Pack(Rgb{r, g, b});
+        }
+    }
 }
 
 void RenderMenu(const TelemetrySnapshot& snapshot) {
@@ -1978,9 +2315,12 @@ void RenderMenu(const TelemetrySnapshot& snapshot) {
 
     for (int f = 0; f < kFieldCount; ++f) {
         const RECT box = MenuFieldRect(f);
-        const bool open = g_menuOpen == f;
-        MenuBox(target, box, 10, open || g_menuHot == kHitField + f ? kMenuYellow : kMenuBorder, kMenuField);
-        MenuChevron(target, box.right - 22, (box.top + box.bottom) / 2.0, open, kMenuYellow);
+        const bool enabled = MenuFieldEnabled(f);
+        const bool open = enabled && g_menuOpen == f;
+        const Rgb border = !enabled ? kMenuLine : (open || g_menuHot == kHitField + f ? kMenuYellow : kMenuBorder);
+        const Rgb chevron = enabled ? kMenuYellow : Mix(kMenuMuted, kMenuGround, 0.5);
+        MenuBox(target, box, 10, border, kMenuField);
+        MenuChevron(target, box.right - 22, (box.top + box.bottom) / 2.0, open, chevron);
     }
 
     for (int c = 0; c < kCheckCount; ++c) {
@@ -1995,15 +2335,41 @@ void RenderMenu(const TelemetrySnapshot& snapshot) {
         }
     }
 
-    MenuBox(target, RECT{kMenuRightX, kMenuTileTop, kMenuRightX + kMenuPreviewCardWidth, kMenuTileBottom}, 10, kMenuLine, kMenuField);
-    const double ringX = kMenuRightX + kMenuPreviewCardWidth / 2.0, ringY = kMenuTileTop + 38.0;
-    FillShape(target, ringX - 26, ringY - 26, ringX + 26, ringY + 26,
-        [=](double px, double py) { return std::abs(SdCircle(px, py, ringX, ringY, 21.0)) - 2.5; }, Solid(kMenuYellow));
+    const RECT previewBox{kMenuRightX, kMenuTileTop, kMenuRightX + kMenuColumnWidth, kMenuTileBottom};
+    const Rgb previewFill = g_pal.light ? Rgb{228, 232, 238} : kMenuField;
+    MenuBox(target, previewBox, 10, kMenuLine, previewFill);
 
     MenuFill(target, 0, kMenuFooterTop, W, kMenuFooterTop + 1, 0, kMenuLine);
     const RECT done = MenuDoneRect();
     MenuFill(target, done, 10, g_menuHot == kHitDone ? kMenuYellowHot : kMenuYellow);
     GdiFlush();
+
+    if (!g_previewCompositor) g_previewCompositor = std::make_unique<MainPanelCompositor>(g_module);
+    MainPanelRequest previewReq;
+    previewReq.lightTheme = g_pal.light;
+    previewReq.showGMeter = g_showGMeter;
+    previewReq.gMeterSeparate = g_gmeterSeparate;
+    previewReq.useMph = g_useMph;
+    previewReq.accelerationUnit = g_accelerationUnit;
+    previewReq.gMeterDisplayMode = g_gmeterDisplayMode;
+    previewReq.language = g_language;
+    previewReq.speedLimitMps = snapshot.speedLimitMps;
+    previewReq.gForce = PreviewGForceReading();
+    const PanelFrames previewFrames = g_previewCompositor->Render(previewReq);
+    const MainPanelLayout previewLayout(previewReq.showGMeter, previewReq.gMeterSeparate, previewReq.gMeterDisplayMode);
+    const int totalPanelW = previewFrames.gCard.Active()
+        ? previewFrames.main.PanelWidth() + previewLayout.CardGap() + previewFrames.gCard.PanelWidth()
+        : previewFrames.main.PanelWidth();
+    const int panelX = previewBox.left + (kMenuColumnWidth - totalPanelW) / 2;
+    const int panelY = previewBox.top + ((kMenuTileBottom - kMenuTileTop) - previewFrames.main.PanelHeight()) / 2;
+    const RECT previewClip{previewBox.left + 2, previewBox.top + 2, previewBox.right - 2, previewBox.bottom - 2};
+    BlitMenuPreviewFrame(target, previewFrames.main,
+        panelX - previewLayout.GlowMargin(), panelY - previewLayout.GlowMargin(), previewClip);
+    if (previewFrames.gCard.Active()) {
+        BlitMenuPreviewFrame(target, previewFrames.gCard,
+            panelX + previewFrames.main.PanelWidth() + previewLayout.CardGap() - previewLayout.GlowMargin(),
+            panelY - previewLayout.GlowMargin(), previewClip);
+    }
 
     DrawTextIn(dc, g_fonts.menuTitle, Ref(kMenuText), MenuUpper(g_txt->settingsTitle).c_str(),
         RECT{kMenuPad + 22, 14, badge.left - 12, 38}, DT_LEFT | DT_END_ELLIPSIS);
@@ -2017,8 +2383,11 @@ void RenderMenu(const TelemetrySnapshot& snapshot) {
 
     for (int f = 0; f < kFieldCount; ++f) {
         const RECT box = MenuFieldRect(f);
-        MenuLabel(dc, MenuFieldLabel(f), RECT{box.left, box.top - 26, box.right, box.top - 6});
-        DrawTextIn(dc, g_fonts.menuLabel, Ref(kMenuText), MenuOptionText(f, MenuSelected(f)),
+        const bool enabled = MenuFieldEnabled(f);
+        const Rgb labelColor = enabled ? kMenuMuted : Mix(kMenuMuted, kMenuGround, 0.5);
+        const Rgb valueColor = enabled ? kMenuText : Mix(kMenuMuted, kMenuGround, 0.5);
+        MenuLabel(dc, MenuFieldLabel(f), RECT{box.left, box.top - 26, box.right, box.top - 6}, labelColor);
+        DrawTextIn(dc, g_fonts.menuLabel, Ref(valueColor), MenuOptionText(f, MenuSelected(f)),
             RECT{box.left + 16, box.top, box.right - 40, box.bottom}, DT_LEFT | DT_END_ELLIPSIS);
     }
 
@@ -2031,14 +2400,6 @@ void RenderMenu(const TelemetrySnapshot& snapshot) {
             DT_LEFT | DT_END_ELLIPSIS);
     }
 
-    wchar_t limitText[16] = L"--";
-    const bool hasLimit = snapshot.speedLimitMps.has_value();
-    const long limit = hasLimit ? std::lround(SpeedInUnits(static_cast<double>(*snapshot.speedLimitMps), g_useMph)) : 0;
-    if (hasLimit) _snwprintf_s(limitText, _countof(limitText), _TRUNCATE, L"%ld", limit);
-    const int ix = static_cast<int>(ringX), iy = static_cast<int>(ringY);
-    DrawTextIn(dc, limit >= 100 ? g_fonts.limitWide : g_fonts.limit, Ref(kMenuText), limitText, RECT{ix - 20, iy - 13, ix + 20, iy + 14}, DT_CENTER);
-    DrawTextIn(dc, g_fonts.menuHint, Ref(kMenuMuted), SpeedUnitText(g_txt, g_useMph), RECT{kMenuRightX, kMenuTileTop + 66, kMenuRightX + kMenuPreviewCardWidth, kMenuTileTop + 88}, DT_CENTER);
-
     DrawTextIn(dc, g_fonts.menuHint, Ref(kMenuMuted), g_txt->moveHint, RECT{kMenuPad, kMenuFooterTop + 14, done.left - 16, kMenuFooterTop + 58},
         DT_LEFT | DT_END_ELLIPSIS);
     {
@@ -2047,7 +2408,7 @@ void RenderMenu(const TelemetrySnapshot& snapshot) {
         SetTextCharacterExtra(dc, previous);
     }
 
-    if (g_menuOpen >= 0) {
+    if (g_menuOpen >= 0 && MenuFieldEnabled(g_menuOpen)) {
         GdiFlush();
         const RECT list = MenuListRect(g_menuOpen);
         FillShape(target, list.left - 14, list.top - 8, list.right + 14, list.bottom + 22,
@@ -2102,6 +2463,11 @@ void MenuChoose(int field, int option) {
         g_useMph = option == 1;
         SaveUnits();
         PresentAll();
+    } else if (field == kFieldGMeterDisplay) {
+        const int index = (option >= 0 && option < kGMeterDisplayModeCount) ? option : 0;
+        g_gmeterDisplayMode = kGMeterDisplayModes[index].mode;
+        SaveLayout();
+        ApplyLayout();
     } else {
         g_accelerationUnit = option == 1
             ? AccelerationUnit::MetersPerSecondSquared
@@ -2161,7 +2527,7 @@ LRESULT CALLBACK OpacityMenuProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
     case WM_LBUTTONDOWN: {
         const int x = GET_X_LPARAM(lParam), y = GET_Y_LPARAM(lParam);
         const int hit = MenuHitTest(x, y);
-        if (g_menuOpen >= 0) {
+        if (g_menuOpen >= 0 && MenuFieldEnabled(g_menuOpen)) {
             const int open = g_menuOpen;
             if (hit == kHitList) return 0;
             g_menuOpen = -1;
@@ -2181,6 +2547,7 @@ LRESULT CALLBACK OpacityMenuProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
         } else if (hit >= kHitCheck && hit < kHitCheck + kCheckCount) {
             bool* flag = MenuCheckFlag(hit - kHitCheck);
             *flag = !*flag;
+            if (!g_showGMeter && g_menuOpen == kFieldGMeterDisplay) g_menuOpen = -1;
             SaveLayout();
             ApplyLayout();
             SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
@@ -2226,6 +2593,7 @@ LRESULT CALLBACK OpacityMenuProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
         ShowWindow(hwnd, SW_HIDE);
         return 0;
     case WM_DESTROY:
+        g_previewCompositor.reset();
         DestroyCanvas(g_menuCanvas);
         return 0;
     }
@@ -2345,7 +2713,7 @@ void WindowMain() {
     g_retainedMain = RetainedFrame{};
     g_retainedCard = RetainedFrame{};
 
-    const MainPanelLayout layout(g_showGMeter, g_gmeterSeparate);
+    const MainPanelLayout layout(g_showGMeter, g_gmeterSeparate, g_gmeterDisplayMode);
     const PanelSize main = layout.Main();
     const PanelSize card = layout.Card();
 

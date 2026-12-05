@@ -264,6 +264,22 @@ TEST_CASE("acceleration in display units") {
     CHECK(std::wstring(buffer) == L"1.51");
 }
 
+TEST_CASE("signed acceleration formatting preserves sign and avoids negative zero") {
+    wchar_t buffer[16]{};
+    FormatSignedAccelerationValue(buffer, _countof(buffer), 0.16, AccelerationUnit::G);
+    CHECK(std::wstring(buffer) == L"+0.16");
+    FormatSignedAccelerationValue(buffer, _countof(buffer), -0.06, AccelerationUnit::G);
+    CHECK(std::wstring(buffer) == L"-0.06");
+    FormatSignedAccelerationValue(buffer, _countof(buffer), 0.0, AccelerationUnit::G);
+    CHECK(std::wstring(buffer) == L"0.00");
+    FormatSignedAccelerationValue(buffer, _countof(buffer), -0.001, AccelerationUnit::G);
+    CHECK(std::wstring(buffer) == L"0.00");
+    FormatSignedAccelerationValue(buffer, _countof(buffer), -0.16, AccelerationUnit::MetersPerSecondSquared);
+    CHECK(std::wstring(buffer) == L"-1.57");
+    FormatSignedAccelerationValue(buffer, _countof(buffer), 0.16, AccelerationUnit::MetersPerSecondSquared);
+    CHECK(std::wstring(buffer) == L"+1.57");
+}
+
 TEST_CASE("registration") {
     FakeScsApi fake;
     Telemetry telemetry;
@@ -1263,6 +1279,33 @@ TEST_CASE("the layout sizes the main panel and the g meter card") {
     const MainPanelLayout hiddenSeparated(false, true);
     CHECK(hiddenSeparated.MainWidth() == 72);
     CHECK_FALSE(hiddenSeparated.CardShown());
+
+    const MainPanelLayout compactCombined(true, false, GMeterDisplayMode::Compact);
+    CHECK(compactCombined.MainWidth() == 200);
+    CHECK(compactCombined.MainWindowWidth() == 228);
+    CHECK(compactCombined.CardWidth() == 126);
+    CHECK(compactCombined.CardWindowWidth() == 154);
+    CHECK(compactCombined.CardOffset() == 74);
+    CHECK_FALSE(compactCombined.CardShown());
+
+    const MainPanelLayout compactSeparated(true, true, GMeterDisplayMode::Compact);
+    CHECK(compactSeparated.MainWidth() == 72);
+    CHECK(compactSeparated.CardWidth() == 126);
+    CHECK(compactSeparated.CardShown());
+
+    const MainPanelLayout detailedCombined(true, false, GMeterDisplayMode::Detailed);
+    CHECK(detailedCombined.MainWidth() == 248);
+    CHECK(detailedCombined.MainWindowWidth() == 276);
+    CHECK(detailedCombined.CardWidth() == 174);
+    CHECK(detailedCombined.CardWindowWidth() == 202);
+    CHECK(detailedCombined.CardOffset() == 74);
+    CHECK_FALSE(detailedCombined.CardShown());
+
+    const MainPanelLayout detailedSeparated(true, true, GMeterDisplayMode::Detailed);
+    CHECK(detailedSeparated.MainWidth() == 72);
+    CHECK(detailedSeparated.CardWidth() == 174);
+    CHECK(detailedSeparated.CardWindowWidth() == 202);
+    CHECK(detailedSeparated.CardShown());
 }
 
 TEST_CASE("the compositor reports the frames it presents") {
@@ -1350,6 +1393,45 @@ int RegionVisiblePixels(const SurfaceFrame& frame, int left, int top, int right,
         }
     }
     return visible;
+}
+
+std::vector<uint32_t> CaptureSurfacePixels(const SurfaceFrame& frame) {
+    return std::vector<uint32_t>(frame.Pixels(),
+        frame.Pixels() + static_cast<size_t>(frame.WindowWidth()) * frame.WindowHeight());
+}
+
+bool RegionsEqual(const std::vector<uint32_t>& a, const std::vector<uint32_t>& b,
+    int width, int left, int top, int right, int bottom) {
+    for (int y = top; y < bottom; ++y) {
+        for (int x = left; x < right; ++x) {
+            const size_t idx = static_cast<size_t>(14 + y) * width + (14 + x);
+            if (a[idx] != b[idx]) return false;
+        }
+    }
+    return true;
+}
+
+bool IsCyanPixel(uint32_t p) {
+    const int r = static_cast<int>((p >> 16) & 255);
+    const int g = static_cast<int>((p >> 8) & 255);
+    const int b = static_cast<int>(p & 255);
+    return b > r + 25 && g > r + 15;
+}
+
+bool IsPurplePixel(uint32_t p) {
+    const int g = static_cast<int>((p >> 8) & 255);
+    const int b = static_cast<int>(p & 255);
+    return b > g + 25;
+}
+
+bool RegionHasPixel(const std::vector<uint32_t>& pixels, int width,
+    int left, int top, int right, int bottom, bool (*predicate)(uint32_t)) {
+    for (int y = top; y < bottom; ++y) {
+        for (int x = left; x < right; ++x) {
+            if (predicate(pixels[static_cast<size_t>(14 + y) * width + (14 + x)])) return true;
+        }
+    }
+    return false;
 }
 
 }
@@ -1625,6 +1707,493 @@ TEST_CASE("switching acceleration units updates the g meter") {
     CHECK(combinedSwitched.main.Updated());
 }
 
+TEST_CASE("switching g meter display mode updates the compositor across themes") {
+    MainPanelCompositor compositor;
+    MainPanelRequest request;
+    request.gForce.available = true;
+    request.gForce.bodyG = Vec2{-0.16f, 0.06f};
+    request.gForce.magnitude = 0.17;
+    request.gForce.peak = 0.20;
+    request.gForce.trail = {Vec2{0.0f, 0.0f}, Vec2{-0.16f, 0.06f}};
+
+    for (bool light : {false, true}) {
+        request.lightTheme = light;
+        request.gMeterSeparate = false;
+        request.gMeterDisplayMode = GMeterDisplayMode::Classic;
+        const PanelFrames classic = compositor.Render(request);
+        CHECK(classic.main.Updated());
+        CHECK(IsPremultiplied(classic.main));
+
+        request.gMeterDisplayMode = GMeterDisplayMode::Compact;
+        const PanelFrames compact = compositor.Render(request);
+        CHECK(compact.main.Updated());
+        CHECK(IsPremultiplied(compact.main));
+
+        request.gMeterDisplayMode = GMeterDisplayMode::Detailed;
+        const PanelFrames detailed = compositor.Render(request);
+        CHECK(detailed.main.Updated());
+        CHECK(IsPremultiplied(detailed.main));
+
+        request.gMeterSeparate = true;
+        request.gMeterDisplayMode = GMeterDisplayMode::Classic;
+        const PanelFrames sepClassic = compositor.Render(request);
+        CHECK(sepClassic.gCard.Active());
+        CHECK(sepClassic.gCard.Updated());
+        CHECK(IsPremultiplied(sepClassic.gCard));
+
+        request.gMeterDisplayMode = GMeterDisplayMode::Compact;
+        const PanelFrames sepCompact = compositor.Render(request);
+        CHECK(sepCompact.gCard.Active());
+        CHECK(sepCompact.gCard.Updated());
+        CHECK(IsPremultiplied(sepCompact.gCard));
+
+        request.gMeterDisplayMode = GMeterDisplayMode::Detailed;
+        const PanelFrames sepDetailed = compositor.Render(request);
+        CHECK(sepDetailed.gCard.Active());
+        CHECK(sepDetailed.gCard.Updated());
+        CHECK(sepDetailed.gCard.PanelWidth() == 174);
+        CHECK(sepDetailed.gCard.WindowWidth() == 202);
+        CHECK(IsPremultiplied(sepDetailed.gCard));
+    }
+}
+
+TEST_CASE("detailed mode resizes compositor frames cleanly across mode transitions") {
+    MainPanelCompositor compositor;
+    MainPanelRequest request;
+    request.gForce.available = true;
+    request.gForce.bodyG = Vec2{-0.16f, 0.06f};
+    request.gForce.magnitude = 0.17;
+    request.gForce.peak = 0.20;
+    request.gForce.trail = {Vec2{0.0f, 0.0f}, Vec2{-0.16f, 0.06f}};
+
+    const PanelFrames classic = compositor.Render(request);
+    CHECK(classic.main.PanelWidth() == 188);
+    CHECK(classic.main.WindowWidth() == 216);
+    CHECK(IsPremultiplied(classic.main));
+
+    request.gMeterDisplayMode = GMeterDisplayMode::Detailed;
+    const PanelFrames detailed = compositor.Render(request);
+    CHECK(detailed.main.Updated());
+    CHECK(detailed.main.PanelWidth() == 248);
+    CHECK(detailed.main.WindowWidth() == 276);
+    CHECK(IsPremultiplied(detailed.main));
+
+    const std::vector<uint32_t> detailedBefore = CaptureSurfacePixels(detailed.main);
+    const PanelFrames detailedRepeat = compositor.Render(request);
+    CHECK_FALSE(detailedRepeat.main.Updated());
+    CHECK(std::equal(detailedBefore.begin(), detailedBefore.end(), detailedRepeat.main.Pixels()));
+
+    request.gMeterDisplayMode = GMeterDisplayMode::Compact;
+    const PanelFrames compact = compositor.Render(request);
+    CHECK(compact.main.Updated());
+    CHECK(compact.main.PanelWidth() == 200);
+    CHECK(IsPremultiplied(compact.main));
+}
+
+TEST_CASE("detailed mode renders signed lat lon, bidirectional bars, divider, max, and matches detached g meter card") {
+    MainPanelCompositor compositor;
+    MainPanelRequest request;
+    request.gForce.available = true;
+    request.gForce.bodyG = Vec2{-0.25f, 0.15f};
+    request.gForce.magnitude = 0.29;
+    request.gForce.peak = 0.35;
+    request.gForce.trail = {Vec2{0.0f, 0.0f}, Vec2{-0.25f, 0.15f}};
+
+    for (bool light : {false, true}) {
+        request.lightTheme = light;
+        request.gMeterSeparate = false;
+        request.accelerationUnit = AccelerationUnit::G;
+        request.gMeterDisplayMode = GMeterDisplayMode::Classic;
+        const PanelFrames classicFrame = compositor.Render(request);
+        const int classicW = classicFrame.main.WindowWidth();
+        const std::vector<uint32_t> classic = CaptureSurfacePixels(classicFrame.main);
+
+        request.gMeterDisplayMode = GMeterDisplayMode::Detailed;
+        const PanelFrames detailedFrame = compositor.Render(request);
+        REQUIRE(detailedFrame.main.PanelWidth() == 248);
+        const int w = detailedFrame.main.WindowWidth();
+        const std::vector<uint32_t> detailed = CaptureSurfacePixels(detailedFrame.main);
+
+        for (int y = 32; y <= 90; ++y) {
+            for (int x = 80; x <= 138; ++x) {
+                const int dx = x - 109;
+                const int dy = y - 61;
+                if (dx * dx + dy * dy <= 28 * 28) {
+                    CHECK(detailed[static_cast<size_t>(14 + y) * w + (14 + x)] ==
+                        classic[static_cast<size_t>(14 + y) * classicW + (14 + x)]);
+                }
+            }
+        }
+
+        CHECK(RegionHasPixel(detailed, w, 146, 43, 191, 48, IsCyanPixel));
+        CHECK_FALSE(RegionHasPixel(detailed, w, 196, 43, 240, 48, IsCyanPixel));
+        CHECK(RegionHasPixel(detailed, w, 146, 68, 191, 73, IsPurplePixel));
+        CHECK_FALSE(RegionHasPixel(detailed, w, 196, 68, 240, 73, IsPurplePixel));
+
+        int dividerDiffs = 0;
+        for (int x = 146; x < 240; ++x) {
+            if (detailed[static_cast<size_t>(14 + 76) * w + (14 + x)] !=
+                detailed[static_cast<size_t>(14 + 74) * w + (14 + x)]) {
+                ++dividerDiffs;
+            }
+        }
+        CHECK(dividerDiffs > 60);
+
+        MainPanelRequest flipped = request;
+        flipped.gForce.bodyG = Vec2{0.25f, -0.15f};
+        flipped.gForce.trail = {Vec2{0.0f, 0.0f}, Vec2{0.25f, -0.15f}};
+        const std::vector<uint32_t> detailedFlipped = CaptureSurfacePixels(compositor.Render(flipped).main);
+        CHECK_FALSE(RegionHasPixel(detailedFlipped, w, 146, 43, 191, 48, IsCyanPixel));
+        CHECK(RegionHasPixel(detailedFlipped, w, 196, 43, 240, 48, IsCyanPixel));
+        CHECK_FALSE(RegionHasPixel(detailedFlipped, w, 146, 68, 191, 73, IsPurplePixel));
+        CHECK(RegionHasPixel(detailedFlipped, w, 196, 68, 240, 73, IsPurplePixel));
+        CHECK_FALSE(RegionsEqual(detailed, detailedFlipped, w, 146, 26, 240, 42));
+        CHECK_FALSE(RegionsEqual(detailed, detailedFlipped, w, 146, 50, 240, 66));
+
+        MainPanelRequest full = request;
+        full.gForce.bodyG = Vec2{0.50f, -0.50f};
+        full.gForce.magnitude = 0.71;
+        full.gForce.peak = 0.71;
+        const std::vector<uint32_t> detailedFull = CaptureSurfacePixels(compositor.Render(full).main);
+        CHECK(RegionHasPixel(detailedFull, w, 232, 43, 239, 48, IsCyanPixel));
+        CHECK(RegionHasPixel(detailedFull, w, 232, 68, 239, 73, IsPurplePixel));
+
+        CHECK(IsCyanPixel(detailed[static_cast<size_t>(14 + 45) * w + (14 + 170)]));
+        CHECK_FALSE(IsCyanPixel(detailed[static_cast<size_t>(14 + 43) * w + (14 + 169)]));
+        CHECK_FALSE(IsCyanPixel(detailed[static_cast<size_t>(14 + 47) * w + (14 + 169)]));
+
+        MainPanelRequest clamped = full;
+        clamped.gForce.bodyG = Vec2{0.80f, -0.80f};
+        const std::vector<uint32_t> detailedClamped = CaptureSurfacePixels(compositor.Render(clamped).main);
+        CHECK(RegionsEqual(detailedFull, detailedClamped, w, 146, 43, 240, 48));
+        CHECK(RegionsEqual(detailedFull, detailedClamped, w, 146, 68, 240, 73));
+
+        MainPanelRequest symmetricAccel = request;
+        symmetricAccel.gForce.bodyG = Vec2{-0.25f, -0.25f};
+        const std::vector<uint32_t> detailedSymmetric = CaptureSurfacePixels(compositor.Render(symmetricAccel).main);
+        CHECK(RegionsEqual(detailed, detailedSymmetric, w, 146, 26, 240, 42));
+        CHECK_FALSE(RegionsEqual(detailedSymmetric, detailed, w, 146, 50, 240, 66));
+        CHECK(RegionHasPixel(detailedSymmetric, w, 196, 68, 240, 73, IsPurplePixel));
+        CHECK_FALSE(RegionHasPixel(detailedSymmetric, w, 146, 68, 191, 73, IsPurplePixel));
+
+        MainPanelRequest ms2Request = request;
+        ms2Request.accelerationUnit = AccelerationUnit::MetersPerSecondSquared;
+        const std::vector<uint32_t> detailedMs2 = CaptureSurfacePixels(compositor.Render(ms2Request).main);
+        CHECK_FALSE(RegionsEqual(detailed, detailedMs2, w, 176, 26, 240, 42));
+        CHECK_FALSE(RegionsEqual(detailed, detailedMs2, w, 176, 50, 240, 66));
+        CHECK_FALSE(RegionsEqual(detailed, detailedMs2, w, 176, 78, 240, 95));
+        CHECK(RegionsEqual(detailed, detailedMs2, w, 146, 43, 240, 48));
+        CHECK(RegionsEqual(detailed, detailedMs2, w, 146, 68, 240, 73));
+
+        request.gMeterSeparate = true;
+        const PanelFrames separated = compositor.Render(request);
+        REQUIRE(separated.gCard.Active());
+        REQUIRE(separated.gCard.PanelWidth() == 174);
+        for (int y = 6; y < 94; ++y) {
+            for (int x = 4; x < 170; ++x) {
+                if ((y < 18 || y >= 86) && (x < 18 || x >= 156)) continue;
+                CHECK(WindowPixel(separated.gCard, 14 + x, 14 + y) ==
+                    detailed[static_cast<size_t>(14 + y) * w + (14 + 74 + x)]);
+            }
+        }
+    }
+
+    MainPanelRequest glowReq = request;
+    glowReq.gMeterSeparate = false;
+    glowReq.lightTheme = false;
+    glowReq.glow = GlowLevels{0.0, 0.0, 1.0, 0.0};
+    const PanelFrames lit = compositor.Render(glowReq);
+    const MarginCounts margins = CountMarginPixels(lit.main, 14);
+    CHECK(margins.visible > 0);
+    CHECK(margins.tinted > 0);
+
+    MainPanelRequest shadowReq = request;
+    shadowReq.gMeterSeparate = false;
+    shadowReq.lightTheme = true;
+    const PanelFrames lightShadow = compositor.Render(shadowReq);
+    int shadowWidest = 0;
+    const int shaded = RegionVisiblePixels(lightShadow.main, 0, 14 + 104,
+        lightShadow.main.WindowWidth(), 14 + 104 + 14, shadowWidest);
+    CHECK(shaded > 0);
+    CHECK(shadowWidest < 255);
+}
+
+TEST_CASE("detailed mode blends bidirectional center tick only once") {
+    MainPanelCompositor compositor;
+    auto rgbAt = [](const SurfaceFrame& frame, int x, int y) {
+        const uint32_t p = WindowPixel(frame, 14 + x, 14 + y);
+        return Rgb{static_cast<int>((p >> 16) & 255), static_cast<int>((p >> 8) & 255), static_cast<int>(p & 255)};
+    };
+
+    for (bool light : {false, true}) {
+        for (bool available : {false, true}) {
+            MainPanelRequest request;
+            request.lightTheme = light;
+            request.gMeterDisplayMode = GMeterDisplayMode::Detailed;
+            request.gForce.available = available;
+            request.gForce.bodyG = Vec2{0.0f, 0.0f};
+            const PanelFrames frames = compositor.Render(request);
+            REQUIRE(frames.main.PanelWidth() == 248);
+
+            const Rgb tickColor = light ? Rgb{0, 0, 0} : Rgb{255, 255, 255};
+            const double blend = 0.75 * (light ? 0.35 : 0.45);
+            for (int y : {45, 70}) {
+                const Rgb track = rgbAt(frames.main, 188, y);
+                const Rgb actual = rgbAt(frames.main, 192, y);
+                const Rgb singleBlend = Mix(track, tickColor, blend);
+                const Rgb doubleBlend = Mix(singleBlend, tickColor, blend);
+                CHECK(std::abs(actual.r - singleBlend.r) <= 2);
+                CHECK(std::abs(actual.g - singleBlend.g) <= 2);
+                CHECK(std::abs(actual.b - singleBlend.b) <= 2);
+                CHECK(std::abs(actual.r - doubleBlend.r) >= 20);
+            }
+        }
+    }
+}
+
+TEST_CASE("compact mode renders flush header, unsigned lat lon values, and matches detached g meter card") {
+    MainPanelCompositor compositor;
+    MainPanelRequest request;
+    request.gForce.available = true;
+    request.gForce.bodyG = Vec2{-0.16f, 0.06f};
+    request.gForce.magnitude = 0.17;
+    request.gForce.peak = 0.20;
+    request.gForce.trail = {Vec2{0.0f, 0.0f}, Vec2{-0.16f, 0.06f}};
+
+    for (bool light : {false, true}) {
+        request.lightTheme = light;
+        request.gMeterSeparate = false;
+        request.accelerationUnit = AccelerationUnit::G;
+        request.gMeterDisplayMode = GMeterDisplayMode::Classic;
+        const PanelFrames classicFrame = compositor.Render(request);
+        const int classicW = classicFrame.main.WindowWidth();
+        const std::vector<uint32_t> classic = CaptureSurfacePixels(classicFrame.main);
+
+        request.gMeterDisplayMode = GMeterDisplayMode::Compact;
+        const PanelFrames compactFrame = compositor.Render(request);
+        REQUIRE(compactFrame.main.PanelWidth() == 200);
+        const int w = compactFrame.main.WindowWidth();
+        const std::vector<uint32_t> compact = CaptureSurfacePixels(compactFrame.main);
+
+        for (int y = 32; y <= 90; ++y) {
+            for (int x = 80; x <= 138; ++x) {
+                const int dx = x - 109;
+                const int dy = y - 61;
+                if (dx * dx + dy * dy <= 28 * 28) {
+                    const size_t classicIdx = static_cast<size_t>(14 + y) * classicW + (14 + x);
+                    const size_t compactIdx = static_cast<size_t>(14 + y) * w + (14 + x);
+                    CHECK(compact[compactIdx] == classic[classicIdx]);
+                }
+            }
+        }
+
+        CHECK(RegionHasPixel(compact, w, 145, 40, 188, 60, IsCyanPixel));
+        CHECK(RegionHasPixel(compact, w, 145, 70, 188, 92, IsPurplePixel));
+        CHECK_FALSE(RegionHasPixel(compact, w, 189, 40, 200, 60, IsCyanPixel));
+        CHECK_FALSE(RegionHasPixel(compact, w, 189, 70, 200, 92, IsPurplePixel));
+
+        MainPanelRequest flipped = request;
+        flipped.gForce.bodyG = Vec2{0.16f, -0.06f};
+        flipped.gForce.trail = {Vec2{0.0f, 0.0f}, Vec2{0.16f, -0.06f}};
+        const std::vector<uint32_t> compactFlipped = CaptureSurfacePixels(compositor.Render(flipped).main);
+        CHECK_FALSE(RegionsEqual(compact, compactFlipped, w, 145, 40, 188, 60));
+        CHECK_FALSE(RegionsEqual(compact, compactFlipped, w, 145, 70, 188, 92));
+
+        MainPanelRequest ms2Request = request;
+        ms2Request.accelerationUnit = AccelerationUnit::MetersPerSecondSquared;
+        const std::vector<uint32_t> compactMs2 = CaptureSurfacePixels(compositor.Render(ms2Request).main);
+        CHECK_FALSE(RegionsEqual(compact, compactMs2, w, 130, 6, 188, 24));
+        CHECK_FALSE(RegionsEqual(compact, compactMs2, w, 145, 40, 188, 92));
+
+        request.gMeterSeparate = true;
+        const PanelFrames separated = compositor.Render(request);
+        REQUIRE(separated.gCard.Active());
+        CHECK(separated.gCard.PanelWidth() == 126);
+        for (int y = 6; y < 94; ++y) {
+            for (int x = 4; x < 122; ++x) {
+                if ((y < 18 || y >= 86) && (x < 18 || x >= 108)) continue;
+                CHECK(WindowPixel(separated.gCard, 14 + x, 14 + y) ==
+                    compact[static_cast<size_t>(14 + y) * w + (14 + 74 + x)]);
+            }
+        }
+    }
+}
+
+TEST_CASE("compact mode renders 14.71 m/s2 and all language headers without clipping or overlap") {
+    MainPanelCompositor compositor;
+    MainPanelRequest req;
+    req.gMeterDisplayMode = GMeterDisplayMode::Compact;
+    req.accelerationUnit = AccelerationUnit::MetersPerSecondSquared;
+    req.gForce.available = true;
+    req.gForce.bodyG = Vec2{-1.5f, 1.5f};
+    req.gForce.magnitude = 2.12;
+    req.gForce.peak = 1.5;
+    req.gForce.trail = {Vec2{0.0f, 0.0f}, Vec2{-1.5f, 1.5f}};
+
+    for (bool light : {false, true}) {
+        req.lightTheme = light;
+        for (int lang = 0; lang < kLanguageCount; ++lang) {
+            req.language = lang;
+            const PanelFrames frame = compositor.Render(req);
+            const int w = frame.main.WindowWidth();
+            const std::vector<uint32_t> pixels = CaptureSurfacePixels(frame.main);
+
+            auto colHasInk = [&](int x) {
+                for (int y = 8; y < 22; ++y) {
+                    const uint32_t p = pixels[static_cast<size_t>(14 + y) * w + (14 + x)];
+                    const int r = static_cast<int>((p >> 16) & 255);
+                    const int g = static_cast<int>((p >> 8) & 255);
+                    const int b = static_cast<int>(p & 255);
+                    if (light ? (std::min({r, g, b}) < 225) : (std::max({r, g, b}) > 75)) return true;
+                }
+                return false;
+            };
+
+            int bestGapLen = 0;
+            int bestGapStart = 0;
+            int curGapLen = 0;
+            int curGapStart = 78;
+            for (int x = 78; x < 188; ++x) {
+                if (!colHasInk(x)) {
+                    if (curGapLen == 0) curGapStart = x;
+                    ++curGapLen;
+                    if (curGapLen > bestGapLen) {
+                        bestGapLen = curGapLen;
+                        bestGapStart = curGapStart;
+                    }
+                } else {
+                    curGapLen = 0;
+                }
+            }
+            bool hasLeftInk = false;
+            for (int x = 78; x < bestGapStart; ++x)
+                if (colHasInk(x)) hasLeftInk = true;
+            bool hasRightInk = false;
+            for (int x = bestGapStart + bestGapLen; x < 188; ++x)
+                if (colHasInk(x)) hasRightInk = true;
+            CHECK(bestGapLen >= 4);
+            CHECK(hasLeftInk);
+            CHECK(hasRightInk);
+            CHECK(bestGapStart >= 100);
+            CHECK(bestGapStart + bestGapLen <= 156);
+
+            if (lang == 2) {
+                CHECK(RegionHasPixel(pixels, w, 145, 40, 188, 59, IsCyanPixel));
+                CHECK_FALSE(RegionHasPixel(pixels, w, 140, 40, 145, 59, IsCyanPixel));
+                CHECK(RegionHasPixel(pixels, w, 145, 72, 188, 91, IsPurplePixel));
+                CHECK_FALSE(RegionHasPixel(pixels, w, 140, 72, 145, 91, IsPurplePixel));
+            }
+        }
+    }
+}
+
+TEST_CASE("settings preview reflects theme, visibility, separation, display mode, and units") {
+    const Palette savedPal = g_pal;
+    const bool savedShowGMeter = g_showGMeter;
+    const bool savedSeparate = g_gmeterSeparate;
+    const GMeterDisplayMode savedMode = g_gmeterDisplayMode;
+    const bool savedUseMph = g_useMph;
+    const AccelerationUnit savedAccelerationUnit = g_accelerationUnit;
+    const int savedLanguage = g_language;
+    const UiText* savedTxt = g_txt;
+    const int savedOpen = g_menuOpen;
+    const int savedHot = g_menuHot;
+
+    CreateFonts();
+    g_menuOpen = -1;
+    g_menuHot = kHitNone;
+    g_language = 0;
+    g_txt = &kTexts[0];
+
+    TelemetrySnapshot snapshot;
+    snapshot.speedLimitMps = 25.0f;
+
+    auto capturePreview = [&]() {
+        RenderMenu(snapshot);
+        REQUIRE(g_menuCanvas.pixels != nullptr);
+        std::vector<uint32_t> out;
+        out.reserve(static_cast<size_t>(kMenuColumnWidth) * (kMenuTileBottom - kMenuTileTop));
+        for (int y = kMenuTileTop + 2; y < kMenuTileBottom - 2; ++y) {
+            for (int x = kMenuRightX + 2; x < kMenuRightX + kMenuColumnWidth - 2; ++x) {
+                out.push_back(g_menuCanvas.pixels[static_cast<size_t>(y) * kOpacityMenuWidth + x]);
+            }
+        }
+        return out;
+    };
+
+    g_pal = kDarkPalette;
+    g_showGMeter = true;
+    g_gmeterSeparate = false;
+    g_gmeterDisplayMode = GMeterDisplayMode::Classic;
+    g_useMph = false;
+    g_accelerationUnit = AccelerationUnit::G;
+    const std::vector<uint32_t> base = capturePreview();
+
+    g_pal = kLightPalette;
+    const std::vector<uint32_t> light = capturePreview();
+    CHECK(light != base);
+
+    g_pal = kDarkPalette;
+    g_gmeterDisplayMode = GMeterDisplayMode::Compact;
+    const std::vector<uint32_t> compact = capturePreview();
+    CHECK(compact != base);
+
+    g_gmeterDisplayMode = GMeterDisplayMode::Detailed;
+    const std::vector<uint32_t> detailed = capturePreview();
+    CHECK(detailed != compact);
+    CHECK(detailed != base);
+
+    bool previewHasCyan = false;
+    bool previewHasPurple = false;
+    for (uint32_t p : detailed) {
+        if (IsCyanPixel(p)) previewHasCyan = true;
+        if (IsPurplePixel(p)) previewHasPurple = true;
+    }
+    CHECK(previewHasCyan);
+    CHECK(previewHasPurple);
+
+    g_gmeterSeparate = true;
+    const std::vector<uint32_t> detailedSeparated = capturePreview();
+    CHECK(detailedSeparated != detailed);
+
+    g_pal = kLightPalette;
+    const std::vector<uint32_t> detailedLightSeparated = capturePreview();
+    CHECK(detailedLightSeparated != detailedSeparated);
+
+    g_pal = kDarkPalette;
+    g_gmeterSeparate = false;
+    g_gmeterDisplayMode = GMeterDisplayMode::Compact;
+    g_accelerationUnit = AccelerationUnit::MetersPerSecondSquared;
+    const std::vector<uint32_t> ms2 = capturePreview();
+    CHECK(ms2 != compact);
+
+    g_useMph = true;
+    const std::vector<uint32_t> mph = capturePreview();
+    CHECK(mph != ms2);
+
+    g_gmeterSeparate = true;
+    const std::vector<uint32_t> separated = capturePreview();
+    CHECK(separated != mph);
+
+    g_showGMeter = false;
+    const std::vector<uint32_t> hidden = capturePreview();
+    CHECK(hidden != separated);
+
+    DestroyCanvas(g_menuCanvas);
+    DestroyFonts();
+
+    g_pal = savedPal;
+    g_showGMeter = savedShowGMeter;
+    g_gmeterSeparate = savedSeparate;
+    g_gmeterDisplayMode = savedMode;
+    g_useMph = savedUseMph;
+    g_accelerationUnit = savedAccelerationUnit;
+    g_language = savedLanguage;
+    g_txt = savedTxt;
+    g_menuOpen = savedOpen;
+    g_menuHot = savedHot;
+}
+
 TEST_CASE("acceleration unit preference round-trips and defaults to g") {
     wchar_t tempDir[MAX_PATH]{};
     REQUIRE(GetTempPathW(MAX_PATH, tempDir) > 0);
@@ -1645,8 +2214,31 @@ TEST_CASE("acceleration unit preference round-trips and defaults to g") {
     DeleteFileW(iniPath.c_str());
 }
 
+TEST_CASE("g meter display mode preference round-trips and defaults to classic") {
+    wchar_t tempDir[MAX_PATH]{};
+    REQUIRE(GetTempPathW(MAX_PATH, tempDir) > 0);
+    const std::wstring iniPath = std::wstring(tempDir) + L"HaulETA_test_gmeter_display.ini";
+    DeleteFileW(iniPath.c_str());
+
+    CHECK(LoadGMeterDisplayModeFrom(iniPath.c_str()) == GMeterDisplayMode::Classic);
+
+    WritePrivateProfileStringW(L"layout", L"gmeter_display", L"unknown", iniPath.c_str());
+    CHECK(LoadGMeterDisplayModeFrom(iniPath.c_str()) == GMeterDisplayMode::Classic);
+
+    SaveGMeterDisplayModeTo(iniPath.c_str(), GMeterDisplayMode::Compact);
+    CHECK(LoadGMeterDisplayModeFrom(iniPath.c_str()) == GMeterDisplayMode::Compact);
+
+    SaveGMeterDisplayModeTo(iniPath.c_str(), GMeterDisplayMode::Detailed);
+    CHECK(LoadGMeterDisplayModeFrom(iniPath.c_str()) == GMeterDisplayMode::Detailed);
+
+    SaveGMeterDisplayModeTo(iniPath.c_str(), GMeterDisplayMode::Classic);
+    CHECK(LoadGMeterDisplayModeFrom(iniPath.c_str()) == GMeterDisplayMode::Classic);
+
+    DeleteFileW(iniPath.c_str());
+}
+
 TEST_CASE("acceleration unit menu field exposes two options in every language") {
-    CHECK(kFieldCount == 4);
+    CHECK(kFieldCount == 5);
     CHECK(MenuOptionCount(kFieldAccelerationUnits) == 2);
 
     const UiText* savedTxt = g_txt;
@@ -1671,4 +2263,125 @@ TEST_CASE("acceleration unit menu field exposes two options in every language") 
 
     g_txt = savedTxt;
     g_accelerationUnit = savedAccelerationUnit;
+}
+
+TEST_CASE("g meter display menu field exposes three options in every language and disables when hidden") {
+    CHECK(MenuOptionCount(kFieldGMeterDisplay) == 3);
+
+    const UiText* savedTxt = g_txt;
+    const GMeterDisplayMode savedMode = g_gmeterDisplayMode;
+    const bool savedShowGMeter = g_showGMeter;
+    const int savedOpen = g_menuOpen;
+
+    for (int i = 0; i < kLanguageCount; ++i) {
+        g_txt = &kTexts[i];
+        CHECK(MenuFieldLabel(kFieldGMeterDisplay) != nullptr);
+        CHECK(std::wstring(MenuFieldLabel(kFieldGMeterDisplay)).size() > 0);
+        const std::wstring opt0 = MenuOptionText(kFieldGMeterDisplay, 0);
+        const std::wstring opt1 = MenuOptionText(kFieldGMeterDisplay, 1);
+        const std::wstring opt2 = MenuOptionText(kFieldGMeterDisplay, 2);
+        CHECK(opt0.size() > 0);
+        CHECK(opt1.size() > 0);
+        CHECK(opt2.size() > 0);
+        CHECK(opt0 != opt1);
+        CHECK(opt1 != opt2);
+        CHECK(opt0 != opt2);
+    }
+
+    g_gmeterDisplayMode = GMeterDisplayMode::Classic;
+    CHECK(MenuSelected(kFieldGMeterDisplay) == 0);
+    g_gmeterDisplayMode = GMeterDisplayMode::Compact;
+    CHECK(MenuSelected(kFieldGMeterDisplay) == 1);
+    g_gmeterDisplayMode = GMeterDisplayMode::Detailed;
+    CHECK(MenuSelected(kFieldGMeterDisplay) == 2);
+
+    const RECT showRect = MenuCheckRect(kCheckShowG);
+    const RECT fieldRect = MenuFieldRect(kFieldGMeterDisplay);
+    const RECT separateRect = MenuCheckRect(kCheckSeparateG);
+    CHECK(fieldRect.left == kMenuRightX);
+    CHECK(fieldRect.top > showRect.bottom);
+    CHECK(fieldRect.bottom < separateRect.top);
+
+    const int cx = (fieldRect.left + fieldRect.right) / 2;
+    const int cy = (fieldRect.top + fieldRect.bottom) / 2;
+
+    g_menuOpen = -1;
+    g_showGMeter = true;
+    CHECK(MenuFieldEnabled(kFieldGMeterDisplay));
+    CHECK(MenuHitTest(cx, cy) == kHitField + kFieldGMeterDisplay);
+
+    g_showGMeter = false;
+    CHECK_FALSE(MenuFieldEnabled(kFieldGMeterDisplay));
+    CHECK(MenuHitTest(cx, cy) == kHitNone);
+
+    const RECT optRect = MenuOptionRect(kFieldGMeterDisplay, 0);
+    g_menuOpen = kFieldGMeterDisplay;
+    CHECK(MenuHitTest((optRect.left + optRect.right) / 2, (optRect.top + optRect.bottom) / 2) == kHitNone);
+
+    g_txt = savedTxt;
+    g_gmeterDisplayMode = savedMode;
+    g_showGMeter = savedShowGMeter;
+    g_menuOpen = savedOpen;
+}
+
+TEST_CASE("combined main panel has no vertical divider while preserving the g meter card") {
+    MainPanelCompositor compositor;
+    MainPanelRequest request;
+    request.gForce.available = true;
+    request.gForce.bodyG = Vec2{-0.2f, 0.15f};
+    request.gForce.magnitude = 0.25;
+    request.gForce.peak = 0.35;
+    request.gForce.trail = {Vec2{0.0f, 0.0f}, Vec2{-0.2f, 0.15f}};
+
+    for (bool light : {false, true}) {
+        request.lightTheme = light;
+        request.gMeterSeparate = false;
+        const PanelFrames combined = compositor.Render(request);
+        REQUIRE(combined.main.Active());
+        const int combinedWindowWidth = combined.main.WindowWidth();
+        const std::vector<uint32_t> combinedPixels(combined.main.Pixels(),
+            combined.main.Pixels() + static_cast<size_t>(combinedWindowWidth) * combined.main.WindowHeight());
+        auto combinedPixel = [&](int x, int y) {
+            return combinedPixels[static_cast<size_t>(y) * combinedWindowWidth + x];
+        };
+
+        for (int y = 12; y < 92; ++y) {
+            const uint32_t left = combinedPixel(14 + 71, 14 + y);
+            const uint32_t divider = combinedPixel(14 + 72, 14 + y);
+            if (light) {
+                CHECK(divider == left);
+            } else {
+                for (int shift : {16, 8, 0}) {
+                    const int leftCh = static_cast<int>((left >> shift) & 255);
+                    const int divCh = static_cast<int>((divider >> shift) & 255);
+                    CHECK(divCh >= leftCh);
+                    CHECK(divCh <= leftCh + 1);
+                }
+            }
+        }
+        for (int y = 12; y < 26; ++y) {
+            const uint32_t left = combinedPixel(14 + 71, 14 + y);
+            const uint32_t highlight = combinedPixel(14 + 73, 14 + y);
+            if (light) {
+                CHECK(highlight == left);
+            } else {
+                for (int shift : {16, 8, 0}) {
+                    const int leftCh = static_cast<int>((left >> shift) & 255);
+                    const int hiCh = static_cast<int>((highlight >> shift) & 255);
+                    CHECK(hiCh >= leftCh);
+                    CHECK(hiCh <= leftCh + 1);
+                }
+            }
+        }
+
+        request.gMeterSeparate = true;
+        const PanelFrames separated = compositor.Render(request);
+        REQUIRE(separated.gCard.Active());
+        for (int y = 20; y < 84; ++y) {
+            for (int x = 4; x < 108; ++x) {
+                CHECK(WindowPixel(separated.gCard, 14 + x, 14 + y) ==
+                    combinedPixel(14 + 74 + x, 14 + y));
+            }
+        }
+    }
 }
