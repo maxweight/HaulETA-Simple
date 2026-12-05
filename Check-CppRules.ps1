@@ -80,18 +80,21 @@ function Get-CppFunctionBodies {
     for ($index = 0; $index -lt $starts.Count; $index++) {
         $lineStart = $starts[$index]
         if ($lineStart -ge $n) { continue }
-        $first = $Text[$lineStart]
-        if (-not ([char]::IsLetter($first) -or $first -ceq '_')) { continue }
+        $first = $lineStart
+        while ($first -lt $n -and ($Text[$first] -ceq ' ' -or $Text[$first] -ceq "`t")) { $first++ }
+        if ($first -ge $n) { continue }
+        $lead = $Text[$first]
+        if (-not ([char]::IsLetter($lead) -or $lead -ceq '_')) { continue }
         if ($index + 1 -lt $starts.Count) { $lineEnd = $starts[$index + 1] } else { $lineEnd = $n }
-        $open = $Text.IndexOf('(', $lineStart)
+        $open = $Text.IndexOf('(', $first)
         if ($open -lt 0 -or $open -ge $lineEnd) { continue }
 
         $nameEnd = $open
-        while ($nameEnd -gt $lineStart -and ($Text[$nameEnd - 1] -ceq ' ' -or $Text[$nameEnd - 1] -ceq "`t")) {
+        while ($nameEnd -gt $first -and ($Text[$nameEnd - 1] -ceq ' ' -or $Text[$nameEnd - 1] -ceq "`t")) {
             $nameEnd--
         }
         $nameStart = $nameEnd
-        while ($nameStart -gt $lineStart -and (
+        while ($nameStart -gt $first -and (
                 [char]::IsLetterOrDigit($Text[$nameStart - 1]) -or $Text[$nameStart - 1] -ceq '_')) {
             $nameStart--
         }
