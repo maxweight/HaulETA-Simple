@@ -8,4 +8,4 @@ foreach ($asset in 'carbon_788x104.bmp', 'diffuser_816x132.bmp', 'metal_62x62.bm
 
 $output = Join-Path $root 'build\HaulETA.dll'
 Invoke-MsvcBuild -Sources (Join-Path $root 'src\Telemetry.cpp'), (Join-Path $root 'src\Settings.cpp'), (Join-Path $root 'src\Overlay.cpp'), (Join-Path $root 'src\PanelCompositor.cpp'), (Join-Path $root 'src\SettingsMenu.cpp'), (Join-Path $root 'HaulETA.cpp') -Output $output -Ruleset (Join-Path $root 'rulesets\HaulETA.ruleset') -Dll -IncludeResource -Implib (Join-Path $root 'build\HaulETA.lib')
-Write-Host "Built HaulETA Simple v0.2.0-beta.1: $output"
+Write-Host "Built HaulETA Simple v0.2.0: $output"
