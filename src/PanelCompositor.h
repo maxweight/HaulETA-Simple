@@ -12,38 +12,6 @@
 #include "Overlay.h"
 #include "Settings.h"
 
-constexpr double kPanelRadius = 18.0;
-
-constexpr int kSpeedSignX = 12;
-constexpr int kSpeedSignY = 16;
-constexpr int kSpeedSignSize = 48;
-
-constexpr int kGBezelRadius = 31;
-constexpr double kGFaceRadius = 28.0;
-constexpr int kGCenterX = kSpeedColumnWidth + 6 + kGBezelRadius;
-constexpr int kGCenterY = 61;
-constexpr int kGTextLeft = kGCenterX + kGBezelRadius + 3;
-constexpr int kCompactTextLeft = kGCenterX + kGBezelRadius + 5;
-constexpr int kCompactLeftPad = 4;
-constexpr int kCompactRightPad = 12;
-constexpr int kDetailedTextLeft = kGCenterX + kGBezelRadius + 6;
-constexpr double kGFullScale = 0.5;
-constexpr double kGComfortGood = 0.15;
-constexpr double kGComfortCaution = 0.30;
-constexpr int kGTrailLength = 24;
-
-constexpr int kCarbonTextureId = 101;
-constexpr int kDiffuserTextureId = 104;
-constexpr int kMetalGMeterTextureId = 105;
-constexpr int kPaperTextureId = 106;
-
-constexpr Rgb kGood{88, 214, 140};
-constexpr Rgb kCaution{255, 184, 64};
-constexpr Rgb kWarning{255, 84, 84};
-
-constexpr Rgb kLightFaceTop{250, 250, 253};
-constexpr Rgb kLightFaceBottom{234, 233, 243};
-
 class Canvas {
 public:
     Canvas() = default;
@@ -219,19 +187,9 @@ double SdSegment(double px, double py, double ax, double ay, double bx, double b
 
 Rgb Mix(Rgb a, Rgb b, double t);
 
-constexpr Rgb Scale(Rgb c, double factor) {
-    return {std::clamp(static_cast<int>(c.r * factor), 0, 255),
-        std::clamp(static_cast<int>(c.g * factor), 0, 255),
-        std::clamp(static_cast<int>(c.b * factor), 0, 255)};
-}
-
 COLORREF Ref(Rgb c);
 
 void DrawTextIn(HDC dc, HFONT font, COLORREF color, const wchar_t* text, RECT rect, UINT format);
-
-void DrawHeading(HDC dc, HFONT font, Rgb color, const wchar_t* text, RECT rect, UINT format);
-
-bool FontInstalled(const wchar_t* face);
 
 HFONT MakeFont(int height, bool semibold);
 

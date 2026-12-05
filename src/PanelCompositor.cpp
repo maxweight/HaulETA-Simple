@@ -9,6 +9,66 @@
 
 namespace {
 
+constexpr double kPanelRadius = 18.0;
+
+constexpr int kSpeedSignX = 12;
+constexpr int kSpeedSignY = 16;
+constexpr int kSpeedSignSize = 48;
+
+constexpr int kGBezelRadius = 31;
+constexpr double kGFaceRadius = 28.0;
+constexpr int kGCenterX = kSpeedColumnWidth + 6 + kGBezelRadius;
+constexpr int kGCenterY = 61;
+constexpr int kGTextLeft = kGCenterX + kGBezelRadius + 3;
+constexpr int kCompactTextLeft = kGCenterX + kGBezelRadius + 5;
+constexpr int kCompactLeftPad = 4;
+constexpr int kCompactRightPad = 12;
+constexpr int kDetailedTextLeft = kGCenterX + kGBezelRadius + 6;
+constexpr double kGFullScale = 0.5;
+constexpr double kGComfortGood = 0.15;
+constexpr double kGComfortCaution = 0.30;
+constexpr int kGTrailLength = 24;
+
+constexpr int kCarbonTextureId = 101;
+constexpr int kDiffuserTextureId = 104;
+constexpr int kMetalGMeterTextureId = 105;
+constexpr int kPaperTextureId = 106;
+
+constexpr Rgb kGood{88, 214, 140};
+constexpr Rgb kCaution{255, 184, 64};
+constexpr Rgb kWarning{255, 84, 84};
+
+constexpr Rgb kLightFaceTop{250, 250, 253};
+constexpr Rgb kLightFaceBottom{234, 233, 243};
+
+constexpr Rgb Scale(Rgb c, double factor) {
+    return {std::clamp(static_cast<int>(c.r * factor), 0, 255),
+        std::clamp(static_cast<int>(c.g * factor), 0, 255),
+        std::clamp(static_cast<int>(c.b * factor), 0, 255)};
+}
+
+void DrawHeading(HDC dc, HFONT font, Rgb color, const wchar_t* text, RECT rect, UINT format) {
+    const int previous = SetTextCharacterExtra(dc, 1);
+    DrawTextIn(dc, font, Ref(color), text, rect, format | DT_END_ELLIPSIS);
+    SetTextCharacterExtra(dc, previous);
+}
+
+bool FontInstalled(const wchar_t* face) {
+    LOGFONTW query{};
+    query.lfCharSet = DEFAULT_CHARSET;
+    wcsncpy_s(query.lfFaceName, face, _TRUNCATE);
+    bool found = false;
+    HDC screen = GetDC(nullptr);
+    if (!screen) return false;
+    EnumFontFamiliesExW(screen, &query,
+        [](const LOGFONTW*, const TEXTMETRICW*, DWORD, LPARAM found) -> int {
+            *reinterpret_cast<bool*>(found) = true;
+            return 0;
+        }, reinterpret_cast<LPARAM>(&found), 0);
+    ReleaseDC(nullptr, screen);
+    return found;
+}
+
 constexpr Rgb kGlowHalo{255, 166, 34};
 constexpr Rgb kGlowRim{255, 190, 72};
 constexpr Rgb kLightWhiteHalo{226, 236, 255};
@@ -632,28 +692,6 @@ void DrawTextIn(HDC dc, HFONT font, COLORREF color, const wchar_t* text, RECT re
     SetTextColor(dc, color);
     DrawTextW(dc, text, -1, &rect, format | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
     SelectObject(dc, oldFont);
-}
-
-void DrawHeading(HDC dc, HFONT font, Rgb color, const wchar_t* text, RECT rect, UINT format) {
-    const int previous = SetTextCharacterExtra(dc, 1);
-    DrawTextIn(dc, font, Ref(color), text, rect, format | DT_END_ELLIPSIS);
-    SetTextCharacterExtra(dc, previous);
-}
-
-bool FontInstalled(const wchar_t* face) {
-    LOGFONTW query{};
-    query.lfCharSet = DEFAULT_CHARSET;
-    wcsncpy_s(query.lfFaceName, face, _TRUNCATE);
-    bool found = false;
-    HDC screen = GetDC(nullptr);
-    if (!screen) return false;
-    EnumFontFamiliesExW(screen, &query,
-        [](const LOGFONTW*, const TEXTMETRICW*, DWORD, LPARAM found) -> int {
-            *reinterpret_cast<bool*>(found) = true;
-            return 0;
-        }, reinterpret_cast<LPARAM>(&found), 0);
-    ReleaseDC(nullptr, screen);
-    return found;
 }
 
 HFONT MakeFont(int height, bool semibold) {

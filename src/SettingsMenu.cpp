@@ -8,6 +8,26 @@
 
 namespace {
 
+constexpr Rgb kMenuGround{20, 20, 20};
+constexpr Rgb kMenuField{14, 14, 14};
+constexpr Rgb kMenuLine{42, 42, 42};
+constexpr Rgb kMenuBorder{58, 58, 58};
+constexpr Rgb kMenuHover{34, 34, 34};
+constexpr Rgb kMenuYellow{255, 212, 0};
+constexpr Rgb kMenuYellowHot{255, 226, 77};
+constexpr Rgb kMenuText{242, 242, 242};
+constexpr Rgb kMenuMuted{163, 163, 163};
+constexpr Rgb kMenuInk{10, 10, 10};
+
+constexpr int kMenuOptionStep = 42;
+constexpr int kFieldCount = 5;
+constexpr int kMenuShowLabelY = 88;
+
+constexpr int kHitNone = -1, kHitClose = 0, kHitSlider = 1, kHitDone = 2, kHitList = 3;
+constexpr int kHitField = 10, kHitCheck = 20, kHitOption = 100;
+
+constexpr RECT MenuBadgeRect() { return {kOpacityMenuWidth - 76 - 96, 24, kOpacityMenuWidth - 76, 48}; }
+
 bool InRect(const RECT& r, int x, int y) { return x >= r.left && x < r.right && y >= r.top && y < r.bottom; }
 
 const wchar_t* ThemeOptionText(const UiText& text, int i) { return i ? text.themeLight : text.themeDark; }
@@ -127,6 +147,43 @@ std::wstring MenuUpper(const wchar_t* locale, const wchar_t* text) {
     return out;
 }
 
+void MenuFill(PixelTarget target, double l, double t, double r, double b, double radius, Rgb c, double alpha = 1.0) {
+    FillShape(target, l - 1, t - 1, r + 1, b + 1,
+        [=](double px, double py) { return SdRoundRect(px, py, l, t, r, b, radius); }, Solid(c), alpha);
+}
+
+void MenuFill(PixelTarget target, const RECT& r, double radius, Rgb c) {
+    MenuFill(target, r.left, r.top, r.right, r.bottom, radius, c);
+}
+
+void MenuBox(PixelTarget target, const RECT& r, double radius, Rgb border, Rgb fill) {
+    MenuFill(target, r, radius, border);
+    MenuFill(target, r.left + 1.0, r.top + 1.0, r.right - 1.0, r.bottom - 1.0, radius - 1.0, fill);
+}
+
+void MenuStroke(PixelTarget target, double ax, double ay, double bx, double by, double width, Rgb c) {
+    FillShape(target, std::min(ax, bx) - width, std::min(ay, by) - width, std::max(ax, bx) + width, std::max(ay, by) + width,
+        [=](double px, double py) { return SdSegment(px, py, ax, ay, bx, by, width / 2.0); }, Solid(c));
+}
+
+void MenuChevron(PixelTarget target, double cx, double cy, bool up, Rgb c) {
+    const double d = up ? -2.5 : 2.5;
+    MenuStroke(target, cx - 5, cy - d, cx, cy + d, 2.0, c);
+    MenuStroke(target, cx, cy + d, cx + 5, cy - d, 2.0, c);
+}
+
+void MenuTick(PixelTarget target, double x, double y, double size, Rgb c) {
+    MenuStroke(target, x, y + 0.52 * size, x + 0.38 * size, y + 0.88 * size, 2.2, c);
+    MenuStroke(target, x + 0.38 * size, y + 0.88 * size, x + size, y + 0.12 * size, 2.2, c);
+}
+
+void MenuLabel(HDC dc, const Fonts& fonts, const wchar_t* locale, const wchar_t* text, RECT r,
+    Rgb color = kMenuMuted) {
+    const int previous = SetTextCharacterExtra(dc, 1);
+    DrawTextIn(dc, fonts.menuSmall, Ref(color), MenuUpper(locale, text).c_str(), r, DT_LEFT | DT_END_ELLIPSIS);
+    SetTextCharacterExtra(dc, previous);
+}
+
 }
 
 void Fonts::Create() {
@@ -162,37 +219,6 @@ RECT MenuOptionRect(int f, int i) {
     return {list.left + 6, top, list.right - 6, top + kMenuOptionStep - 2};
 }
 
-void MenuFill(PixelTarget target, double l, double t, double r, double b, double radius, Rgb c, double alpha) {
-    FillShape(target, l - 1, t - 1, r + 1, b + 1,
-        [=](double px, double py) { return SdRoundRect(px, py, l, t, r, b, radius); }, Solid(c), alpha);
-}
-void MenuFill(PixelTarget target, const RECT& r, double radius, Rgb c) {
-    MenuFill(target, r.left, r.top, r.right, r.bottom, radius, c);
-}
-void MenuBox(PixelTarget target, const RECT& r, double radius, Rgb border, Rgb fill) {
-    MenuFill(target, r, radius, border);
-    MenuFill(target, r.left + 1.0, r.top + 1.0, r.right - 1.0, r.bottom - 1.0, radius - 1.0, fill);
-}
-void MenuStroke(PixelTarget target, double ax, double ay, double bx, double by, double width, Rgb c) {
-    FillShape(target, std::min(ax, bx) - width, std::min(ay, by) - width, std::max(ax, bx) + width, std::max(ay, by) + width,
-        [=](double px, double py) { return SdSegment(px, py, ax, ay, bx, by, width / 2.0); }, Solid(c));
-}
-void MenuChevron(PixelTarget target, double cx, double cy, bool up, Rgb c) {
-    const double d = up ? -2.5 : 2.5;
-    MenuStroke(target, cx - 5, cy - d, cx, cy + d, 2.0, c);
-    MenuStroke(target, cx, cy + d, cx + 5, cy - d, 2.0, c);
-}
-void MenuTick(PixelTarget target, double x, double y, double size, Rgb c) {
-    MenuStroke(target, x, y + 0.52 * size, x + 0.38 * size, y + 0.88 * size, 2.2, c);
-    MenuStroke(target, x + 0.38 * size, y + 0.88 * size, x + size, y + 0.12 * size, 2.2, c);
-}
-void MenuLabel(HDC dc, const Fonts& fonts, const wchar_t* locale, const wchar_t* text, RECT r,
-    Rgb color) {
-    const int previous = SetTextCharacterExtra(dc, 1);
-    DrawTextIn(dc, fonts.menuSmall, Ref(color), MenuUpper(locale, text).c_str(), r, DT_LEFT | DT_END_ELLIPSIS);
-    SetTextCharacterExtra(dc, previous);
-}
-
 GForceReading DemoGForceReading() {
     GForceReading demo;
     demo.available = true;
@@ -201,6 +227,10 @@ GForceReading DemoGForceReading() {
     demo.peak = 0.20;
     demo.trail = {Vec2{0.0f, 0.0f}, Vec2{-0.06f, 0.02f}, Vec2{-0.11f, 0.04f}, Vec2{-0.16f, 0.06f}};
     return demo;
+}
+
+SettingsMenu::SettingsMenu(HINSTANCE module) : previewCompositor(module), openField(kHitNone), hotTarget(kHitNone) {
+    fonts.Create();
 }
 
 void SettingsMenu::ResetForOpen() {
