@@ -13,6 +13,8 @@ $outDir = Join-Path $root 'build'
 New-Item -ItemType Directory -Path $outDir -Force | Out-Null
 & (Join-Path $root 'Check-Comments.ps1')
 if ($LASTEXITCODE -ne 0) { throw 'Comments found in the sources.' }
+& (Join-Path $root 'Check-CppRules.ps1')
+if ($LASTEXITCODE -ne 0) { throw 'Banned constructs found in the C++ sources.' }
 $source = Join-Path $root 'HaulETA.cpp'
 $resourceScript = Join-Path $root 'HaulETA.rc'
 $resource = Join-Path $outDir 'HaulETA.res'

@@ -115,7 +115,7 @@ Requirements: **Visual Studio** with the *Desktop development with C++* workload
 .\Build.ps1
 ```
 
-The output is `build\HaulETA.dll`. `Build.ps1` validates source files with `Check-Comments.ps1` and compiles the textures in `assets\` into the DLL as resources.
+The output is `build\HaulETA.dll`. `Build.ps1` validates source files with `Check-Comments.ps1` and `Check-CppRules.ps1` and compiles the textures in `assets\` into the DLL as resources.
 
 Run the unit tests with:
 
@@ -153,11 +153,18 @@ Thirteen Core Check rules are excluded, each because its suggested fix is struct
 The tests rule set additionally excludes `C26426` (global initializer): doctest's `TEST_CASE` macro registers a global object per test, and the analyzer attributes the third-party expansion to the invoking test file. The plugin build and the documentation renderer keep that rule enabled.
 Native buffer-overrun and null-pointer checks (`C6001`, `C6385`, `C6386`) remain enabled through `NativeRecommendedRules`.
 
+### Restricted C++ source rules
+
+`Check-CppRules.ps1` is a lexical gate that scans project C++ sources with comments and literals stripped, so keywords inside comments, string literals and raw-string literals never match. The gate rejects `new`, `delete` (other than `= delete`), `malloc`, `calloc`, `realloc`, `free`, `goto`, `using namespace`, `try`, `catch`, `throw`, `dynamic_cast` and `typeid`; it permits only seven preprocessor directives (`WIN32_LEAN_AND_MEAN`, `NOMINMAX`, the two SCS telemetry declaration renames with their `#undef` lines, and `DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN`) and restricts `reinterpret_cast` to the Win32/SCS boundary functions `FontInstalled`, `FindGameWindowCallback` and `FindGameWindow`, listed in `$castAllowList` inside the gate. Findings print as `<path>:<line>: <message>` and exit 1. `Build.ps1`, `Test.ps1` and `Render-Docs.ps1` run the gate and `Check-Comments.ps1` before compiling and fail immediately on any finding; `Test.ps1` also runs `tests\CppRules.Tests.ps1`. Both checkers walk the repository recursively and skip `thirdparty\` and `build\`.
+
 | Path | Content |
 |---|---|
 | `HaulETA.cpp` | Plugin source |
 | `HaulETA.rc` | Texture resources |
-| `tests\` | Doctest suite |
+| `Check-Comments.ps1` | Comment gate for project `.cpp`, `.h`, `.rc` and `.ps1` files |
+| `Check-CppRules.ps1` | Lexical C++ rule gate and macro whitelist |
+| `Scan-CppSource.ps1` | Shared comment and literal scanner, path and file enumeration helpers |
+| `tests\` | Doctest suite and the `CppRules.Tests.ps1` gate harness |
 | `tools\` | Off-screen screenshot renderer (`Render-Docs.cpp`) |
 | `assets\` | Pre-sized texture bitmaps |
 | `textures_src\` | Source texture maps |

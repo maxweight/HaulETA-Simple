@@ -11,9 +11,10 @@ $vcvars = Join-Path $vs 'VC\Auxiliary\Build\vcvars64.bat'
 if (-not (Test-Path -LiteralPath $vcvars)) { throw 'The Visual C++ x64 build tools are missing. Install the Desktop development with C++ workload.' }
 
 $toolSource = Join-Path $root 'tools\Render-Docs.cpp'
-$renderScript = $MyInvocation.MyCommand.Path
-& (Join-Path $root 'Check-Comments.ps1') $toolSource $renderScript
-if ($LASTEXITCODE -ne 0) { throw 'Comments found in the render sources.' }
+& (Join-Path $root 'Check-Comments.ps1')
+if ($LASTEXITCODE -ne 0) { throw 'Comments found in the sources.' }
+& (Join-Path $root 'Check-CppRules.ps1')
+if ($LASTEXITCODE -ne 0) { throw 'Banned constructs found in the C++ sources.' }
 
 $outDir = Join-Path $root 'build'
 New-Item -ItemType Directory -Path $outDir -Force | Out-Null
