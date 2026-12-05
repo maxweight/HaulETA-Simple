@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<RuleSet Name="HaulETA Strict Analysis" Description="Native recommended rules plus C++ Core Check, with the GSL-idiom and noexcept families excluded." ToolsVersion="15.0">
+  <Include Path="%VCToolsInstallDir%CodeAnalysis\Rulesets\NativeRecommendedRules.ruleset" Action="Default" />
+  <Include Path="%VCToolsInstallDir%CodeAnalysis\Rulesets\CppCoreCheckRules.ruleset" Action="Default" />
+  <Rules AnalyzerId="Microsoft.Analyzers.NativeCodeAnalysis" RuleNamespace="Microsoft.Rules.Native">
+    <Rule Id="C26429" Action="None" />
+    <Rule Id="C26430" Action="None" />
+    <Rule Id="C26440" Action="None" />
+    <Rule Id="C26446" Action="None" />
+    <Rule Id="C26447" Action="None" />
+    <Rule Id="C26455" Action="None" />
+    <Rule Id="C26459" Action="None" />
+    <Rule Id="C26472" Action="None" />
+    <Rule Id="C26481" Action="None" />
+    <Rule Id="C26482" Action="None" />
+    <Rule Id="C26485" Action="None" />
+    <Rule Id="C26490" Action="None" />
+    <Rule Id="C26491" Action="None" />
+  </Rules>
+</RuleSet>

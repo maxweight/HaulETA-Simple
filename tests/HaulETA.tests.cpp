@@ -76,14 +76,14 @@ SCSAPI_VOID SCSAPIFUNC FakeLog(const scs_log_type_t, const scs_string_t message)
     if (g_fakeApi) g_fakeApi->logLines.push_back(message);
 }
 
-scs_value_t FloatValue(float value) {
+constexpr scs_value_t FloatValue(float value) {
     scs_value_t result{};
     result.type = SCS_VALUE_TYPE_float;
     result.value_float.value = value;
     return result;
 }
 
-scs_value_t U32Value(scs_u32_t value) {
+constexpr scs_value_t U32Value(scs_u32_t value) {
     scs_value_t result{};
     result.type = SCS_VALUE_TYPE_u32;
     result.value_u32.value = value;
@@ -115,7 +115,7 @@ bool RegisterTelemetry(FakeScsApi& fake, Telemetry& telemetry) {
     return telemetry.Register(fake.Value());
 }
 
-scs_value_t BoolValue(bool value) {
+constexpr scs_value_t BoolValue(bool value) {
     scs_value_t result{};
     result.type = SCS_VALUE_TYPE_bool;
     result.value_bool.value = value ? 1 : 0;
@@ -228,7 +228,7 @@ void PublishEvent(const FakeScsApi& fake, scs_event_t event, const void* eventIn
     entry->callback(entry->event, eventInfo, entry->context);
 }
 
-void DriveFrame(FakeScsApi& fake, const MotionStep& step) {
+void DriveFrame(const FakeScsApi& fake, const MotionStep& step) {
     scs_telemetry_frame_start_t start{};
     start.flags = step.timerRestart ? SCS_TELEMETRY_FRAME_START_FLAG_timer_restart : 0;
     start.paused_simulation_time = step.physicsMicroseconds;
@@ -707,8 +707,8 @@ TEST_CASE("g meter jumps on a zero interval") {
 
 TEST_CASE("g meter approaches along the smoothing time constant") {
     GMeter meter;
-    const double tau = 0.12;
-    const double target = 9.80665;
+    constexpr double tau = 0.12;
+    constexpr double target = 9.80665;
 
     meter.Advance(Vec2{0.0f, static_cast<float>(target)}, tau);
     CHECK(meter.Read().bodyG.z == doctest::Approx(0.63212056));
@@ -728,7 +728,7 @@ TEST_CASE("g meter approaches along the smoothing time constant") {
 
 TEST_CASE("g meter holds the peak for its window and then decays") {
     GMeter meter;
-    const double target = 9.80665;
+    constexpr double target = 9.80665;
     meter.Advance(Vec2{0.0f, static_cast<float>(target)}, 0.0);
     REQUIRE(meter.Read().peak == doctest::Approx(1.0));
 
@@ -748,7 +748,7 @@ TEST_CASE("g meter holds the peak for its window and then decays") {
 
 TEST_CASE("g meter measures the peak window on the wall clock across one long interval") {
     GMeter meter;
-    const double target = 9.80665;
+    constexpr double target = 9.80665;
     meter.Advance(Vec2{0.0f, static_cast<float>(target)}, 0.0);
     REQUIRE(meter.Read().peak == doctest::Approx(1.0));
 
@@ -1358,8 +1358,12 @@ bool IsPremultiplied(const SurfaceFrame& frame) {
     return true;
 }
 
+constexpr size_t PixelIndex(int x, int y, int width) {
+    return static_cast<size_t>(y) * static_cast<size_t>(width) + static_cast<size_t>(x);
+}
+
 uint32_t WindowPixel(const SurfaceFrame& frame, int x, int y) {
-    return frame.Pixels()[static_cast<size_t>(y) * frame.WindowWidth() + x];
+    return frame.Pixels()[PixelIndex(x, y, frame.WindowWidth())];
 }
 
 struct MarginCounts {
@@ -1404,21 +1408,21 @@ bool RegionsEqual(const std::vector<uint32_t>& a, const std::vector<uint32_t>& b
     int width, int left, int top, int right, int bottom) {
     for (int y = top; y < bottom; ++y) {
         for (int x = left; x < right; ++x) {
-            const size_t idx = static_cast<size_t>(14 + y) * width + (14 + x);
+            const size_t idx = PixelIndex(14 + x, 14 + y, width);
             if (a[idx] != b[idx]) return false;
         }
     }
     return true;
 }
 
-bool IsCyanPixel(uint32_t p) {
+constexpr bool IsCyanPixel(uint32_t p) {
     const int r = static_cast<int>((p >> 16) & 255);
     const int g = static_cast<int>((p >> 8) & 255);
     const int b = static_cast<int>(p & 255);
     return b > r + 25 && g > r + 15;
 }
 
-bool IsPurplePixel(uint32_t p) {
+constexpr bool IsPurplePixel(uint32_t p) {
     const int g = static_cast<int>((p >> 8) & 255);
     const int b = static_cast<int>(p & 255);
     return b > g + 25;
@@ -1428,7 +1432,7 @@ bool RegionHasPixel(const std::vector<uint32_t>& pixels, int width,
     int left, int top, int right, int bottom, bool (*predicate)(uint32_t)) {
     for (int y = top; y < bottom; ++y) {
         for (int x = left; x < right; ++x) {
-            if (predicate(pixels[static_cast<size_t>(14 + y) * width + (14 + x)])) return true;
+            if (predicate(pixels[PixelIndex(14 + x, 14 + y, width)])) return true;
         }
     }
     return false;
@@ -1716,7 +1720,7 @@ TEST_CASE("switching g meter display mode updates the compositor across themes")
     request.gForce.peak = 0.20;
     request.gForce.trail = {Vec2{0.0f, 0.0f}, Vec2{-0.16f, 0.06f}};
 
-    for (bool light : {false, true}) {
+    for (const bool light : {false, true}) {
         request.lightTheme = light;
         request.gMeterSeparate = false;
         request.gMeterDisplayMode = GMeterDisplayMode::Classic;
@@ -1799,7 +1803,7 @@ TEST_CASE("detailed mode renders signed lat lon, bidirectional bars, divider, ma
     request.gForce.peak = 0.35;
     request.gForce.trail = {Vec2{0.0f, 0.0f}, Vec2{-0.25f, 0.15f}};
 
-    for (bool light : {false, true}) {
+    for (const bool light : {false, true}) {
         request.lightTheme = light;
         request.gMeterSeparate = false;
         request.accelerationUnit = AccelerationUnit::G;
@@ -1819,8 +1823,8 @@ TEST_CASE("detailed mode renders signed lat lon, bidirectional bars, divider, ma
                 const int dx = x - 109;
                 const int dy = y - 61;
                 if (dx * dx + dy * dy <= 28 * 28) {
-                    CHECK(detailed[static_cast<size_t>(14 + y) * w + (14 + x)] ==
-                        classic[static_cast<size_t>(14 + y) * classicW + (14 + x)]);
+                    CHECK(detailed[PixelIndex(14 + x, 14 + y, w)] ==
+                        classic[PixelIndex(14 + x, 14 + y, classicW)]);
                 }
             }
         }
@@ -1832,8 +1836,8 @@ TEST_CASE("detailed mode renders signed lat lon, bidirectional bars, divider, ma
 
         int dividerDiffs = 0;
         for (int x = 146; x < 240; ++x) {
-            if (detailed[static_cast<size_t>(14 + 76) * w + (14 + x)] !=
-                detailed[static_cast<size_t>(14 + 74) * w + (14 + x)]) {
+            if (detailed[PixelIndex(14 + x, 14 + 76, w)] !=
+                detailed[PixelIndex(14 + x, 14 + 74, w)]) {
                 ++dividerDiffs;
             }
         }
@@ -1893,7 +1897,7 @@ TEST_CASE("detailed mode renders signed lat lon, bidirectional bars, divider, ma
             for (int x = 4; x < 170; ++x) {
                 if ((y < 18 || y >= 86) && (x < 18 || x >= 156)) continue;
                 CHECK(WindowPixel(separated.gCard, 14 + x, 14 + y) ==
-                    detailed[static_cast<size_t>(14 + y) * w + (14 + 74 + x)]);
+                    detailed[PixelIndex(14 + 74 + x, 14 + y, w)]);
             }
         }
     }
@@ -1925,8 +1929,8 @@ TEST_CASE("detailed mode blends bidirectional center tick only once") {
         return Rgb{static_cast<int>((p >> 16) & 255), static_cast<int>((p >> 8) & 255), static_cast<int>(p & 255)};
     };
 
-    for (bool light : {false, true}) {
-        for (bool available : {false, true}) {
+    for (const bool light : {false, true}) {
+        for (const bool available : {false, true}) {
             MainPanelRequest request;
             request.lightTheme = light;
             request.gMeterDisplayMode = GMeterDisplayMode::Detailed;
@@ -1937,7 +1941,7 @@ TEST_CASE("detailed mode blends bidirectional center tick only once") {
 
             const Rgb tickColor = light ? Rgb{0, 0, 0} : Rgb{255, 255, 255};
             const double blend = 0.75 * (light ? 0.35 : 0.45);
-            for (int y : {45, 70}) {
+            for (const int y : {45, 70}) {
                 const Rgb track = rgbAt(frames.main, 188, y);
                 const Rgb actual = rgbAt(frames.main, 192, y);
                 const Rgb singleBlend = Mix(track, tickColor, blend);
@@ -1960,7 +1964,7 @@ TEST_CASE("compact mode renders flush header, unsigned lat lon values, and match
     request.gForce.peak = 0.20;
     request.gForce.trail = {Vec2{0.0f, 0.0f}, Vec2{-0.16f, 0.06f}};
 
-    for (bool light : {false, true}) {
+    for (const bool light : {false, true}) {
         request.lightTheme = light;
         request.gMeterSeparate = false;
         request.accelerationUnit = AccelerationUnit::G;
@@ -1980,8 +1984,8 @@ TEST_CASE("compact mode renders flush header, unsigned lat lon values, and match
                 const int dx = x - 109;
                 const int dy = y - 61;
                 if (dx * dx + dy * dy <= 28 * 28) {
-                    const size_t classicIdx = static_cast<size_t>(14 + y) * classicW + (14 + x);
-                    const size_t compactIdx = static_cast<size_t>(14 + y) * w + (14 + x);
+                    const size_t classicIdx = PixelIndex(14 + x, 14 + y, classicW);
+                    const size_t compactIdx = PixelIndex(14 + x, 14 + y, w);
                     CHECK(compact[compactIdx] == classic[classicIdx]);
                 }
             }
@@ -2013,7 +2017,7 @@ TEST_CASE("compact mode renders flush header, unsigned lat lon values, and match
             for (int x = 4; x < 122; ++x) {
                 if ((y < 18 || y >= 86) && (x < 18 || x >= 108)) continue;
                 CHECK(WindowPixel(separated.gCard, 14 + x, 14 + y) ==
-                    compact[static_cast<size_t>(14 + y) * w + (14 + 74 + x)]);
+                    compact[PixelIndex(14 + 74 + x, 14 + y, w)]);
             }
         }
     }
@@ -2030,7 +2034,7 @@ TEST_CASE("compact mode renders 14.71 m/s2 and all language headers without clip
     req.gForce.peak = 1.5;
     req.gForce.trail = {Vec2{0.0f, 0.0f}, Vec2{-1.5f, 1.5f}};
 
-    for (bool light : {false, true}) {
+    for (const bool light : {false, true}) {
         req.lightTheme = light;
         for (int lang = 0; lang < kLanguageCount; ++lang) {
             req.language = lang;
@@ -2040,7 +2044,7 @@ TEST_CASE("compact mode renders 14.71 m/s2 and all language headers without clip
 
             auto colHasInk = [&](int x) {
                 for (int y = 8; y < 22; ++y) {
-                    const uint32_t p = pixels[static_cast<size_t>(14 + y) * w + (14 + x)];
+                    const uint32_t p = pixels[PixelIndex(14 + x, 14 + y, w)];
                     const int r = static_cast<int>((p >> 16) & 255);
                     const int g = static_cast<int>((p >> 8) & 255);
                     const int b = static_cast<int>(p & 255);
@@ -2145,7 +2149,7 @@ TEST_CASE("settings preview reflects theme, visibility, separation, display mode
 
     bool previewHasCyan = false;
     bool previewHasPurple = false;
-    for (uint32_t p : detailed) {
+    for (const uint32_t p : detailed) {
         if (IsCyanPixel(p)) previewHasCyan = true;
         if (IsPurplePixel(p)) previewHasPurple = true;
     }
@@ -2333,7 +2337,7 @@ TEST_CASE("combined main panel has no vertical divider while preserving the g me
     request.gForce.peak = 0.35;
     request.gForce.trail = {Vec2{0.0f, 0.0f}, Vec2{-0.2f, 0.15f}};
 
-    for (bool light : {false, true}) {
+    for (const bool light : {false, true}) {
         request.lightTheme = light;
         request.gMeterSeparate = false;
         const PanelFrames combined = compositor.Render(request);
@@ -2351,7 +2355,7 @@ TEST_CASE("combined main panel has no vertical divider while preserving the g me
             if (light) {
                 CHECK(divider == left);
             } else {
-                for (int shift : {16, 8, 0}) {
+                for (const int shift : {16, 8, 0}) {
                     const int leftCh = static_cast<int>((left >> shift) & 255);
                     const int divCh = static_cast<int>((divider >> shift) & 255);
                     CHECK(divCh >= leftCh);
@@ -2365,7 +2369,7 @@ TEST_CASE("combined main panel has no vertical divider while preserving the g me
             if (light) {
                 CHECK(highlight == left);
             } else {
-                for (int shift : {16, 8, 0}) {
+                for (const int shift : {16, 8, 0}) {
                     const int leftCh = static_cast<int>((left >> shift) & 255);
                     const int hiCh = static_cast<int>((highlight >> shift) & 255);
                     CHECK(hiCh >= leftCh);
