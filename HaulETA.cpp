@@ -1803,8 +1803,7 @@ BYTE PresentAlpha(const SettingsState& settings) {
     return static_cast<BYTE>((100 - settings.transparency) * 255 / 100);
 }
 
-MainPanelRequest BuildMainPanelRequest(const TelemetrySnapshot& snapshot, const SettingsState& settings) {
-    MainPanelRequest request;
+void ApplySettings(MainPanelRequest& request, const SettingsState& settings) {
     request.lightTheme = settings.lightTheme;
     request.showGMeter = settings.showGMeter;
     request.gMeterSeparate = settings.gMeterSeparate;
@@ -1812,6 +1811,11 @@ MainPanelRequest BuildMainPanelRequest(const TelemetrySnapshot& snapshot, const 
     request.accelerationUnit = settings.accelerationUnit;
     request.gMeterDisplayMode = settings.gMeterDisplayMode;
     request.language = LanguageIndex(settings);
+}
+
+MainPanelRequest BuildMainPanelRequest(const TelemetrySnapshot& snapshot, const SettingsState& settings) {
+    MainPanelRequest request;
+    ApplySettings(request, settings);
     request.dragMode = g_dragMode;
     request.speedLimitMps = snapshot.speedLimitMps;
     request.gForce = g_gmeter.Read();
@@ -2124,14 +2128,82 @@ constexpr RECT MenuCheckRect(int c) {
     return {kMenuRightX, top, kMenuRightX + kMenuColumnWidth, top + kMenuCheckStep};
 }
 constexpr RECT MenuDoneRect() { return {kOpacityMenuWidth - kMenuPad - 120, kMenuFooterTop + 14, kOpacityMenuWidth - kMenuPad, kMenuFooterTop + 58}; }
-int MenuOptionCount(int f) {
-    if (f == kFieldLanguage) return kLanguageCount;
-    if (f == kFieldGMeterDisplay) return kGMeterDisplayModeCount;
-    return 2;
+enum class OverlayEffect { None, Repaint, Relayout, RelayoutAndRaise, RetitleAndRepaint };
+
+const wchar_t* ThemeOptionText(const UiText& text, int i) { return i ? text.themeLight : text.themeDark; }
+const wchar_t* LanguageOptionText(const UiText&, int i) {
+    return kTexts[(i >= 0 && i < kLanguageCount) ? i : 0].languageName;
 }
-bool MenuFieldEnabled(const SettingsState& settings, int f) {
-    return f != kFieldGMeterDisplay || settings.showGMeter;
+const wchar_t* SpeedUnitOptionText(const UiText& text, int i) { return i ? text.unitMphOption : text.unitKmhOption; }
+const wchar_t* DisplayModeOptionText(const UiText& text, int i) {
+    const int index = (i >= 0 && i < kGMeterDisplayModeCount) ? i : 0;
+    return text.*(kGMeterDisplayModes[index].label);
 }
+const wchar_t* AccelerationUnitOptionText(const UiText& text, int i) {
+    return i ? text.unitMps2Option : text.unitGOption;
+}
+
+int ThemeSelected(const SettingsState& settings) { return settings.lightTheme ? 1 : 0; }
+int LanguageSelected(const SettingsState& settings) { return LanguageIndex(settings); }
+int SpeedUnitSelected(const SettingsState& settings) { return settings.useMph ? 1 : 0; }
+int DisplayModeSelected(const SettingsState& settings) {
+    for (int i = 0; i < kGMeterDisplayModeCount; ++i)
+        if (kGMeterDisplayModes[i].mode == settings.gMeterDisplayMode) return i;
+    return 0;
+}
+int AccelerationUnitSelected(const SettingsState& settings) {
+    return settings.accelerationUnit == AccelerationUnit::MetersPerSecondSquared ? 1 : 0;
+}
+
+bool AlwaysEnabled(const SettingsState&) { return true; }
+bool GMeterDisplayEnabled(const SettingsState& settings) { return settings.showGMeter; }
+
+OverlayEffect ApplyTheme(SettingsState& settings, int option) {
+    settings.lightTheme = option == 1;
+    return OverlayEffect::Repaint;
+}
+OverlayEffect ApplyLanguage(SettingsState& settings, int option) {
+    settings.language = std::clamp(option, 0, kLanguageCount - 1);
+    return OverlayEffect::RetitleAndRepaint;
+}
+OverlayEffect ApplySpeedUnit(SettingsState& settings, int option) {
+    settings.useMph = option == 1;
+    return OverlayEffect::Repaint;
+}
+OverlayEffect ApplyDisplayMode(SettingsState& settings, int option) {
+    const int index = (option >= 0 && option < kGMeterDisplayModeCount) ? option : 0;
+    settings.gMeterDisplayMode = kGMeterDisplayModes[index].mode;
+    return OverlayEffect::Relayout;
+}
+OverlayEffect ApplyAccelerationUnit(SettingsState& settings, int option) {
+    settings.accelerationUnit = option == 1 ? AccelerationUnit::MetersPerSecondSquared : AccelerationUnit::G;
+    return OverlayEffect::Repaint;
+}
+
+struct MenuFieldSpec {
+    const wchar_t* UiText::* label;
+    int optionCount;
+    const wchar_t* (*optionText)(const UiText& text, int i);
+    int (*selected)(const SettingsState& settings);
+    bool (*enabled)(const SettingsState& settings);
+    OverlayEffect (*apply)(SettingsState& settings, int option);
+};
+
+constexpr MenuFieldSpec kMenuFields[] = {
+    {&UiText::background, 2, ThemeOptionText, ThemeSelected, AlwaysEnabled, ApplyTheme},
+    {&UiText::language, kLanguageCount, LanguageOptionText, LanguageSelected, AlwaysEnabled, ApplyLanguage},
+    {&UiText::units, 2, SpeedUnitOptionText, SpeedUnitSelected, AlwaysEnabled, ApplySpeedUnit},
+    {&UiText::accelerationUnits, 2, AccelerationUnitOptionText, AccelerationUnitSelected, AlwaysEnabled,
+        ApplyAccelerationUnit},
+    {&UiText::gMeterDisplay, kGMeterDisplayModeCount, DisplayModeOptionText, DisplayModeSelected, GMeterDisplayEnabled,
+        ApplyDisplayMode},
+};
+static_assert(sizeof(kMenuFields) / sizeof(kMenuFields[0]) == static_cast<size_t>(kFieldCount),
+    "one menu field descriptor per field");
+
+const MenuFieldSpec& MenuField(int f) { return kMenuFields[f]; }
+int MenuOptionCount(int f) { return MenuField(f).optionCount; }
+bool MenuFieldEnabled(const SettingsState& settings, int f) { return MenuField(f).enabled(settings); }
 RECT MenuListRect(int f) {
     const RECT box = MenuFieldRect(f);
     return {box.left, box.bottom + 6, box.right, box.bottom + 6 + 12 + MenuOptionCount(f) * kMenuOptionStep - 2};
@@ -2141,41 +2213,9 @@ RECT MenuOptionRect(int f, int i) {
     const int top = list.top + 6 + i * kMenuOptionStep;
     return {list.left + 6, top, list.right - 6, top + kMenuOptionStep - 2};
 }
-const wchar_t* MenuFieldLabel(const SettingsState& settings, int f) {
-    const UiText* text = TextFor(settings);
-    switch (f) {
-    case kFieldTheme: return text->background;
-    case kFieldLanguage: return text->language;
-    case kFieldUnits: return text->units;
-    case kFieldGMeterDisplay: return text->gMeterDisplay;
-    default: return text->accelerationUnits;
-    }
-}
-const wchar_t* MenuOptionText(const SettingsState& settings, int f, int i) {
-    const UiText* text = TextFor(settings);
-    switch (f) {
-    case kFieldTheme: return i ? text->themeLight : text->themeDark;
-    case kFieldLanguage: return kTexts[i].languageName;
-    case kFieldUnits: return i ? text->unitMphOption : text->unitKmhOption;
-    case kFieldGMeterDisplay: {
-        const int index = (i >= 0 && i < kGMeterDisplayModeCount) ? i : 0;
-        return text->*(kGMeterDisplayModes[index].label);
-    }
-    default: return i ? text->unitMps2Option : text->unitGOption;
-    }
-}
-int MenuSelected(const SettingsState& settings, int f) {
-    switch (f) {
-    case kFieldTheme: return settings.lightTheme ? 1 : 0;
-    case kFieldLanguage: return LanguageIndex(settings);
-    case kFieldUnits: return settings.useMph ? 1 : 0;
-    case kFieldGMeterDisplay:
-        for (int i = 0; i < kGMeterDisplayModeCount; ++i)
-            if (kGMeterDisplayModes[i].mode == settings.gMeterDisplayMode) return i;
-        return 0;
-    default: return settings.accelerationUnit == AccelerationUnit::MetersPerSecondSquared ? 1 : 0;
-    }
-}
+const wchar_t* MenuFieldLabel(const UiText* text, int f) { return text->*(MenuField(f).label); }
+const wchar_t* MenuOptionText(const UiText* text, int f, int i) { return MenuField(f).optionText(*text, i); }
+int MenuSelected(const SettingsState& settings, int f) { return MenuField(f).selected(settings); }
 bool MenuCheckValue(const SettingsState& settings, int c) {
     return c == kCheckShowG ? settings.showGMeter : settings.gMeterSeparate;
 }
@@ -2205,8 +2245,7 @@ struct MenuHitTest {
     }
 };
 
-std::wstring MenuUpper(const SettingsState& settings, const wchar_t* text) {
-    const wchar_t* locale = kLanguageCodes[LanguageIndex(settings)];
+std::wstring MenuUpper(const wchar_t* locale, const wchar_t* text) {
     constexpr DWORD flags = LCMAP_UPPERCASE | LCMAP_LINGUISTIC_CASING;
     const int n = LCMapStringEx(locale, flags, text, -1, nullptr, 0, nullptr, nullptr, 0);
     if (n <= 0) return text;
@@ -2240,10 +2279,10 @@ void MenuTick(PixelTarget target, double x, double y, double size, Rgb c) {
     MenuStroke(target, x, y + 0.52 * size, x + 0.38 * size, y + 0.88 * size, 2.2, c);
     MenuStroke(target, x + 0.38 * size, y + 0.88 * size, x + size, y + 0.12 * size, 2.2, c);
 }
-void MenuLabel(HDC dc, const Fonts& fonts, const SettingsState& settings, const wchar_t* text, RECT r,
+void MenuLabel(HDC dc, const Fonts& fonts, const wchar_t* locale, const wchar_t* text, RECT r,
     Rgb color = kMenuMuted) {
     const int previous = SetTextCharacterExtra(dc, 1);
-    DrawTextIn(dc, fonts.menuSmall, Ref(color), MenuUpper(settings, text).c_str(), r, DT_LEFT | DT_END_ELLIPSIS);
+    DrawTextIn(dc, fonts.menuSmall, Ref(color), MenuUpper(locale, text).c_str(), r, DT_LEFT | DT_END_ELLIPSIS);
     SetTextCharacterExtra(dc, previous);
 }
 
@@ -2286,8 +2325,6 @@ void BlitMenuPreviewFrame(PixelTarget dst, const SurfaceFrame& frame, int dx, in
         }
     }
 }
-
-enum class OverlayEffect { None, Repaint, Relayout, RelayoutAndRaise, RetitleAndRepaint };
 
 struct MenuAction {
     bool repaint = false;
@@ -2376,25 +2413,7 @@ int SettingsMenu::TransparencyAt(int x) {
 }
 
 OverlayEffect SettingsMenu::Choose(SettingsState& settings, int field, int option) {
-    if (field == kFieldTheme) {
-        settings.lightTheme = option == 1;
-        return OverlayEffect::Repaint;
-    }
-    if (field == kFieldLanguage) {
-        settings.language = std::clamp(option, 0, kLanguageCount - 1);
-        return OverlayEffect::RetitleAndRepaint;
-    }
-    if (field == kFieldUnits) {
-        settings.useMph = option == 1;
-        return OverlayEffect::Repaint;
-    }
-    if (field == kFieldGMeterDisplay) {
-        const int index = (option >= 0 && option < kGMeterDisplayModeCount) ? option : 0;
-        settings.gMeterDisplayMode = kGMeterDisplayModes[index].mode;
-        return OverlayEffect::Relayout;
-    }
-    settings.accelerationUnit = option == 1 ? AccelerationUnit::MetersPerSecondSquared : AccelerationUnit::G;
-    return OverlayEffect::Repaint;
+    return MenuField(field).apply(settings, option);
 }
 
 MenuAction SettingsMenu::OnMouseMove(SettingsState& settings, int x, int y) {
@@ -2504,6 +2523,7 @@ MenuView SettingsMenu::Render(const SettingsState& settings, const TelemetrySnap
     const GForceReading& gForce) {
     constexpr int W = kOpacityMenuWidth, H = kOpacityMenuHeight;
     const UiText* text = TextFor(settings);
+    const wchar_t* locale = kLanguageCodes[LanguageIndex(settings)];
     if (!CreateCanvas(canvas, W, H)) return MenuView(nullptr, 0, 0, nullptr);
     const PixelTarget target{canvas.pixels, W, H};
     HDC dc = canvas.dc;
@@ -2569,13 +2589,7 @@ MenuView SettingsMenu::Render(const SettingsState& settings, const TelemetrySnap
     GdiFlush();
 
     MainPanelRequest previewReq;
-    previewReq.lightTheme = settings.lightTheme;
-    previewReq.showGMeter = settings.showGMeter;
-    previewReq.gMeterSeparate = settings.gMeterSeparate;
-    previewReq.useMph = settings.useMph;
-    previewReq.accelerationUnit = settings.accelerationUnit;
-    previewReq.gMeterDisplayMode = settings.gMeterDisplayMode;
-    previewReq.language = LanguageIndex(settings);
+    ApplySettings(previewReq, settings);
     previewReq.speedLimitMps = snapshot.speedLimitMps;
     previewReq.gForce = gForce;
     const PanelFrames previewFrames = previewCompositor.Render(previewReq);
@@ -2594,12 +2608,12 @@ MenuView SettingsMenu::Render(const SettingsState& settings, const TelemetrySnap
             panelY - previewLayout.GlowMargin(), previewClip);
     }
 
-    DrawTextIn(dc, fonts.menuTitle, Ref(kMenuText), MenuUpper(settings, text->settingsTitle).c_str(),
+    DrawTextIn(dc, fonts.menuTitle, Ref(kMenuText), MenuUpper(locale, text->settingsTitle).c_str(),
         RECT{kMenuPad + 22, 14, badge.left - 12, 38}, DT_LEFT | DT_END_ELLIPSIS);
     DrawTextIn(dc, fonts.menuHint, Ref(kMenuMuted), kVersionTitle, RECT{kMenuPad + 22, 38, badge.left - 12, 58}, DT_LEFT | DT_END_ELLIPSIS);
     DrawTextIn(dc, fonts.menuSmall, Ref(kMenuYellow), L"CTRL+F12", badge, DT_CENTER);
 
-    MenuLabel(dc, fonts, settings, text->transparencyTitle, RECT{kMenuPad, 88, kMenuPad + kMenuColumnWidth - 80, 112});
+    MenuLabel(dc, fonts, locale, text->transparencyTitle, RECT{kMenuPad, 88, kMenuPad + kMenuColumnWidth - 80, 112});
     wchar_t amount[16]{};
     _snwprintf_s(amount, _countof(amount), _TRUNCATE, L"%d %%", settings.transparency);
     DrawTextIn(dc, fonts.menuTitle, Ref(kMenuYellow), amount, RECT{kMenuPad + kMenuColumnWidth - 80, 86, kMenuPad + kMenuColumnWidth, 114}, DT_RIGHT);
@@ -2609,14 +2623,14 @@ MenuView SettingsMenu::Render(const SettingsState& settings, const TelemetrySnap
         const bool enabled = MenuFieldEnabled(settings, f);
         const Rgb labelColor = enabled ? kMenuMuted : Mix(kMenuMuted, kMenuGround, 0.5);
         const Rgb valueColor = enabled ? kMenuText : Mix(kMenuMuted, kMenuGround, 0.5);
-        MenuLabel(dc, fonts, settings, MenuFieldLabel(settings, f), RECT{box.left, box.top - 26, box.right, box.top - 6}, labelColor);
-        DrawTextIn(dc, fonts.menuLabel, Ref(valueColor), MenuOptionText(settings, f, MenuSelected(settings, f)),
+        MenuLabel(dc, fonts, locale, MenuFieldLabel(text, f), RECT{box.left, box.top - 26, box.right, box.top - 6}, labelColor);
+        DrawTextIn(dc, fonts.menuLabel, Ref(valueColor), MenuOptionText(text, f, MenuSelected(settings, f)),
             RECT{box.left + 16, box.top, box.right - 40, box.bottom}, DT_LEFT | DT_END_ELLIPSIS);
     }
 
-    MenuLabel(dc, fonts, settings, text->showTitle, RECT{kMenuRightX, kMenuShowLabelY, kMenuRightX + kMenuColumnWidth, kMenuShowLabelY + 24});
-    MenuLabel(dc, fonts, settings, text->separateTitle, RECT{kMenuRightX, kMenuSeparateLabelY, kMenuRightX + kMenuColumnWidth, kMenuSeparateLabelY + 24});
-    MenuLabel(dc, fonts, settings, text->preview, RECT{kMenuRightX, kMenuPreviewLabelY, kMenuRightX + kMenuColumnWidth, kMenuPreviewLabelY + 22});
+    MenuLabel(dc, fonts, locale, text->showTitle, RECT{kMenuRightX, kMenuShowLabelY, kMenuRightX + kMenuColumnWidth, kMenuShowLabelY + 24});
+    MenuLabel(dc, fonts, locale, text->separateTitle, RECT{kMenuRightX, kMenuSeparateLabelY, kMenuRightX + kMenuColumnWidth, kMenuSeparateLabelY + 24});
+    MenuLabel(dc, fonts, locale, text->preview, RECT{kMenuRightX, kMenuPreviewLabelY, kMenuRightX + kMenuColumnWidth, kMenuPreviewLabelY + 22});
     for (int c = 0; c < kCheckCount; ++c) {
         const RECT row = MenuCheckRect(c);
         DrawTextIn(dc, fonts.menuLabel, Ref(kMenuText), MenuCheckText(settings, c), RECT{row.left + 32, row.top, row.right, row.bottom},
@@ -2627,7 +2641,7 @@ MenuView SettingsMenu::Render(const SettingsState& settings, const TelemetrySnap
         DT_LEFT | DT_END_ELLIPSIS);
     {
         const int previous = SetTextCharacterExtra(dc, 1);
-        DrawTextIn(dc, fonts.menuValue, Ref(kMenuInk), MenuUpper(settings, text->done).c_str(), done, DT_CENTER);
+        DrawTextIn(dc, fonts.menuValue, Ref(kMenuInk), MenuUpper(locale, text->done).c_str(), done, DT_CENTER);
         SetTextCharacterExtra(dc, previous);
     }
 
@@ -2652,7 +2666,7 @@ MenuView SettingsMenu::Render(const SettingsState& settings, const TelemetrySnap
         for (int i = 0; i < MenuOptionCount(openField); ++i) {
             const RECT o = MenuOptionRect(openField, i);
             DrawTextIn(dc, i == selected ? fonts.menuValue : fonts.menuLabel, Ref(i == selected ? kMenuInk : kMenuText),
-                MenuOptionText(settings, openField, i), RECT{o.left + 12, o.top, o.right - 36, o.bottom}, DT_LEFT | DT_END_ELLIPSIS);
+                MenuOptionText(text, openField, i), RECT{o.left + 12, o.top, o.right - 36, o.bottom}, DT_LEFT | DT_END_ELLIPSIS);
         }
     }
     GdiFlush();

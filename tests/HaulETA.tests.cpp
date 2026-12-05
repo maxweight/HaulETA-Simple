@@ -2324,14 +2324,14 @@ TEST_CASE("acceleration unit menu field exposes two options in every language") 
 
     for (int i = 0; i < kLanguageCount; ++i) {
         settings.language = i;
-        CHECK(MenuFieldLabel(settings, kFieldUnits) != nullptr);
-        CHECK(std::wstring(MenuFieldLabel(settings, kFieldUnits)).size() > 0);
-        CHECK(MenuFieldLabel(settings, kFieldAccelerationUnits) != nullptr);
-        CHECK(std::wstring(MenuFieldLabel(settings, kFieldAccelerationUnits)).size() > 0);
-        CHECK(MenuOptionText(settings, kFieldAccelerationUnits, 0) != nullptr);
-        CHECK(std::wstring(MenuOptionText(settings, kFieldAccelerationUnits, 0)).size() > 0);
-        CHECK(MenuOptionText(settings, kFieldAccelerationUnits, 1) != nullptr);
-        CHECK(std::wstring(MenuOptionText(settings, kFieldAccelerationUnits, 1)).size() > 0);
+        CHECK(MenuFieldLabel(TextFor(settings), kFieldUnits) != nullptr);
+        CHECK(std::wstring(MenuFieldLabel(TextFor(settings), kFieldUnits)).size() > 0);
+        CHECK(MenuFieldLabel(TextFor(settings), kFieldAccelerationUnits) != nullptr);
+        CHECK(std::wstring(MenuFieldLabel(TextFor(settings), kFieldAccelerationUnits)).size() > 0);
+        CHECK(MenuOptionText(TextFor(settings), kFieldAccelerationUnits, 0) != nullptr);
+        CHECK(std::wstring(MenuOptionText(TextFor(settings), kFieldAccelerationUnits, 0)).size() > 0);
+        CHECK(MenuOptionText(TextFor(settings), kFieldAccelerationUnits, 1) != nullptr);
+        CHECK(std::wstring(MenuOptionText(TextFor(settings), kFieldAccelerationUnits, 1)).size() > 0);
     }
 
     settings.language = 0;
@@ -2348,11 +2348,11 @@ TEST_CASE("g meter display menu field exposes three options in every language an
 
     for (int i = 0; i < kLanguageCount; ++i) {
         settings.language = i;
-        CHECK(MenuFieldLabel(settings, kFieldGMeterDisplay) != nullptr);
-        CHECK(std::wstring(MenuFieldLabel(settings, kFieldGMeterDisplay)).size() > 0);
-        const std::wstring opt0 = MenuOptionText(settings, kFieldGMeterDisplay, 0);
-        const std::wstring opt1 = MenuOptionText(settings, kFieldGMeterDisplay, 1);
-        const std::wstring opt2 = MenuOptionText(settings, kFieldGMeterDisplay, 2);
+        CHECK(MenuFieldLabel(TextFor(settings), kFieldGMeterDisplay) != nullptr);
+        CHECK(std::wstring(MenuFieldLabel(TextFor(settings), kFieldGMeterDisplay)).size() > 0);
+        const std::wstring opt0 = MenuOptionText(TextFor(settings), kFieldGMeterDisplay, 0);
+        const std::wstring opt1 = MenuOptionText(TextFor(settings), kFieldGMeterDisplay, 1);
+        const std::wstring opt2 = MenuOptionText(TextFor(settings), kFieldGMeterDisplay, 2);
         CHECK(opt0.size() > 0);
         CHECK(opt1.size() > 0);
         CHECK(opt2.size() > 0);
