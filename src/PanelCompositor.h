@@ -5,6 +5,7 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <optional>
 #include <vector>
@@ -122,21 +123,7 @@ struct PanelFonts {
     HFONT detailedValue = nullptr;
 };
 
-struct PanelPaint {
-    Palette palette = kDarkPalette;
-    const UiText* text = &kTexts[0];
-    bool useMph = false;
-    AccelerationUnit accelerationUnit = AccelerationUnit::G;
-    GMeterDisplayMode gMeterDisplayMode = GMeterDisplayMode::Classic;
-    int compositeWidth = kPanelWidth;
-    bool dragMode = false;
-    PanelFonts fonts;
-    const Texture* carbon = nullptr;
-    const Texture* metal = nullptr;
-    const Texture* paper = nullptr;
-    const Texture* diffuser = nullptr;
-    double diffuserMean = 0.0;
-};
+struct PanelPaint;
 
 struct GlowColumn { double level; double r, g, b; double rimR, rimG, rimB; };
 

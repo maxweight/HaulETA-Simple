@@ -7,6 +7,22 @@
 #include <cwchar>
 #include <vector>
 
+struct PanelPaint {
+    Palette palette = kDarkPalette;
+    const UiText* text = &kTexts[0];
+    bool useMph = false;
+    AccelerationUnit accelerationUnit = AccelerationUnit::G;
+    GMeterDisplayMode gMeterDisplayMode = GMeterDisplayMode::Classic;
+    int compositeWidth = kPanelWidth;
+    bool dragMode = false;
+    PanelFonts fonts;
+    const Texture* carbon = nullptr;
+    const Texture* metal = nullptr;
+    const Texture* paper = nullptr;
+    const Texture* diffuser = nullptr;
+    double diffuserMean = 0.0;
+};
+
 namespace {
 
 constexpr double kPanelRadius = 18.0;
@@ -27,7 +43,6 @@ constexpr int kDetailedTextLeft = kGCenterX + kGBezelRadius + 6;
 constexpr double kGFullScale = 0.5;
 constexpr double kGComfortGood = 0.15;
 constexpr double kGComfortCaution = 0.30;
-constexpr int kGTrailLength = 24;
 
 constexpr int kCarbonTextureId = 101;
 constexpr int kDiffuserTextureId = 104;

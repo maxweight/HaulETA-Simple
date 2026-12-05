@@ -1235,7 +1235,8 @@ TEST_CASE("a shape draws only into the target it is given") {
     const PixelTarget firstTarget{first.data(), 6, 5};
     const PixelTarget secondTarget{second.data(), 6, 5};
 
-    BlendPixel(firstTarget, 1, 1, Rgb{255, 0, 0}, 1.0);
+    FillShape(firstTarget, 1.0, 1.0, 2.0, 2.0,
+        [](double, double) { return -1.0; }, Solid(Rgb{255, 0, 0}));
     CHECK(first[1 * 6 + 1] == Pack(Rgb{255, 0, 0}));
     CHECK(std::count(second.begin(), second.end(), 0u) == static_cast<long>(second.size()));
 

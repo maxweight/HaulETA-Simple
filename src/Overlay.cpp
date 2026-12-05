@@ -5,7 +5,6 @@
 #include <utility>
 
 namespace {
-constexpr int kGTrailLength = 24;
 constexpr double kGSmoothingSeconds = 0.12;
 constexpr double kGPeakHoldSeconds = 5.0;
 }
@@ -58,6 +57,7 @@ void GMeter::Clear() {
 }
 
 namespace {
+constexpr double kParkingGlow = 0.32;
 constexpr double kLightRiseSeconds = 0.18;
 constexpr double kLightFallSeconds = 0.35;
 constexpr double kGlowRiseSeconds = 0.06;

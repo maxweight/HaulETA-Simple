@@ -42,9 +42,10 @@ private:
     std::vector<Vec2> trail;
 };
 
-constexpr double kParkingGlow = 0.32;
 constexpr double kLowBeamGlow = 0.78;
 constexpr double kHighBeamGlow = 0.90;
+
+constexpr int kGTrailLength = 24;
 
 struct GlowLevels {
     double white = 0.0;

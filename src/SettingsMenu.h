@@ -4,6 +4,8 @@
 #define NOMINMAX
 #include <windows.h>
 
+#include <cstdint>
+
 #include "Overlay.h"
 #include "PanelCompositor.h"
 #include "Settings.h"
