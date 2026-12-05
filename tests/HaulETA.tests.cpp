@@ -2098,66 +2098,66 @@ namespace {
 int CenterX(const RECT& r) { return (r.left + r.right) / 2; }
 int CenterY(const RECT& r) { return (r.top + r.bottom) / 2; }
 
-std::wstring TemporaryIniPath(const wchar_t* name) {
+std::wstring TemporaryFilePath(const wchar_t* name) {
     wchar_t tempDir[MAX_PATH]{};
     if (GetTempPathW(MAX_PATH, tempDir) == 0) return std::wstring();
     return std::wstring(tempDir) + name;
 }
 
-class TemporaryIniFile {
+class TemporaryFile {
 public:
-    explicit TemporaryIniFile(const wchar_t* name) : path(TemporaryIniPath(name)) { DeleteFileW(path.c_str()); }
-    ~TemporaryIniFile() { DeleteFileW(path.c_str()); }
-    TemporaryIniFile(const TemporaryIniFile&) = delete;
-    TemporaryIniFile& operator=(const TemporaryIniFile&) = delete;
-    TemporaryIniFile(TemporaryIniFile&&) = delete;
-    TemporaryIniFile& operator=(TemporaryIniFile&&) = delete;
+    explicit TemporaryFile(const wchar_t* name) : path(TemporaryFilePath(name)) { DeleteFileW(path.c_str()); }
+    ~TemporaryFile() { DeleteFileW(path.c_str()); }
+    TemporaryFile(const TemporaryFile&) = delete;
+    TemporaryFile& operator=(const TemporaryFile&) = delete;
+    TemporaryFile(TemporaryFile&&) = delete;
+    TemporaryFile& operator=(TemporaryFile&&) = delete;
 
     const std::wstring& Path() const { return path; }
     const wchar_t* Text() const { return path.c_str(); }
-
-    void Write(const wchar_t* section, const wchar_t* key, const wchar_t* value) const {
-        WritePrivateProfileStringW(section, key, value, Text());
-    }
-
-    SettingsStore Store() const { return SettingsStore(path); }
 
 private:
     std::wstring path;
 };
 
-std::wstring TemporaryLogPath(const wchar_t* name) {
-    wchar_t tempDir[MAX_PATH]{};
-    if (GetTempPathW(MAX_PATH, tempDir) == 0) return std::wstring();
-    return std::wstring(tempDir) + name;
-}
+class TemporaryIniFile {
+public:
+    explicit TemporaryIniFile(const wchar_t* name) : file(name) {}
+
+    const std::wstring& Path() const { return file.Path(); }
+    const wchar_t* Text() const { return file.Text(); }
+
+    void Write(const wchar_t* section, const wchar_t* key, const wchar_t* value) const {
+        WritePrivateProfileStringW(section, key, value, Text());
+    }
+
+    SettingsStore Store() const { return SettingsStore(Path()); }
+
+private:
+    TemporaryFile file;
+};
 
 class TemporaryLogFile {
 public:
-    explicit TemporaryLogFile(const wchar_t* name) : path(TemporaryLogPath(name)) { DeleteFileW(path.c_str()); }
-    ~TemporaryLogFile() { DeleteFileW(path.c_str()); }
-    TemporaryLogFile(const TemporaryLogFile&) = delete;
-    TemporaryLogFile& operator=(const TemporaryLogFile&) = delete;
-    TemporaryLogFile(TemporaryLogFile&&) = delete;
-    TemporaryLogFile& operator=(TemporaryLogFile&&) = delete;
+    explicit TemporaryLogFile(const wchar_t* name) : file(name) {}
 
-    const std::wstring& Path() const { return path; }
+    const std::wstring& Path() const { return file.Path(); }
 
     void Append(const char* text) const { Write(text, OPEN_ALWAYS, FILE_APPEND_DATA); }
     void Replace(const char* text) const { Write(text, CREATE_ALWAYS, GENERIC_WRITE); }
 
 private:
     void Write(const char* text, DWORD disposition, DWORD access) const {
-        HANDLE file = CreateFileW(path.c_str(), access, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+        HANDLE handle = CreateFileW(Path().c_str(), access, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
             nullptr, disposition, FILE_ATTRIBUTE_NORMAL, nullptr);
-        if (file == INVALID_HANDLE_VALUE) return;
+        if (handle == INVALID_HANDLE_VALUE) return;
         const std::string content(text);
         DWORD written = 0;
-        WriteFile(file, content.data(), static_cast<DWORD>(content.size()), &written, nullptr);
-        CloseHandle(file);
+        WriteFile(handle, content.data(), static_cast<DWORD>(content.size()), &written, nullptr);
+        CloseHandle(handle);
     }
 
-    std::wstring path;
+    TemporaryFile file;
 };
 
 struct SettingsMenuFixture {
@@ -2873,6 +2873,27 @@ TEST_CASE("game log watcher follows walker enter and exit lines") {
     CHECK_FALSE(watcher.OnFoot());
 }
 
+TEST_CASE("game log watcher ignores walker lines that lack the mod prefix") {
+    const TemporaryLogFile log(L"HaulETA_test_gamelog_prefix.log");
+    log.Replace("");
+    GameLogWatcher watcher(log.Path());
+
+    watcher.Poll();
+    REQUIRE_FALSE(watcher.OnFoot());
+
+    log.Append("[walker] enter at world 2.5\n");
+    watcher.Poll();
+    CHECK_FALSE(watcher.OnFoot());
+
+    log.Append("[TMRealWalk] unrelated walker line with [walker] enter at world 2.5\n");
+    watcher.Poll();
+    CHECK(watcher.OnFoot());
+
+    log.Append("[walker] exit at world 2.5\n");
+    watcher.Poll();
+    CHECK(watcher.OnFoot());
+}
+
 TEST_CASE("game log watcher reassembles walker lines split across writes") {
     const TemporaryLogFile log(L"HaulETA_test_gamelog_split.log");
     log.Replace("");
@@ -2913,6 +2934,24 @@ TEST_CASE("game log watcher resets on-foot state when the log is truncated") {
     CHECK_FALSE(watcher.OnFoot());
 
     log.Append("[TMRealWalk] [walker] enter at world 8\n");
+    watcher.Poll();
+    CHECK(watcher.OnFoot());
+}
+
+TEST_CASE("game log watcher discards a partial line when the game restarts the log") {
+    const TemporaryLogFile log(L"HaulETA_test_gamelog_partial.log");
+    log.Replace("");
+    GameLogWatcher watcher(log.Path());
+
+    log.Append("[TMRealWalk] [walker] ent");
+    watcher.Poll();
+    REQUIRE_FALSE(watcher.OnFoot());
+
+    log.Replace("er at world 9\n");
+    watcher.Poll();
+    CHECK_FALSE(watcher.OnFoot());
+
+    log.Append("[TMRealWalk] [walker] enter at world 9\n");
     watcher.Poll();
     CHECK(watcher.OnFoot());
 }
