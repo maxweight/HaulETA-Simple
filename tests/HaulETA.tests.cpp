@@ -2092,28 +2092,20 @@ TEST_CASE("compact mode renders 14.71 m/s2 and all language headers without clip
 }
 
 TEST_CASE("settings preview reflects theme, visibility, separation, display mode, and units") {
-    const Palette savedPal = g_pal;
-    const bool savedShowGMeter = g_showGMeter;
-    const bool savedSeparate = g_gmeterSeparate;
-    const GMeterDisplayMode savedMode = g_gmeterDisplayMode;
-    const bool savedUseMph = g_useMph;
-    const AccelerationUnit savedAccelerationUnit = g_accelerationUnit;
-    const int savedLanguage = g_language;
-    const UiText* savedTxt = g_txt;
     const int savedOpen = g_menuOpen;
     const int savedHot = g_menuHot;
 
     CreateFonts();
     g_menuOpen = -1;
     g_menuHot = kHitNone;
-    g_language = 0;
-    g_txt = &kTexts[0];
 
     TelemetrySnapshot snapshot;
     snapshot.speedLimitMps = 25.0f;
 
+    SettingsState settings;
+
     auto capturePreview = [&]() {
-        RenderMenu(snapshot);
+        RenderMenu(settings, snapshot);
         REQUIRE(g_menuCanvas.pixels != nullptr);
         std::vector<uint32_t> out;
         out.reserve(static_cast<size_t>(kMenuColumnWidth) * (kMenuTileBottom - kMenuTileTop));
@@ -2125,24 +2117,18 @@ TEST_CASE("settings preview reflects theme, visibility, separation, display mode
         return out;
     };
 
-    g_pal = kDarkPalette;
-    g_showGMeter = true;
-    g_gmeterSeparate = false;
-    g_gmeterDisplayMode = GMeterDisplayMode::Classic;
-    g_useMph = false;
-    g_accelerationUnit = AccelerationUnit::G;
     const std::vector<uint32_t> base = capturePreview();
 
-    g_pal = kLightPalette;
+    settings.lightTheme = true;
     const std::vector<uint32_t> light = capturePreview();
     CHECK(light != base);
 
-    g_pal = kDarkPalette;
-    g_gmeterDisplayMode = GMeterDisplayMode::Compact;
+    settings.lightTheme = false;
+    settings.gMeterDisplayMode = GMeterDisplayMode::Compact;
     const std::vector<uint32_t> compact = capturePreview();
     CHECK(compact != base);
 
-    g_gmeterDisplayMode = GMeterDisplayMode::Detailed;
+    settings.gMeterDisplayMode = GMeterDisplayMode::Detailed;
     const std::vector<uint32_t> detailed = capturePreview();
     CHECK(detailed != compact);
     CHECK(detailed != base);
@@ -2156,44 +2142,36 @@ TEST_CASE("settings preview reflects theme, visibility, separation, display mode
     CHECK(previewHasCyan);
     CHECK(previewHasPurple);
 
-    g_gmeterSeparate = true;
+    settings.gMeterSeparate = true;
     const std::vector<uint32_t> detailedSeparated = capturePreview();
     CHECK(detailedSeparated != detailed);
 
-    g_pal = kLightPalette;
+    settings.lightTheme = true;
     const std::vector<uint32_t> detailedLightSeparated = capturePreview();
     CHECK(detailedLightSeparated != detailedSeparated);
 
-    g_pal = kDarkPalette;
-    g_gmeterSeparate = false;
-    g_gmeterDisplayMode = GMeterDisplayMode::Compact;
-    g_accelerationUnit = AccelerationUnit::MetersPerSecondSquared;
+    settings.lightTheme = false;
+    settings.gMeterSeparate = false;
+    settings.gMeterDisplayMode = GMeterDisplayMode::Compact;
+    settings.accelerationUnit = AccelerationUnit::MetersPerSecondSquared;
     const std::vector<uint32_t> ms2 = capturePreview();
     CHECK(ms2 != compact);
 
-    g_useMph = true;
+    settings.useMph = true;
     const std::vector<uint32_t> mph = capturePreview();
     CHECK(mph != ms2);
 
-    g_gmeterSeparate = true;
+    settings.gMeterSeparate = true;
     const std::vector<uint32_t> separated = capturePreview();
     CHECK(separated != mph);
 
-    g_showGMeter = false;
+    settings.showGMeter = false;
     const std::vector<uint32_t> hidden = capturePreview();
     CHECK(hidden != separated);
 
     DestroyCanvas(g_menuCanvas);
     DestroyFonts();
 
-    g_pal = savedPal;
-    g_showGMeter = savedShowGMeter;
-    g_gmeterSeparate = savedSeparate;
-    g_gmeterDisplayMode = savedMode;
-    g_useMph = savedUseMph;
-    g_accelerationUnit = savedAccelerationUnit;
-    g_language = savedLanguage;
-    g_txt = savedTxt;
     g_menuOpen = savedOpen;
     g_menuHot = savedHot;
 }
@@ -2353,45 +2331,40 @@ TEST_CASE("acceleration unit menu field exposes two options in every language") 
     CHECK(kFieldCount == 5);
     CHECK(MenuOptionCount(kFieldAccelerationUnits) == 2);
 
-    const UiText* savedTxt = g_txt;
-    const AccelerationUnit savedAccelerationUnit = g_accelerationUnit;
+    SettingsState settings;
 
     for (int i = 0; i < kLanguageCount; ++i) {
-        g_txt = &kTexts[i];
-        CHECK(MenuFieldLabel(kFieldUnits) != nullptr);
-        CHECK(std::wstring(MenuFieldLabel(kFieldUnits)).size() > 0);
-        CHECK(MenuFieldLabel(kFieldAccelerationUnits) != nullptr);
-        CHECK(std::wstring(MenuFieldLabel(kFieldAccelerationUnits)).size() > 0);
-        CHECK(MenuOptionText(kFieldAccelerationUnits, 0) != nullptr);
-        CHECK(std::wstring(MenuOptionText(kFieldAccelerationUnits, 0)).size() > 0);
-        CHECK(MenuOptionText(kFieldAccelerationUnits, 1) != nullptr);
-        CHECK(std::wstring(MenuOptionText(kFieldAccelerationUnits, 1)).size() > 0);
+        settings.language = i;
+        CHECK(MenuFieldLabel(settings, kFieldUnits) != nullptr);
+        CHECK(std::wstring(MenuFieldLabel(settings, kFieldUnits)).size() > 0);
+        CHECK(MenuFieldLabel(settings, kFieldAccelerationUnits) != nullptr);
+        CHECK(std::wstring(MenuFieldLabel(settings, kFieldAccelerationUnits)).size() > 0);
+        CHECK(MenuOptionText(settings, kFieldAccelerationUnits, 0) != nullptr);
+        CHECK(std::wstring(MenuOptionText(settings, kFieldAccelerationUnits, 0)).size() > 0);
+        CHECK(MenuOptionText(settings, kFieldAccelerationUnits, 1) != nullptr);
+        CHECK(std::wstring(MenuOptionText(settings, kFieldAccelerationUnits, 1)).size() > 0);
     }
 
-    g_accelerationUnit = AccelerationUnit::G;
-    CHECK(MenuSelected(kFieldAccelerationUnits) == 0);
-    g_accelerationUnit = AccelerationUnit::MetersPerSecondSquared;
-    CHECK(MenuSelected(kFieldAccelerationUnits) == 1);
-
-    g_txt = savedTxt;
-    g_accelerationUnit = savedAccelerationUnit;
+    settings.language = 0;
+    settings.accelerationUnit = AccelerationUnit::G;
+    CHECK(MenuSelected(settings, kFieldAccelerationUnits) == 0);
+    settings.accelerationUnit = AccelerationUnit::MetersPerSecondSquared;
+    CHECK(MenuSelected(settings, kFieldAccelerationUnits) == 1);
 }
 
 TEST_CASE("g meter display menu field exposes three options in every language and disables when hidden") {
     CHECK(MenuOptionCount(kFieldGMeterDisplay) == 3);
 
-    const UiText* savedTxt = g_txt;
-    const GMeterDisplayMode savedMode = g_gmeterDisplayMode;
-    const bool savedShowGMeter = g_showGMeter;
     const int savedOpen = g_menuOpen;
+    SettingsState settings;
 
     for (int i = 0; i < kLanguageCount; ++i) {
-        g_txt = &kTexts[i];
-        CHECK(MenuFieldLabel(kFieldGMeterDisplay) != nullptr);
-        CHECK(std::wstring(MenuFieldLabel(kFieldGMeterDisplay)).size() > 0);
-        const std::wstring opt0 = MenuOptionText(kFieldGMeterDisplay, 0);
-        const std::wstring opt1 = MenuOptionText(kFieldGMeterDisplay, 1);
-        const std::wstring opt2 = MenuOptionText(kFieldGMeterDisplay, 2);
+        settings.language = i;
+        CHECK(MenuFieldLabel(settings, kFieldGMeterDisplay) != nullptr);
+        CHECK(std::wstring(MenuFieldLabel(settings, kFieldGMeterDisplay)).size() > 0);
+        const std::wstring opt0 = MenuOptionText(settings, kFieldGMeterDisplay, 0);
+        const std::wstring opt1 = MenuOptionText(settings, kFieldGMeterDisplay, 1);
+        const std::wstring opt2 = MenuOptionText(settings, kFieldGMeterDisplay, 2);
         CHECK(opt0.size() > 0);
         CHECK(opt1.size() > 0);
         CHECK(opt2.size() > 0);
@@ -2400,12 +2373,13 @@ TEST_CASE("g meter display menu field exposes three options in every language an
         CHECK(opt0 != opt2);
     }
 
-    g_gmeterDisplayMode = GMeterDisplayMode::Classic;
-    CHECK(MenuSelected(kFieldGMeterDisplay) == 0);
-    g_gmeterDisplayMode = GMeterDisplayMode::Compact;
-    CHECK(MenuSelected(kFieldGMeterDisplay) == 1);
-    g_gmeterDisplayMode = GMeterDisplayMode::Detailed;
-    CHECK(MenuSelected(kFieldGMeterDisplay) == 2);
+    settings.language = 0;
+    settings.gMeterDisplayMode = GMeterDisplayMode::Classic;
+    CHECK(MenuSelected(settings, kFieldGMeterDisplay) == 0);
+    settings.gMeterDisplayMode = GMeterDisplayMode::Compact;
+    CHECK(MenuSelected(settings, kFieldGMeterDisplay) == 1);
+    settings.gMeterDisplayMode = GMeterDisplayMode::Detailed;
+    CHECK(MenuSelected(settings, kFieldGMeterDisplay) == 2);
 
     const RECT showRect = MenuCheckRect(kCheckShowG);
     const RECT fieldRect = MenuFieldRect(kFieldGMeterDisplay);
@@ -2418,21 +2392,18 @@ TEST_CASE("g meter display menu field exposes three options in every language an
     const int cy = (fieldRect.top + fieldRect.bottom) / 2;
 
     g_menuOpen = -1;
-    g_showGMeter = true;
-    CHECK(MenuFieldEnabled(kFieldGMeterDisplay));
-    CHECK(MenuHitTest(cx, cy) == kHitField + kFieldGMeterDisplay);
+    settings.showGMeter = true;
+    CHECK(MenuFieldEnabled(settings, kFieldGMeterDisplay));
+    CHECK(MenuHitTest(settings, cx, cy) == kHitField + kFieldGMeterDisplay);
 
-    g_showGMeter = false;
-    CHECK_FALSE(MenuFieldEnabled(kFieldGMeterDisplay));
-    CHECK(MenuHitTest(cx, cy) == kHitNone);
+    settings.showGMeter = false;
+    CHECK_FALSE(MenuFieldEnabled(settings, kFieldGMeterDisplay));
+    CHECK(MenuHitTest(settings, cx, cy) == kHitNone);
 
     const RECT optRect = MenuOptionRect(kFieldGMeterDisplay, 0);
     g_menuOpen = kFieldGMeterDisplay;
-    CHECK(MenuHitTest((optRect.left + optRect.right) / 2, (optRect.top + optRect.bottom) / 2) == kHitNone);
+    CHECK(MenuHitTest(settings, (optRect.left + optRect.right) / 2, (optRect.top + optRect.bottom) / 2) == kHitNone);
 
-    g_txt = savedTxt;
-    g_gmeterDisplayMode = savedMode;
-    g_showGMeter = savedShowGMeter;
     g_menuOpen = savedOpen;
 }
 

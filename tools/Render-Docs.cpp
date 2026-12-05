@@ -132,10 +132,8 @@ int wmain(int argc, const wchar_t* const* argv) {
     if (FAILED(CoInitializeEx(nullptr, COINIT_MULTITHREADED))) return 1;
 
     g_module = GetModuleHandleW(nullptr);
-    g_language = 0;
-    g_txt = &kTexts[0];
-    g_useMph = false;
-    g_transparency = 0;
+    SettingsState menuState;
+    menuState.transparency = 24;
     CreateFonts();
     MainPanelCompositor compositor(g_module);
 
@@ -163,14 +161,7 @@ int wmain(int argc, const wchar_t* const* argv) {
 
     const bool previewOk = SavePng(argv[1], kPreviewW, kPreviewH, preview);
 
-    g_pal = kDarkPalette;
-    g_gmeterSeparate = false;
-    g_showGMeter = true;
-    g_transparency = 24;
-    g_language = 0;
-    g_txt = &kTexts[0];
-    g_useMph = false;
-    RenderMenu(snapshot);
+    RenderMenu(menuState, snapshot);
     std::vector<uint32_t> settings(static_cast<size_t>(kOpacityMenuWidth) * kOpacityMenuHeight);
     for (size_t i = 0; i < settings.size(); ++i) {
         settings[i] = 0xFF000000u | (g_menuCanvas.pixels[i] & 0x00FFFFFFu);
