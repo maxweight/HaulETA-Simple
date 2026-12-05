@@ -17,33 +17,6 @@ void FillCheckerboard(std::vector<uint32_t>& canvas, int width, int height) {
     }
 }
 
-void BlitPremultiplied(std::vector<uint32_t>& dst, int dstW, int dstH,
-    const uint32_t* src, int srcW, int srcH, int dx, int dy) {
-    for (int y = 0; y < srcH; ++y) {
-        const int ty = dy + y;
-        if (ty < 0 || ty >= dstH) continue;
-        for (int x = 0; x < srcW; ++x) {
-            const int tx = dx + x;
-            if (tx < 0 || tx >= dstW) continue;
-            const uint32_t p = src[static_cast<size_t>(y) * srcW + x];
-            const uint32_t pa = p >> 24;
-            if (pa == 0) continue;
-            const uint32_t pr = (p >> 16) & 255;
-            const uint32_t pg = (p >> 8) & 255;
-            const uint32_t pb = p & 255;
-            const uint32_t d = dst[static_cast<size_t>(ty) * dstW + tx];
-            const uint32_t dr = (d >> 16) & 255;
-            const uint32_t dg = (d >> 8) & 255;
-            const uint32_t db = d & 255;
-            const uint32_t keep = 255 - pa;
-            const uint32_t r = std::min(255u, pr + dr * keep / 255);
-            const uint32_t g = std::min(255u, pg + dg * keep / 255);
-            const uint32_t b = std::min(255u, pb + db * keep / 255);
-            dst[static_cast<size_t>(ty) * dstW + tx] = 0xFF000000u | (r << 16) | (g << 8) | b;
-        }
-    }
-}
-
 bool SavePng(const wchar_t* path, int width, int height, const std::vector<uint32_t>& bgra) {
     IWICImagingFactory* factory = nullptr;
     if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
@@ -112,16 +85,8 @@ bool RenderSurfaceSample(const TelemetrySnapshot& snapshot, const GMeter& meter,
     request.glow = glow;
 
     const PanelFrames frames = compositor.Render(request);
-    if (!frames.main.Pixels()) return false;
-    BlitPremultiplied(out, outW, outH, frames.main.Pixels(),
-        frames.main.WindowWidth(), frames.main.WindowHeight(), x, y);
-    if (frames.gCard.Active()) {
-        if (!frames.gCard.Pixels()) return false;
-        const MainPanelLayout layout(request.showGMeter, request.gMeterSeparate);
-        const int gx = x + frames.main.PanelWidth() + layout.CardGap();
-        BlitPremultiplied(out, outW, outH, frames.gCard.Pixels(),
-            frames.gCard.WindowWidth(), frames.gCard.WindowHeight(), gx, y);
-    }
+    if (!frames.main.Pixels() || (frames.gCard.Active() && !frames.gCard.Pixels())) return false;
+    frames.BlitPreview(PixelTarget{out.data(), outW, outH}, x + kGlowMargin, y + kGlowMargin, std::nullopt);
     return true;
 }
 

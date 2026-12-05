@@ -1257,56 +1257,59 @@ TEST_CASE("a shape clips against the size of its target") {
 
 TEST_CASE("the layout sizes the main panel and the g meter card") {
     const MainPanelLayout combined(true, false);
-    CHECK(combined.MainWidth() == 188);
-    CHECK(combined.MainHeight() == 104);
-    CHECK(combined.MainWindowWidth() == 216);
-    CHECK(combined.MainWindowHeight() == 132);
-    CHECK(combined.CardWidth() == 114);
-    CHECK(combined.CardWindowWidth() == 142);
+    CHECK(combined.Main().width == 188);
+    CHECK(combined.Main().height == 104);
+    CHECK(combined.Main().windowWidth == 216);
+    CHECK(combined.Main().windowHeight == 132);
+    CHECK(combined.Card().width == 114);
+    CHECK(combined.Card().windowWidth == 142);
     CHECK(combined.CardGap() == 24);
     CHECK(combined.CardOffset() == 74);
+    CHECK(combined.CardOffset() + combined.Card().width == combined.Main().width);
     CHECK(combined.GlowMargin() == 14);
     CHECK_FALSE(combined.CardShown());
 
     const MainPanelLayout separated(true, true);
-    CHECK(separated.MainWidth() == 72);
-    CHECK(separated.MainWindowWidth() == 100);
-    CHECK(separated.CardWidth() == 114);
+    CHECK(separated.Main().width == 72);
+    CHECK(separated.Main().windowWidth == 100);
+    CHECK(separated.Card().width == 114);
     CHECK(separated.CardShown());
 
     const MainPanelLayout hidden(false, false);
-    CHECK(hidden.MainWidth() == 72);
+    CHECK(hidden.Main().width == 72);
     CHECK_FALSE(hidden.CardShown());
 
     const MainPanelLayout hiddenSeparated(false, true);
-    CHECK(hiddenSeparated.MainWidth() == 72);
+    CHECK(hiddenSeparated.Main().width == 72);
     CHECK_FALSE(hiddenSeparated.CardShown());
 
     const MainPanelLayout compactCombined(true, false, GMeterDisplayMode::Compact);
-    CHECK(compactCombined.MainWidth() == 200);
-    CHECK(compactCombined.MainWindowWidth() == 228);
-    CHECK(compactCombined.CardWidth() == 126);
-    CHECK(compactCombined.CardWindowWidth() == 154);
+    CHECK(compactCombined.Main().width == 200);
+    CHECK(compactCombined.Main().windowWidth == 228);
+    CHECK(compactCombined.Card().width == 126);
+    CHECK(compactCombined.Card().windowWidth == 154);
+    CHECK(compactCombined.CardOffset() + compactCombined.Card().width == compactCombined.Main().width);
     CHECK(compactCombined.CardOffset() == 74);
     CHECK_FALSE(compactCombined.CardShown());
 
     const MainPanelLayout compactSeparated(true, true, GMeterDisplayMode::Compact);
-    CHECK(compactSeparated.MainWidth() == 72);
-    CHECK(compactSeparated.CardWidth() == 126);
+    CHECK(compactSeparated.Main().width == 72);
+    CHECK(compactSeparated.Card().width == 126);
     CHECK(compactSeparated.CardShown());
 
     const MainPanelLayout detailedCombined(true, false, GMeterDisplayMode::Detailed);
-    CHECK(detailedCombined.MainWidth() == 248);
-    CHECK(detailedCombined.MainWindowWidth() == 276);
-    CHECK(detailedCombined.CardWidth() == 174);
-    CHECK(detailedCombined.CardWindowWidth() == 202);
+    CHECK(detailedCombined.Main().width == 248);
+    CHECK(detailedCombined.Main().windowWidth == 276);
+    CHECK(detailedCombined.Card().width == 174);
+    CHECK(detailedCombined.Card().windowWidth == 202);
+    CHECK(detailedCombined.CardOffset() + detailedCombined.Card().width == detailedCombined.Main().width);
     CHECK(detailedCombined.CardOffset() == 74);
     CHECK_FALSE(detailedCombined.CardShown());
 
     const MainPanelLayout detailedSeparated(true, true, GMeterDisplayMode::Detailed);
-    CHECK(detailedSeparated.MainWidth() == 72);
-    CHECK(detailedSeparated.CardWidth() == 174);
-    CHECK(detailedSeparated.CardWindowWidth() == 202);
+    CHECK(detailedSeparated.Main().width == 72);
+    CHECK(detailedSeparated.Card().width == 174);
+    CHECK(detailedSeparated.Card().windowWidth == 202);
     CHECK(detailedSeparated.CardShown());
 }
 
@@ -3148,15 +3151,15 @@ TEST_CASE("overlay controller defaults the overlays relative to the game viewpor
     const OverlayRefresh refresh = controller.Refresh(DrivingSnapshot(), settings, ClientViewport(), false, 0, true);
 
     CHECK(refresh.place);
-    CHECK(refresh.main.width == layout.MainWidth());
-    CHECK(refresh.main.height == layout.MainHeight());
-    CHECK(refresh.main.windowWidth == layout.MainWindowWidth());
-    CHECK(refresh.main.windowHeight == layout.MainWindowHeight());
+    CHECK(refresh.main.width == layout.Main().width);
+    CHECK(refresh.main.height == layout.Main().height);
+    CHECK(refresh.main.windowWidth == layout.Main().windowWidth);
+    CHECK(refresh.main.windowHeight == layout.Main().windowHeight);
     CHECK(refresh.mainX == 412);
     CHECK(refresh.mainY == 498);
-    CHECK(refresh.card.width == layout.CardWidth());
+    CHECK(refresh.card.width == layout.Card().width);
     CHECK(refresh.cardX == 412 + layout.CardOffset());
-    CHECK(refresh.cardY == 498 - layout.MainHeight() - layout.CardGap());
+    CHECK(refresh.cardY == 498 - layout.Main().height - layout.CardGap());
 }
 
 TEST_CASE("overlay controller clamps a saved position that overflows both client axes") {
@@ -3170,11 +3173,11 @@ TEST_CASE("overlay controller clamps a saved position that overflows both client
     const GameViewport viewport = ClientViewport();
 
     CHECK(refresh.place);
-    CHECK(refresh.mainX == viewport.left + viewport.width - layout.MainWidth());
+    CHECK(refresh.mainX == viewport.left + viewport.width - layout.Main().width);
     CHECK(refresh.mainX != clamped.x);
     CHECK(refresh.mainY == viewport.top);
     CHECK(refresh.mainY != clamped.y);
-    CHECK(refresh.cardX == viewport.left + viewport.width - layout.CardWidth());
+    CHECK(refresh.cardX == viewport.left + viewport.width - layout.Card().width);
     CHECK(refresh.cardY == viewport.top);
 }
 
@@ -3195,7 +3198,7 @@ TEST_CASE("overlay controller clamps saved placement inside the game client area
     CHECK(clamped.mainX != settings.position.x);
     CHECK(clamped.mainY != settings.position.y);
     CHECK(clamped.cardX == clamped.mainX + layout.CardOffset());
-    CHECK(clamped.cardY == clamped.mainY - layout.MainHeight() - layout.CardGap());
+    CHECK(clamped.cardY == clamped.mainY - layout.Main().height - layout.CardGap());
 
     GameViewport withoutClient = ClientViewport();
     withoutClient.hasClient = false;
@@ -3216,7 +3219,7 @@ TEST_CASE("overlay controller clamps the separated g meter card inside the game 
     const OverlayRefresh refresh = controller.Refresh(DrivingSnapshot(), settings, ClientViewport(), false, 0, true);
     const MainPanelLayout layout(settings.showGMeter, settings.gMeterSeparate, settings.gMeterDisplayMode);
     CHECK(refresh.showCard);
-    CHECK(refresh.card.width == layout.CardWidth());
+    CHECK(refresh.card.width == layout.Card().width);
     CHECK(refresh.cardX == 986);
     CHECK(refresh.cardY == 50);
 }
