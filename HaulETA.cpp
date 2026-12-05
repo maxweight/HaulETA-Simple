@@ -400,7 +400,6 @@ constexpr Palette kDarkPalette{false, {140, 156, 168}, {64, 196, 255},
     {206, 214, 220}, 0.55, {255, 255, 255}, 0.16};
 constexpr Palette kLightPalette{true, {126, 126, 140}, {108, 76, 245},
     {72, 72, 88}, 0.20, {0, 0, 0}, 0.07};
-Palette g_pal = kDarkPalette;
 constexpr int kPaperTextureId = 106;
 
 struct UiText {
@@ -507,13 +506,8 @@ constexpr GMeterDisplayModeEntry kGMeterDisplayModes[] = {
 };
 constexpr int kGMeterDisplayModeCount = static_cast<int>(sizeof(kGMeterDisplayModes) / sizeof(kGMeterDisplayModes[0]));
 
-int g_language = 0;
-const UiText* g_txt = &kTexts[0];
-
 enum class AccelerationUnit { G, MetersPerSecondSquared };
 
-bool g_useMph = false;
-AccelerationUnit g_accelerationUnit = AccelerationUnit::G;
 constexpr double SpeedInUnits(double metresPerSecond, bool useMph) { return metresPerSecond * (useMph ? 2.2369362921 : 3.6); }
 const wchar_t* SpeedUnitText(const UiText* text, bool useMph) { return useMph ? text->mph : text->kmh; }
 constexpr double AccelerationInUnits(double g, AccelerationUnit unit) {
@@ -562,16 +556,141 @@ HWND g_gameWindow = nullptr;
 bool g_dragMode = false;
 bool g_overlayVisible = false;
 long long g_lastWindowRefreshMs = 0;
-int g_transparency = kDefaultTransparency;
 struct WindowPosition { int x; int y; bool saved; };
-WindowPosition g_position{0, 0, false};
-WindowPosition g_gPosition{0, 0, false};
-bool g_gmeterSeparate = false;
-bool g_showGMeter = true;
-GMeterDisplayMode g_gmeterDisplayMode = GMeterDisplayMode::Classic;
-HWND g_gWindow = nullptr;
 
-bool GMeterCardShown() { return g_showGMeter && g_gmeterSeparate; }
+struct SettingsState {
+    int language = 0;
+    bool useMph = false;
+    AccelerationUnit accelerationUnit = AccelerationUnit::G;
+    bool lightTheme = false;
+    int transparency = kDefaultTransparency;
+    WindowPosition position{0, 0, false};
+    WindowPosition gMeterPosition{0, 0, false};
+    bool gMeterSeparate = false;
+    bool showGMeter = true;
+    GMeterDisplayMode gMeterDisplayMode = GMeterDisplayMode::Classic;
+};
+
+class SettingsStore {
+public:
+    explicit SettingsStore(std::wstring file) : path(std::move(file)) {}
+    SettingsState Load() const;
+    void Save(const SettingsState& settings) const;
+
+private:
+    std::wstring path;
+};
+
+int ReadIniInt(const wchar_t* file, const wchar_t* section, const wchar_t* key, int fallback) {
+    return static_cast<int>(GetPrivateProfileIntW(section, key, fallback, file));
+}
+
+std::wstring ReadIniText(const wchar_t* file, const wchar_t* section, const wchar_t* key, const wchar_t* fallback) {
+    wchar_t value[16]{};
+    GetPrivateProfileStringW(section, key, fallback, value, _countof(value), file);
+    return std::wstring(value);
+}
+
+bool IniTextEquals(const wchar_t* file, const wchar_t* section, const wchar_t* key,
+    const wchar_t* fallback, const wchar_t* expected) {
+    return _wcsicmp(ReadIniText(file, section, key, fallback).c_str(), expected) == 0;
+}
+
+WindowPosition ReadIniPosition(const wchar_t* file, const wchar_t* section, WindowPosition fallback) {
+    return WindowPosition{ReadIniInt(file, section, L"x", fallback.x),
+        ReadIniInt(file, section, L"y", fallback.y),
+        ReadIniInt(file, section, L"saved", fallback.saved ? 1 : 0) != 0};
+}
+
+void WriteIniInt(const wchar_t* file, const wchar_t* section, const wchar_t* key, int value) {
+    wchar_t text[32]{};
+    _itow_s(value, text, 10);
+    WritePrivateProfileStringW(section, key, text, file);
+}
+
+void WriteIniText(const wchar_t* file, const wchar_t* section, const wchar_t* key, const wchar_t* value) {
+    WritePrivateProfileStringW(section, key, value, file);
+}
+
+void WriteIniPosition(const wchar_t* file, const wchar_t* section, WindowPosition position) {
+    WriteIniInt(file, section, L"x", position.x);
+    WriteIniInt(file, section, L"y", position.y);
+    WriteIniInt(file, section, L"saved", position.saved ? 1 : 0);
+}
+
+const wchar_t* GMeterDisplayModeValue(GMeterDisplayMode mode) {
+    for (const GMeterDisplayModeEntry& entry : kGMeterDisplayModes)
+        if (entry.mode == mode) return entry.iniValue;
+    return kGMeterDisplayModes[0].iniValue;
+}
+
+GMeterDisplayMode GMeterDisplayModeFrom(const std::wstring& value) {
+    for (const GMeterDisplayModeEntry& entry : kGMeterDisplayModes)
+        if (_wcsicmp(value.c_str(), entry.iniValue) == 0) return entry.mode;
+    return kGMeterDisplayModes[0].mode;
+}
+
+SettingsState SettingsStore::Load() const {
+    SettingsState settings;
+    if (path.empty()) return settings;
+    const wchar_t* file = path.c_str();
+    const WindowPosition legacyWindow{ReadIniInt(file, L"window", L"x", 0),
+        ReadIniInt(file, L"window", L"y", 0), ReadIniInt(file, L"window", L"saved", 0) != 0};
+    settings.position = ReadIniPosition(file, L"simple", legacyWindow);
+    const int legacyTransparency = ReadIniInt(file, L"transparency", L"eta", settings.transparency);
+    settings.transparency = std::clamp(ReadIniInt(file, L"transparency", L"slider", legacyTransparency),
+        0, kMaxTransparency);
+    settings.gMeterPosition = ReadIniPosition(file, L"gmeter", WindowPosition{0, 0, false});
+    settings.gMeterSeparate = ReadIniInt(file, L"layout", L"gmeter_separate", 0) != 0;
+    settings.showGMeter = ReadIniInt(file, L"layout", L"show_gmeter", 1) != 0;
+    settings.gMeterDisplayMode = GMeterDisplayModeFrom(ReadIniText(file, L"layout", L"gmeter_display",
+        kGMeterDisplayModes[0].iniValue));
+    settings.useMph = IniTextEquals(file, L"appearance", L"units", L"kmh", L"mph");
+    settings.accelerationUnit = IniTextEquals(file, L"appearance", L"acceleration_units", L"g", L"ms2")
+        ? AccelerationUnit::MetersPerSecondSquared
+        : AccelerationUnit::G;
+    settings.lightTheme = ReadIniInt(file, L"appearance", L"theme", 0) == 1;
+    const std::wstring code = ReadIniText(file, L"appearance", L"language", L"en");
+    settings.language = 0;
+    for (int i = 0; i < kLanguageCount; ++i)
+        if (_wcsicmp(code.c_str(), kLanguageCodes[i]) == 0) settings.language = i;
+    return settings;
+}
+
+void SettingsStore::Save(const SettingsState& settings) const {
+    if (path.empty()) return;
+    const wchar_t* file = path.c_str();
+    const int language = std::clamp(settings.language, 0, kLanguageCount - 1);
+    WriteIniText(file, L"appearance", L"theme", settings.lightTheme ? L"1" : L"0");
+    WriteIniText(file, L"appearance", L"language", kLanguageCodes[language]);
+    WriteIniText(file, L"appearance", L"units", settings.useMph ? L"mph" : L"kmh");
+    WriteIniText(file, L"appearance", L"acceleration_units",
+        settings.accelerationUnit == AccelerationUnit::MetersPerSecondSquared ? L"ms2" : L"g");
+    WriteIniText(file, L"layout", L"gmeter_separate", settings.gMeterSeparate ? L"1" : L"0");
+    WriteIniText(file, L"layout", L"show_gmeter", settings.showGMeter ? L"1" : L"0");
+    WriteIniText(file, L"layout", L"gmeter_display", GMeterDisplayModeValue(settings.gMeterDisplayMode));
+    WriteIniInt(file, L"transparency", L"slider", settings.transparency);
+    WriteIniPosition(file, L"simple", settings.position);
+    WriteIniPosition(file, L"gmeter", settings.gMeterPosition);
+}
+
+SettingsState g_settings;
+
+const Palette& PaletteFor(const SettingsState& settings) {
+    return settings.lightTheme ? kLightPalette : kDarkPalette;
+}
+
+int LanguageIndex(const SettingsState& settings) {
+    return std::clamp(settings.language, 0, kLanguageCount - 1);
+}
+
+const UiText* TextFor(const SettingsState& settings) { return &kTexts[LanguageIndex(settings)]; }
+
+bool GMeterCardShown(const SettingsState& settings) {
+    return settings.showGMeter && settings.gMeterSeparate;
+}
+
+HWND g_gWindow = nullptr;
 
 struct Fonts {
     HFONT limit = nullptr;
@@ -597,135 +716,22 @@ std::wstring SettingsPath() {
     return folder + L"\\settings.ini";
 }
 
-bool AppearanceSettingEquals(const wchar_t* file, const wchar_t* key, const wchar_t* fallback, const wchar_t* expected) {
-    wchar_t value[16]{};
-    GetPrivateProfileStringW(L"appearance", key, fallback, value, _countof(value), file);
-    return _wcsicmp(value, expected) == 0;
+SettingsStore& HostSettingsStore() {
+    static SettingsStore store(SettingsPath());
+    return store;
 }
 
-void SaveAppearanceSettingTo(const wchar_t* file, const wchar_t* key, const wchar_t* value) {
-    WritePrivateProfileStringW(L"appearance", key, value, file);
-}
-
-void SaveAppearanceSetting(const wchar_t* key, const wchar_t* value) {
-    const auto path = SettingsPath();
-    if (path.empty()) return;
-    SaveAppearanceSettingTo(path.c_str(), key, value);
-}
-
-AccelerationUnit LoadAccelerationUnitFrom(const wchar_t* file) {
-    return AppearanceSettingEquals(file, L"acceleration_units", L"g", L"ms2")
-        ? AccelerationUnit::MetersPerSecondSquared
-        : AccelerationUnit::G;
-}
-
-void SaveAccelerationUnitTo(const wchar_t* file, AccelerationUnit unit) {
-    SaveAppearanceSettingTo(file, L"acceleration_units",
-        unit == AccelerationUnit::MetersPerSecondSquared ? L"ms2" : L"g");
-}
-
-GMeterDisplayMode LoadGMeterDisplayModeFrom(const wchar_t* file) {
-    wchar_t value[16]{};
-    GetPrivateProfileStringW(L"layout", L"gmeter_display", kGMeterDisplayModes[0].iniValue, value, _countof(value), file);
-    for (const GMeterDisplayModeEntry& entry : kGMeterDisplayModes)
-        if (_wcsicmp(value, entry.iniValue) == 0) return entry.mode;
-    return kGMeterDisplayModes[0].mode;
-}
-
-void SaveGMeterDisplayModeTo(const wchar_t* file, GMeterDisplayMode mode) {
-    const wchar_t* value = kGMeterDisplayModes[0].iniValue;
-    for (const GMeterDisplayModeEntry& entry : kGMeterDisplayModes)
-        if (entry.mode == mode) { value = entry.iniValue; break; }
-    WritePrivateProfileStringW(L"layout", L"gmeter_display", value, file);
-}
-
-void LoadSettings() {
-    const auto path = SettingsPath();
-    if (path.empty()) return;
-    const wchar_t* file = path.c_str();
-    const int legacyX = GetPrivateProfileIntW(L"window", L"x", 0, file);
-    const int legacyY = GetPrivateProfileIntW(L"window", L"y", 0, file);
-    const int legacySaved = GetPrivateProfileIntW(L"window", L"saved", 0, file);
-    g_position.x = GetPrivateProfileIntW(L"simple", L"x", legacyX, file);
-    g_position.y = GetPrivateProfileIntW(L"simple", L"y", legacyY, file);
-    g_position.saved = GetPrivateProfileIntW(L"simple", L"saved", legacySaved, file) != 0;
-    const int legacyTransparency = GetPrivateProfileIntW(L"transparency", L"eta", kDefaultTransparency, file);
-    g_transparency = std::clamp(static_cast<int>(GetPrivateProfileIntW(L"transparency", L"slider",
-        legacyTransparency, file)), 0, kMaxTransparency);
-    auto readPosition = [file](const wchar_t* section) {
-        return WindowPosition{static_cast<int>(GetPrivateProfileIntW(section, L"x", 0, file)),
-            static_cast<int>(GetPrivateProfileIntW(section, L"y", 0, file)),
-            GetPrivateProfileIntW(section, L"saved", 0, file) != 0};
+void SavePositions(SettingsState& settings) {
+    auto capture = [](HWND window, WindowPosition fallback) {
+        RECT r{};
+        if (!window || !GetWindowRect(window, &r)) return fallback;
+        return WindowPosition{r.left + kGlowMargin, r.top + kGlowMargin, true};
     };
-    g_gPosition = readPosition(L"gmeter");
-    g_gmeterSeparate = GetPrivateProfileIntW(L"layout", L"gmeter_separate", 0, file) != 0;
-    g_showGMeter = GetPrivateProfileIntW(L"layout", L"show_gmeter", 1, file) != 0;
-    g_gmeterDisplayMode = LoadGMeterDisplayModeFrom(file);
-    g_useMph = AppearanceSettingEquals(file, L"units", L"kmh", L"mph");
-    g_accelerationUnit = LoadAccelerationUnitFrom(file);
-    g_pal = GetPrivateProfileIntW(L"appearance", L"theme", 0, file) == 1 ? kLightPalette : kDarkPalette;
-    wchar_t code[16]{};
-    GetPrivateProfileStringW(L"appearance", L"language", L"en", code, _countof(code), file);
-    g_language = 0;
-    for (int i = 0; i < kLanguageCount; ++i)
-        if (_wcsicmp(code, kLanguageCodes[i]) == 0) g_language = i;
-    g_txt = &kTexts[g_language];
+    if (HWND main = g_window.load()) settings.position = capture(main, settings.position);
+    if (GMeterCardShown(settings) && g_gWindow && IsWindowVisible(g_gWindow))
+        settings.gMeterPosition = capture(g_gWindow, settings.gMeterPosition);
+    HostSettingsStore().Save(settings);
 }
-
-void SavePosition(HWND window, const wchar_t* section, WindowPosition& position) {
-    if (!window) return;
-    RECT r{};
-    if (!GetWindowRect(window, &r)) return;
-    const auto path = SettingsPath();
-    if (path.empty()) return;
-    wchar_t value[32]{};
-    const int x = r.left + kGlowMargin;
-    const int y = r.top + kGlowMargin;
-    _itow_s(x, value, 10); WritePrivateProfileStringW(section, L"x", value, path.c_str());
-    _itow_s(y, value, 10); WritePrivateProfileStringW(section, L"y", value, path.c_str());
-    WritePrivateProfileStringW(section, L"saved", L"1", path.c_str());
-    position = {x, y, true};
-}
-
-void SaveAllPositions() {
-    if (HWND main = g_window.load()) SavePosition(main, L"simple", g_position);
-    if (GMeterCardShown() && g_gWindow && IsWindowVisible(g_gWindow)) SavePosition(g_gWindow, L"gmeter", g_gPosition);
-}
-
-void SaveLayout() {
-    const auto path = SettingsPath();
-    if (path.empty()) return;
-    WritePrivateProfileStringW(L"layout", L"gmeter_separate", g_gmeterSeparate ? L"1" : L"0", path.c_str());
-    WritePrivateProfileStringW(L"layout", L"show_gmeter", g_showGMeter ? L"1" : L"0", path.c_str());
-    SaveGMeterDisplayModeTo(path.c_str(), g_gmeterDisplayMode);
-}
-
-void SaveUnits() {
-    SaveAppearanceSetting(L"units", g_useMph ? L"mph" : L"kmh");
-}
-
-void SaveAccelerationUnits() {
-    SaveAppearanceSetting(L"acceleration_units",
-        g_accelerationUnit == AccelerationUnit::MetersPerSecondSquared ? L"ms2" : L"g");
-}
-
-void SaveTheme() {
-    const auto path = SettingsPath();
-    if (path.empty()) return;
-    WritePrivateProfileStringW(L"appearance", L"theme", g_pal.light ? L"1" : L"0", path.c_str());
-    WritePrivateProfileStringW(L"appearance", L"language", kLanguageCodes[g_language], path.c_str());
-}
-
-void SaveTransparency() {
-    const auto path = SettingsPath();
-    if (path.empty()) return;
-    wchar_t value[16]{};
-    _itow_s(g_transparency, value, 10);
-    WritePrivateProfileStringW(L"transparency", L"slider", value, path.c_str());
-}
-
-void PresentAll();
-void ApplyWindowTransparency();
 
 struct ChannelRegistration {
     const char* name;
@@ -1795,19 +1801,19 @@ struct RetainedFrame {
 RetainedFrame g_retainedMain;
 RetainedFrame g_retainedCard;
 
-BYTE PresentAlpha() {
-    return static_cast<BYTE>((100 - g_transparency) * 255 / 100);
+BYTE PresentAlpha(const SettingsState& settings) {
+    return static_cast<BYTE>((100 - settings.transparency) * 255 / 100);
 }
 
-MainPanelRequest BuildMainPanelRequest(const TelemetrySnapshot& snapshot) {
+MainPanelRequest BuildMainPanelRequest(const TelemetrySnapshot& snapshot, const SettingsState& settings) {
     MainPanelRequest request;
-    request.lightTheme = g_pal.light;
-    request.showGMeter = g_showGMeter;
-    request.gMeterSeparate = g_gmeterSeparate;
-    request.useMph = g_useMph;
-    request.accelerationUnit = g_accelerationUnit;
-    request.gMeterDisplayMode = g_gmeterDisplayMode;
-    request.language = g_language;
+    request.lightTheme = settings.lightTheme;
+    request.showGMeter = settings.showGMeter;
+    request.gMeterSeparate = settings.gMeterSeparate;
+    request.useMph = settings.useMph;
+    request.accelerationUnit = settings.accelerationUnit;
+    request.gMeterDisplayMode = settings.gMeterDisplayMode;
+    request.language = LanguageIndex(settings);
     request.dragMode = g_dragMode;
     request.speedLimitMps = snapshot.speedLimitMps;
     request.gForce = g_gmeter.Read();
@@ -1815,35 +1821,37 @@ MainPanelRequest BuildMainPanelRequest(const TelemetrySnapshot& snapshot) {
     return request;
 }
 
-void PresentLayered(HWND window, HDC source, int width, int height) {
+void PresentLayered(HWND window, HDC source, int width, int height, const SettingsState& settings) {
     if (!window || !source) return;
     POINT origin{0, 0};
     SIZE size{width, height};
-    BLENDFUNCTION blend{AC_SRC_OVER, 0, PresentAlpha(), AC_SRC_ALPHA};
+    BLENDFUNCTION blend{AC_SRC_OVER, 0, PresentAlpha(settings), AC_SRC_ALPHA};
     UpdateLayeredWindow(window, nullptr, nullptr, &size, source, &origin, 0, &blend, ULW_ALPHA);
 }
 
-void PresentFrame(HWND window, const SurfaceFrame& frame) {
+void PresentFrame(HWND window, const SurfaceFrame& frame, const SettingsState& settings) {
     if (!window || !frame.Active() || !frame.Dc()) return;
-    PresentLayered(window, frame.Dc(), frame.WindowWidth(), frame.WindowHeight());
+    PresentLayered(window, frame.Dc(), frame.WindowWidth(), frame.WindowHeight(), settings);
 }
 
 RetainedFrame Retain(const SurfaceFrame& frame) {
     return RetainedFrame{frame.Dc(), frame.WindowWidth(), frame.WindowHeight(), frame.Active()};
 }
 
-void PresentAll() {
+void PresentAll(const SettingsState& settings) {
     if (!g_compositor) return;
-    const PanelFrames frames = g_compositor->Render(BuildMainPanelRequest(g_telemetry.Read()));
+    const PanelFrames frames = g_compositor->Render(BuildMainPanelRequest(g_telemetry.Read(), settings));
     g_retainedMain = Retain(frames.main);
     g_retainedCard = Retain(frames.gCard);
-    if (frames.main.Active() && frames.main.Updated()) PresentFrame(g_window.load(), frames.main);
-    if (frames.gCard.Active() && frames.gCard.Updated()) PresentFrame(g_gWindow, frames.gCard);
+    if (frames.main.Active() && frames.main.Updated()) PresentFrame(g_window.load(), frames.main, settings);
+    if (frames.gCard.Active() && frames.gCard.Updated()) PresentFrame(g_gWindow, frames.gCard, settings);
 }
 
-void ApplyWindowTransparency() {
-    if (g_retainedMain.active) PresentLayered(g_window.load(), g_retainedMain.source, g_retainedMain.width, g_retainedMain.height);
-    if (g_retainedCard.active) PresentLayered(g_gWindow, g_retainedCard.source, g_retainedCard.width, g_retainedCard.height);
+void ApplyWindowTransparency(const SettingsState& settings) {
+    if (g_retainedMain.active)
+        PresentLayered(g_window.load(), g_retainedMain.source, g_retainedMain.width, g_retainedMain.height, settings);
+    if (g_retainedCard.active)
+        PresentLayered(g_gWindow, g_retainedCard.source, g_retainedCard.width, g_retainedCard.height, settings);
 }
 
 void StartGlowAnimation(HWND window) {
@@ -1852,13 +1860,13 @@ void StartGlowAnimation(HWND window) {
     g_glowTimer.running = SetTimer(window, kGlowTimerId, 16, nullptr) != 0;
 }
 
-void OnGlowTimer(HWND window) {
+void OnGlowTimer(HWND window, const SettingsState& settings) {
     const long long now = SteadyMillis();
     const double dt = static_cast<double>(now - g_glowTimer.lastMs) / 1000.0;
     g_glowTimer.lastMs = now;
     const TelemetrySnapshot snapshot = g_telemetry.Read();
     g_glowTimer.state.Advance(snapshot, dt);
-    if (g_overlayVisible || g_dragMode) PresentAll();
+    if (g_overlayVisible || g_dragMode) PresentAll(settings);
     if (g_glowTimer.state.Settled(snapshot)) {
         KillTimer(window, kGlowTimerId);
         g_glowTimer.running = false;
@@ -1997,7 +2005,7 @@ void CloseGameLog() {
     g_logWatch = GameLogWatch{};
 }
 
-void RefreshOverlayState(bool force = false) {
+void RefreshOverlayState(const SettingsState& settings, bool force = false) {
     const long long now = SteadyMillis();
     if (!force && now - g_lastWindowRefreshMs < 250) return;
     g_lastWindowRefreshMs = now;
@@ -2021,10 +2029,10 @@ void RefreshOverlayState(bool force = false) {
 
     const bool show = g_telemetry.Read().driverActive && (!g_onFoot.load() || g_dragMode) && !(g_gameWindow && IsIconic(g_gameWindow));
     const bool place = show && !g_dragMode && hasClient;
-    const MainPanelLayout layout(g_showGMeter, g_gmeterSeparate, g_gmeterDisplayMode);
+    const MainPanelLayout layout(settings.showGMeter, settings.gMeterSeparate, settings.gMeterDisplayMode);
     const PanelSize main = layout.Main();
-    int mainX = g_position.saved ? g_position.x : left + static_cast<int>(clientWidth * 0.3125f);
-    int mainY = g_position.saved ? g_position.y : top + static_cast<int>(clientHeight * 0.56f);
+    int mainX = settings.position.saved ? settings.position.x : left + static_cast<int>(clientWidth * 0.3125f);
+    int mainY = settings.position.saved ? settings.position.y : top + static_cast<int>(clientHeight * 0.56f);
     if (place) {
         mainX = std::clamp(mainX, left, std::max(left, left + clientWidth - main.width));
         mainY = std::clamp(mainY, top, std::max(top, top + clientHeight - main.height));
@@ -2034,11 +2042,12 @@ void RefreshOverlayState(bool force = false) {
 
     const int cardY = mainY - main.height - layout.CardGap();
     PlaceWindow(g_gWindow, layout.Card(),
-        g_gPosition.saved ? g_gPosition.x : mainX + layout.CardOffset(),
-        g_gPosition.saved ? g_gPosition.y : cardY, place, show && layout.CardShown(), left, top, clientWidth, clientHeight);
+        settings.gMeterPosition.saved ? settings.gMeterPosition.x : mainX + layout.CardOffset(),
+        settings.gMeterPosition.saved ? settings.gMeterPosition.y : cardY, place, show && layout.CardShown(),
+        left, top, clientWidth, clientHeight);
 }
 
-void SetWindowMovable(bool movable) {
+void SetWindowMovable(bool movable, SettingsState& settings) {
     for (HWND window : {g_window.load(), g_gWindow}) {
         if (!window) continue;
         LONG_PTR ex = GetWindowLongPtrW(window, GWL_EXSTYLE);
@@ -2048,18 +2057,13 @@ void SetWindowMovable(bool movable) {
         SetWindowPos(window, nullptr, 0, 0, 0, 0,
             SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
     }
-    PresentAll();
-    if (!movable) SaveAllPositions();
+    PresentAll(settings);
+    if (!movable) SavePositions(settings);
 }
 
-void ApplyLayout() {
-    RefreshOverlayState(true);
-    PresentAll();
-}
-
-void ApplyTheme(bool light) {
-    g_pal = light ? kLightPalette : kDarkPalette;
-    PresentAll();
+void ApplyLayout(const SettingsState& settings) {
+    RefreshOverlayState(settings, true);
+    PresentAll(settings);
 }
 
 constexpr Rgb kMenuGround{20, 20, 20};
@@ -2134,7 +2138,9 @@ int MenuOptionCount(int f) {
     if (f == kFieldGMeterDisplay) return kGMeterDisplayModeCount;
     return 2;
 }
-bool MenuFieldEnabled(int f) { return f != kFieldGMeterDisplay || g_showGMeter; }
+bool MenuFieldEnabled(const SettingsState& settings, int f) {
+    return f != kFieldGMeterDisplay || settings.showGMeter;
+}
 RECT MenuListRect(int f) {
     const RECT box = MenuFieldRect(f);
     return {box.left, box.bottom + 6, box.right, box.bottom + 6 + 12 + MenuOptionCount(f) * kMenuOptionStep - 2};
@@ -2144,54 +2150,55 @@ RECT MenuOptionRect(int f, int i) {
     const int top = list.top + 6 + i * kMenuOptionStep;
     return {list.left + 6, top, list.right - 6, top + kMenuOptionStep - 2};
 }
-const wchar_t* MenuFieldLabel(int f) {
+const wchar_t* MenuFieldLabel(const SettingsState& settings, int f) {
+    const UiText* text = TextFor(settings);
     switch (f) {
-    case kFieldTheme: return g_txt->background;
-    case kFieldLanguage: return g_txt->language;
-    case kFieldUnits: return g_txt->units;
-    case kFieldGMeterDisplay: return g_txt->gMeterDisplay;
-    default: return g_txt->accelerationUnits;
+    case kFieldTheme: return text->background;
+    case kFieldLanguage: return text->language;
+    case kFieldUnits: return text->units;
+    case kFieldGMeterDisplay: return text->gMeterDisplay;
+    default: return text->accelerationUnits;
     }
 }
-const wchar_t* MenuOptionText(int f, int i) {
+const wchar_t* MenuOptionText(const SettingsState& settings, int f, int i) {
+    const UiText* text = TextFor(settings);
     switch (f) {
-    case kFieldTheme: return i ? g_txt->themeLight : g_txt->themeDark;
+    case kFieldTheme: return i ? text->themeLight : text->themeDark;
     case kFieldLanguage: return kTexts[i].languageName;
-    case kFieldUnits: return i ? g_txt->unitMphOption : g_txt->unitKmhOption;
+    case kFieldUnits: return i ? text->unitMphOption : text->unitKmhOption;
     case kFieldGMeterDisplay: {
         const int index = (i >= 0 && i < kGMeterDisplayModeCount) ? i : 0;
-        return g_txt->*(kGMeterDisplayModes[index].label);
+        return text->*(kGMeterDisplayModes[index].label);
     }
-    default: return i ? g_txt->unitMps2Option : g_txt->unitGOption;
+    default: return i ? text->unitMps2Option : text->unitGOption;
     }
 }
-int MenuSelected(int f) {
+int MenuSelected(const SettingsState& settings, int f) {
     switch (f) {
-    case kFieldTheme: return g_pal.light ? 1 : 0;
-    case kFieldLanguage: return g_language;
-    case kFieldUnits: return g_useMph ? 1 : 0;
+    case kFieldTheme: return settings.lightTheme ? 1 : 0;
+    case kFieldLanguage: return LanguageIndex(settings);
+    case kFieldUnits: return settings.useMph ? 1 : 0;
     case kFieldGMeterDisplay:
         for (int i = 0; i < kGMeterDisplayModeCount; ++i)
-            if (kGMeterDisplayModes[i].mode == g_gmeterDisplayMode) return i;
+            if (kGMeterDisplayModes[i].mode == settings.gMeterDisplayMode) return i;
         return 0;
-    default: return g_accelerationUnit == AccelerationUnit::MetersPerSecondSquared ? 1 : 0;
+    default: return settings.accelerationUnit == AccelerationUnit::MetersPerSecondSquared ? 1 : 0;
     }
 }
-bool* MenuCheckFlag(int c) {
-    switch (c) {
-    case kCheckShowG: return &g_showGMeter;
-    default: return &g_gmeterSeparate;
-    }
+bool MenuCheckValue(const SettingsState& settings, int c) {
+    return c == kCheckShowG ? settings.showGMeter : settings.gMeterSeparate;
 }
-const wchar_t* MenuCheckText(int c) {
-    switch (c) {
-    case kCheckShowG: return g_txt->showGMeter;
-    default: return g_txt->gMeterSeparate;
-    }
+void MenuToggleCheck(SettingsState& settings, int c) {
+    bool& flag = c == kCheckShowG ? settings.showGMeter : settings.gMeterSeparate;
+    flag = !flag;
+}
+const wchar_t* MenuCheckText(const SettingsState& settings, int c) {
+    const UiText* text = TextFor(settings);
+    return c == kCheckShowG ? text->showGMeter : text->gMeterSeparate;
 }
 
-int MenuHitTest(int x, int y) {
-    if (g_menuOpen >= 0 && MenuFieldEnabled(g_menuOpen) && InRect(MenuListRect(g_menuOpen), x, y)) {
+int MenuHitTest(const SettingsState& settings, int x, int y) {
+    if (g_menuOpen >= 0 && MenuFieldEnabled(settings, g_menuOpen) && InRect(MenuListRect(g_menuOpen), x, y)) {
         for (int i = 0; i < MenuOptionCount(g_menuOpen); ++i)
             if (InRect(MenuOptionRect(g_menuOpen, i), x, y)) return kHitOption + i;
         return kHitList;
@@ -2199,15 +2206,15 @@ int MenuHitTest(int x, int y) {
     if (InRect(MenuCloseRect(), x, y)) return kHitClose;
     if (InRect(MenuSliderRect(), x, y)) return kHitSlider;
     for (int f = 0; f < kFieldCount; ++f)
-        if (MenuFieldEnabled(f) && InRect(MenuFieldRect(f), x, y)) return kHitField + f;
+        if (MenuFieldEnabled(settings, f) && InRect(MenuFieldRect(f), x, y)) return kHitField + f;
     for (int c = 0; c < kCheckCount; ++c)
         if (InRect(MenuCheckRect(c), x, y)) return kHitCheck + c;
     if (InRect(MenuDoneRect(), x, y)) return kHitDone;
     return kHitNone;
 }
 
-std::wstring MenuUpper(const wchar_t* text) {
-    const wchar_t* locale = kLanguageCodes[g_language];
+std::wstring MenuUpper(const SettingsState& settings, const wchar_t* text) {
+    const wchar_t* locale = kLanguageCodes[LanguageIndex(settings)];
     constexpr DWORD flags = LCMAP_UPPERCASE | LCMAP_LINGUISTIC_CASING;
     const int n = LCMapStringEx(locale, flags, text, -1, nullptr, 0, nullptr, nullptr, 0);
     if (n <= 0) return text;
@@ -2241,9 +2248,9 @@ void MenuTick(PixelTarget target, double x, double y, double size, Rgb c) {
     MenuStroke(target, x, y + 0.52 * size, x + 0.38 * size, y + 0.88 * size, 2.2, c);
     MenuStroke(target, x + 0.38 * size, y + 0.88 * size, x + size, y + 0.12 * size, 2.2, c);
 }
-void MenuLabel(HDC dc, const wchar_t* text, RECT r, Rgb color = kMenuMuted) {
+void MenuLabel(HDC dc, const SettingsState& settings, const wchar_t* text, RECT r, Rgb color = kMenuMuted) {
     const int previous = SetTextCharacterExtra(dc, 1);
-    DrawTextIn(dc, g_fonts.menuSmall, Ref(color), MenuUpper(text).c_str(), r, DT_LEFT | DT_END_ELLIPSIS);
+    DrawTextIn(dc, g_fonts.menuSmall, Ref(color), MenuUpper(settings, text).c_str(), r, DT_LEFT | DT_END_ELLIPSIS);
     SetTextCharacterExtra(dc, previous);
 }
 
@@ -2289,8 +2296,9 @@ void BlitMenuPreviewFrame(PixelTarget dst, const SurfaceFrame& frame, int dx, in
     }
 }
 
-void RenderMenu(const TelemetrySnapshot& snapshot) {
+void RenderMenu(const SettingsState& settings, const TelemetrySnapshot& snapshot) {
     constexpr int W = kOpacityMenuWidth, H = kOpacityMenuHeight;
+    const UiText* text = TextFor(settings);
     if (!CreateCanvas(g_menuCanvas, W, H)) return;
     const PixelTarget target{g_menuCanvas.pixels, W, H};
     HDC dc = g_menuCanvas.dc;
@@ -2315,7 +2323,7 @@ void RenderMenu(const TelemetrySnapshot& snapshot) {
     const RECT slider = MenuSliderRect();
     const double trackL = slider.left + 10.0, trackR = slider.right - 10.0;
     const double trackY = (static_cast<double>(slider.top) + slider.bottom) / 2.0;
-    const double thumbX = trackL + (trackR - trackL) * g_transparency / static_cast<double>(kMaxTransparency);
+    const double thumbX = trackL + (trackR - trackL) * settings.transparency / static_cast<double>(kMaxTransparency);
     MenuFill(target, trackL - 3, trackY - 3, trackR + 3, trackY + 3, 3, kMenuBorder);
     MenuFill(target, trackL - 3, trackY - 3, thumbX + 3, trackY + 3, 3, kMenuYellow);
     const double thumbR = g_menuSliding || g_menuHot == kHitSlider ? 10.5 : 9.0;
@@ -2326,7 +2334,7 @@ void RenderMenu(const TelemetrySnapshot& snapshot) {
 
     for (int f = 0; f < kFieldCount; ++f) {
         const RECT box = MenuFieldRect(f);
-        const bool enabled = MenuFieldEnabled(f);
+        const bool enabled = MenuFieldEnabled(settings, f);
         const bool open = enabled && g_menuOpen == f;
         const Rgb border = !enabled ? kMenuLine : (open || g_menuHot == kHitField + f ? kMenuYellow : kMenuBorder);
         const Rgb chevron = enabled ? kMenuYellow : Mix(kMenuMuted, kMenuGround, 0.5);
@@ -2338,7 +2346,7 @@ void RenderMenu(const TelemetrySnapshot& snapshot) {
         const RECT row = MenuCheckRect(c);
         const int top = (row.top + row.bottom) / 2 - 10;
         const RECT box{row.left, top, row.left + 20, top + 20};
-        if (*MenuCheckFlag(c)) {
+        if (MenuCheckValue(settings, c)) {
             MenuFill(target, box, 4, g_menuHot == kHitCheck + c ? kMenuYellowHot : kMenuYellow);
             MenuTick(target, box.left + 4.0, box.top + 4.0, 12.0, kMenuInk);
         } else {
@@ -2347,7 +2355,7 @@ void RenderMenu(const TelemetrySnapshot& snapshot) {
     }
 
     const RECT previewBox{kMenuRightX, kMenuTileTop, kMenuRightX + kMenuColumnWidth, kMenuTileBottom};
-    const Rgb previewFill = g_pal.light ? Rgb{228, 232, 238} : kMenuField;
+    const Rgb previewFill = PaletteFor(settings).light ? Rgb{228, 232, 238} : kMenuField;
     MenuBox(target, previewBox, 10, kMenuLine, previewFill);
 
     MenuFill(target, 0, kMenuFooterTop, W, kMenuFooterTop + 1.0, 0, kMenuLine);
@@ -2357,13 +2365,13 @@ void RenderMenu(const TelemetrySnapshot& snapshot) {
 
     if (!g_previewCompositor) g_previewCompositor = std::make_unique<MainPanelCompositor>(g_module);
     MainPanelRequest previewReq;
-    previewReq.lightTheme = g_pal.light;
-    previewReq.showGMeter = g_showGMeter;
-    previewReq.gMeterSeparate = g_gmeterSeparate;
-    previewReq.useMph = g_useMph;
-    previewReq.accelerationUnit = g_accelerationUnit;
-    previewReq.gMeterDisplayMode = g_gmeterDisplayMode;
-    previewReq.language = g_language;
+    previewReq.lightTheme = settings.lightTheme;
+    previewReq.showGMeter = settings.showGMeter;
+    previewReq.gMeterSeparate = settings.gMeterSeparate;
+    previewReq.useMph = settings.useMph;
+    previewReq.accelerationUnit = settings.accelerationUnit;
+    previewReq.gMeterDisplayMode = settings.gMeterDisplayMode;
+    previewReq.language = LanguageIndex(settings);
     previewReq.speedLimitMps = snapshot.speedLimitMps;
     previewReq.gForce = PreviewGForceReading();
     const PanelFrames previewFrames = g_previewCompositor->Render(previewReq);
@@ -2382,51 +2390,51 @@ void RenderMenu(const TelemetrySnapshot& snapshot) {
             panelY - previewLayout.GlowMargin(), previewClip);
     }
 
-    DrawTextIn(dc, g_fonts.menuTitle, Ref(kMenuText), MenuUpper(g_txt->settingsTitle).c_str(),
+    DrawTextIn(dc, g_fonts.menuTitle, Ref(kMenuText), MenuUpper(settings, text->settingsTitle).c_str(),
         RECT{kMenuPad + 22, 14, badge.left - 12, 38}, DT_LEFT | DT_END_ELLIPSIS);
     DrawTextIn(dc, g_fonts.menuHint, Ref(kMenuMuted), kVersionTitle, RECT{kMenuPad + 22, 38, badge.left - 12, 58}, DT_LEFT | DT_END_ELLIPSIS);
     DrawTextIn(dc, g_fonts.menuSmall, Ref(kMenuYellow), L"CTRL+F12", badge, DT_CENTER);
 
-    MenuLabel(dc, g_txt->transparencyTitle, RECT{kMenuPad, 88, kMenuPad + kMenuColumnWidth - 80, 112});
+    MenuLabel(dc, settings, text->transparencyTitle, RECT{kMenuPad, 88, kMenuPad + kMenuColumnWidth - 80, 112});
     wchar_t amount[16]{};
-    _snwprintf_s(amount, _countof(amount), _TRUNCATE, L"%d %%", g_transparency);
+    _snwprintf_s(amount, _countof(amount), _TRUNCATE, L"%d %%", settings.transparency);
     DrawTextIn(dc, g_fonts.menuTitle, Ref(kMenuYellow), amount, RECT{kMenuPad + kMenuColumnWidth - 80, 86, kMenuPad + kMenuColumnWidth, 114}, DT_RIGHT);
 
     for (int f = 0; f < kFieldCount; ++f) {
         const RECT box = MenuFieldRect(f);
-        const bool enabled = MenuFieldEnabled(f);
+        const bool enabled = MenuFieldEnabled(settings, f);
         const Rgb labelColor = enabled ? kMenuMuted : Mix(kMenuMuted, kMenuGround, 0.5);
         const Rgb valueColor = enabled ? kMenuText : Mix(kMenuMuted, kMenuGround, 0.5);
-        MenuLabel(dc, MenuFieldLabel(f), RECT{box.left, box.top - 26, box.right, box.top - 6}, labelColor);
-        DrawTextIn(dc, g_fonts.menuLabel, Ref(valueColor), MenuOptionText(f, MenuSelected(f)),
+        MenuLabel(dc, settings, MenuFieldLabel(settings, f), RECT{box.left, box.top - 26, box.right, box.top - 6}, labelColor);
+        DrawTextIn(dc, g_fonts.menuLabel, Ref(valueColor), MenuOptionText(settings, f, MenuSelected(settings, f)),
             RECT{box.left + 16, box.top, box.right - 40, box.bottom}, DT_LEFT | DT_END_ELLIPSIS);
     }
 
-    MenuLabel(dc, g_txt->showTitle, RECT{kMenuRightX, kMenuShowLabelY, kMenuRightX + kMenuColumnWidth, kMenuShowLabelY + 24});
-    MenuLabel(dc, g_txt->separateTitle, RECT{kMenuRightX, kMenuSeparateLabelY, kMenuRightX + kMenuColumnWidth, kMenuSeparateLabelY + 24});
-    MenuLabel(dc, g_txt->preview, RECT{kMenuRightX, kMenuPreviewLabelY, kMenuRightX + kMenuColumnWidth, kMenuPreviewLabelY + 22});
+    MenuLabel(dc, settings, text->showTitle, RECT{kMenuRightX, kMenuShowLabelY, kMenuRightX + kMenuColumnWidth, kMenuShowLabelY + 24});
+    MenuLabel(dc, settings, text->separateTitle, RECT{kMenuRightX, kMenuSeparateLabelY, kMenuRightX + kMenuColumnWidth, kMenuSeparateLabelY + 24});
+    MenuLabel(dc, settings, text->preview, RECT{kMenuRightX, kMenuPreviewLabelY, kMenuRightX + kMenuColumnWidth, kMenuPreviewLabelY + 22});
     for (int c = 0; c < kCheckCount; ++c) {
         const RECT row = MenuCheckRect(c);
-        DrawTextIn(dc, g_fonts.menuLabel, Ref(kMenuText), MenuCheckText(c), RECT{row.left + 32, row.top, row.right, row.bottom},
+        DrawTextIn(dc, g_fonts.menuLabel, Ref(kMenuText), MenuCheckText(settings, c), RECT{row.left + 32, row.top, row.right, row.bottom},
             DT_LEFT | DT_END_ELLIPSIS);
     }
 
-    DrawTextIn(dc, g_fonts.menuHint, Ref(kMenuMuted), g_txt->moveHint, RECT{kMenuPad, kMenuFooterTop + 14, done.left - 16, kMenuFooterTop + 58},
+    DrawTextIn(dc, g_fonts.menuHint, Ref(kMenuMuted), text->moveHint, RECT{kMenuPad, kMenuFooterTop + 14, done.left - 16, kMenuFooterTop + 58},
         DT_LEFT | DT_END_ELLIPSIS);
     {
         const int previous = SetTextCharacterExtra(dc, 1);
-        DrawTextIn(dc, g_fonts.menuValue, Ref(kMenuInk), MenuUpper(g_txt->done).c_str(), done, DT_CENTER);
+        DrawTextIn(dc, g_fonts.menuValue, Ref(kMenuInk), MenuUpper(settings, text->done).c_str(), done, DT_CENTER);
         SetTextCharacterExtra(dc, previous);
     }
 
-    if (g_menuOpen >= 0 && MenuFieldEnabled(g_menuOpen)) {
+    if (g_menuOpen >= 0 && MenuFieldEnabled(settings, g_menuOpen)) {
         GdiFlush();
         const RECT list = MenuListRect(g_menuOpen);
         FillShape(target, list.left - 14.0, list.top - 8.0, list.right + 14.0, list.bottom + 22.0,
             [=](double px, double py) { return SdRoundRect(px, py, list.left, list.top + 4.0, list.right, list.bottom + 4.0, 10); },
             Solid(kMenuInk), 0.6, 12.0);
         MenuBox(target, list, 10, kMenuYellow, kMenuField);
-        const int selected = MenuSelected(g_menuOpen);
+        const int selected = MenuSelected(settings, g_menuOpen);
         for (int i = 0; i < MenuOptionCount(g_menuOpen); ++i) {
             const RECT o = MenuOptionRect(g_menuOpen, i);
             if (i == selected) {
@@ -2440,7 +2448,7 @@ void RenderMenu(const TelemetrySnapshot& snapshot) {
         for (int i = 0; i < MenuOptionCount(g_menuOpen); ++i) {
             const RECT o = MenuOptionRect(g_menuOpen, i);
             DrawTextIn(dc, i == selected ? g_fonts.menuValue : g_fonts.menuLabel, Ref(i == selected ? kMenuInk : kMenuText),
-                MenuOptionText(g_menuOpen, i), RECT{o.left + 12, o.top, o.right - 36, o.bottom}, DT_LEFT | DT_END_ELLIPSIS);
+                MenuOptionText(settings, g_menuOpen, i), RECT{o.left + 12, o.top, o.right - 36, o.bottom}, DT_LEFT | DT_END_ELLIPSIS);
         }
     }
     GdiFlush();
@@ -2450,58 +2458,55 @@ std::wstring WindowTitle(const wchar_t* caption) {
     return std::wstring(kVersionTitle) + L" - " + caption;
 }
 
-void ApplyLanguage(int language) {
-    g_language = std::clamp(language, 0, kLanguageCount - 1);
-    g_txt = &kTexts[g_language];
+void ApplyLanguage(const SettingsState& settings) {
+    const UiText* text = TextFor(settings);
     if (g_opacityMenu) {
-        SetWindowTextW(g_opacityMenu, WindowTitle(g_txt->settingsTitle).c_str());
+        SetWindowTextW(g_opacityMenu, WindowTitle(text->settingsTitle).c_str());
         InvalidateRect(g_opacityMenu, nullptr, FALSE);
     }
     if (g_gWindow) {
-        SetWindowTextW(g_gWindow, WindowTitle(g_txt->showGMeter).c_str());
+        SetWindowTextW(g_gWindow, WindowTitle(text->showGMeter).c_str());
     }
-    PresentAll();
+    PresentAll(settings);
 }
 
-void MenuChoose(int field, int option) {
+void MenuChoose(SettingsState& settings, int field, int option) {
     if (field == kFieldTheme) {
-        ApplyTheme(option == 1);
-        SaveTheme();
+        settings.lightTheme = option == 1;
+        PresentAll(settings);
     } else if (field == kFieldLanguage) {
-        ApplyLanguage(option);
-        SaveTheme();
+        settings.language = std::clamp(option, 0, kLanguageCount - 1);
+        ApplyLanguage(settings);
     } else if (field == kFieldUnits) {
-        g_useMph = option == 1;
-        SaveUnits();
-        PresentAll();
+        settings.useMph = option == 1;
+        PresentAll(settings);
     } else if (field == kFieldGMeterDisplay) {
         const int index = (option >= 0 && option < kGMeterDisplayModeCount) ? option : 0;
-        g_gmeterDisplayMode = kGMeterDisplayModes[index].mode;
-        SaveLayout();
-        ApplyLayout();
+        settings.gMeterDisplayMode = kGMeterDisplayModes[index].mode;
+        ApplyLayout(settings);
     } else {
-        g_accelerationUnit = option == 1
+        settings.accelerationUnit = option == 1
             ? AccelerationUnit::MetersPerSecondSquared
             : AccelerationUnit::G;
-        SaveAccelerationUnits();
-        PresentAll();
+        PresentAll(settings);
     }
+    HostSettingsStore().Save(settings);
 }
 
-void MenuSetTransparencyAt(HWND hwnd, int x) {
+void MenuSetTransparencyAt(HWND hwnd, SettingsState& settings, int x) {
     const RECT slider = MenuSliderRect();
     const double trackL = slider.left + 10.0, trackR = slider.right - 10.0;
     const int value = std::clamp(static_cast<int>(std::lround((x - trackL) / (trackR - trackL) * kMaxTransparency)), 0, kMaxTransparency);
-    if (value == g_transparency) return;
-    g_transparency = value;
-    ApplyWindowTransparency();
+    if (value == settings.transparency) return;
+    settings.transparency = value;
+    ApplyWindowTransparency(settings);
     InvalidateRect(hwnd, nullptr, FALSE);
 }
 
-void MenuEndSlide() {
+void MenuEndSlide(const SettingsState& settings) {
     if (!g_menuSliding) return;
     g_menuSliding = false;
-    SaveTransparency();
+    HostSettingsStore().Save(settings);
 }
 
 LRESULT CALLBACK OpacityMenuProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
@@ -2516,12 +2521,12 @@ LRESULT CALLBACK OpacityMenuProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
     }
     case WM_MOUSEMOVE: {
         const int x = GET_X_LPARAM(lParam), y = GET_Y_LPARAM(lParam);
-        if (g_menuSliding) MenuSetTransparencyAt(hwnd, x);
+        if (g_menuSliding) MenuSetTransparencyAt(hwnd, g_settings, x);
         if (!g_menuTracking) {
             TRACKMOUSEEVENT track{sizeof(track), TME_LEAVE, hwnd, 0};
             g_menuTracking = TrackMouseEvent(&track) != FALSE;
         }
-        const int hot = g_menuSliding ? kHitSlider : MenuHitTest(x, y);
+        const int hot = g_menuSliding ? kHitSlider : MenuHitTest(g_settings, x, y);
         if (hot != g_menuHot) {
             g_menuHot = hot;
             InvalidateRect(hwnd, nullptr, FALSE);
@@ -2537,12 +2542,12 @@ LRESULT CALLBACK OpacityMenuProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
         return 0;
     case WM_LBUTTONDOWN: {
         const int x = GET_X_LPARAM(lParam), y = GET_Y_LPARAM(lParam);
-        const int hit = MenuHitTest(x, y);
-        if (g_menuOpen >= 0 && MenuFieldEnabled(g_menuOpen)) {
+        const int hit = MenuHitTest(g_settings, x, y);
+        if (g_menuOpen >= 0 && MenuFieldEnabled(g_settings, g_menuOpen)) {
             const int open = g_menuOpen;
             if (hit == kHitList) return 0;
             g_menuOpen = -1;
-            if (hit >= kHitOption) MenuChoose(open, hit - kHitOption);
+            if (hit >= kHitOption) MenuChoose(g_settings, open, hit - kHitOption);
             else if (hit >= kHitField && hit < kHitField + kFieldCount && hit - kHitField != open) g_menuOpen = hit - kHitField;
             InvalidateRect(hwnd, nullptr, FALSE);
             return 0;
@@ -2552,15 +2557,14 @@ LRESULT CALLBACK OpacityMenuProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
         } else if (hit == kHitSlider) {
             g_menuSliding = true;
             SetCapture(hwnd);
-            MenuSetTransparencyAt(hwnd, x);
+            MenuSetTransparencyAt(hwnd, g_settings, x);
         } else if (hit >= kHitField && hit < kHitField + kFieldCount) {
             g_menuOpen = hit - kHitField;
         } else if (hit >= kHitCheck && hit < kHitCheck + kCheckCount) {
-            bool* flag = MenuCheckFlag(hit - kHitCheck);
-            *flag = !*flag;
-            if (!g_showGMeter && g_menuOpen == kFieldGMeterDisplay) g_menuOpen = -1;
-            SaveLayout();
-            ApplyLayout();
+            MenuToggleCheck(g_settings, hit - kHitCheck);
+            if (!g_settings.showGMeter && g_menuOpen == kFieldGMeterDisplay) g_menuOpen = -1;
+            ApplyLayout(g_settings);
+            HostSettingsStore().Save(g_settings);
             SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         }
         InvalidateRect(hwnd, nullptr, FALSE);
@@ -2569,12 +2573,12 @@ LRESULT CALLBACK OpacityMenuProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
     case WM_LBUTTONUP:
         if (g_menuSliding) {
             ReleaseCapture();
-            MenuEndSlide();
+            MenuEndSlide(g_settings);
             InvalidateRect(hwnd, nullptr, FALSE);
         }
         return 0;
     case WM_CAPTURECHANGED:
-        MenuEndSlide();
+        MenuEndSlide(g_settings);
         return 0;
     case WM_KEYDOWN:
         if (wParam == VK_ESCAPE) {
@@ -2595,7 +2599,7 @@ LRESULT CALLBACK OpacityMenuProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
     case WM_PAINT: {
         PAINTSTRUCT ps{};
         HDC dc = BeginPaint(hwnd, &ps);
-        RenderMenu(g_telemetry.Read());
+        RenderMenu(g_settings, g_telemetry.Read());
         if (g_menuCanvas.dc) BitBlt(dc, 0, 0, kOpacityMenuWidth, kOpacityMenuHeight, g_menuCanvas.dc, 0, 0, SRCCOPY);
         EndPaint(hwnd, &ps);
         return 0;
@@ -2667,7 +2671,7 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     case WM_HOTKEY:
         if (wParam == kMoveHotkeyId) {
             g_dragMode = !g_dragMode;
-            SetWindowMovable(g_dragMode);
+            SetWindowMovable(g_dragMode, g_settings);
         } else if (wParam == kOpacityHotkeyId) {
             ToggleOpacityMenu();
         }
@@ -2676,19 +2680,19 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         return g_dragMode ? HTCAPTION : HTTRANSPARENT;
     case WM_TIMER:
         if (wParam == kGlowTimerId) {
-            OnGlowTimer(hwnd);
+            OnGlowTimer(hwnd, g_settings);
             return 0;
         }
         if (wParam == kGMeterTimerId) {
             if (!g_overlayVisible && !g_dragMode) return 0;
             UpdateGMeter(g_telemetry.Read().acceleration);
-            if (!g_showGMeter) return 0;
-            PresentAll();
+            if (!g_settings.showGMeter) return 0;
+            PresentAll(g_settings);
             return 0;
         }
-        RefreshOverlayState();
+        RefreshOverlayState(g_settings);
         if (!g_glowTimer.running && !g_glowTimer.state.Settled(g_telemetry.Read())) StartGlowAnimation(hwnd);
-        PresentAll();
+        PresentAll(g_settings);
         if (g_opacityMenu && IsWindowVisible(g_opacityMenu)) {
             SetWindowPos(g_opacityMenu, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
             InvalidateRect(g_opacityMenu, nullptr, FALSE);
@@ -2713,7 +2717,7 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         g_glowTimer.state.Reset();
         UnregisterHotKey(hwnd, kMoveHotkeyId);
         UnregisterHotKey(hwnd, kOpacityHotkeyId);
-        if (g_dragMode) SaveAllPositions();
+        if (g_dragMode) SavePositions(g_settings);
         g_window = nullptr;
         PostQuitMessage(0);
         return 0;
@@ -2724,13 +2728,13 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 }
 
 void WindowMain() {
-    LoadSettings();
+    g_settings = HostSettingsStore().Load();
     CreateFonts();
     g_compositor = std::make_unique<MainPanelCompositor>(g_module);
     g_retainedMain = RetainedFrame{};
     g_retainedCard = RetainedFrame{};
 
-    const MainPanelLayout layout(g_showGMeter, g_gmeterSeparate, g_gmeterDisplayMode);
+    const MainPanelLayout layout(g_settings.showGMeter, g_settings.gMeterSeparate, g_settings.gMeterDisplayMode);
     const PanelSize main = layout.Main();
     const PanelSize card = layout.Card();
 
@@ -2763,7 +2767,7 @@ void WindowMain() {
     const bool menuClassRegistered = RegisterClassExW(&menuClass) != 0;
 
     g_gameWindow = FindGameWindow();
-    const std::wstring menuTitle = WindowTitle(g_txt->settingsTitle);
+    const std::wstring menuTitle = WindowTitle(TextFor(g_settings)->settingsTitle);
     if (menuClassRegistered) {
         g_opacityMenu = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
             menuClass.lpszClassName, menuTitle.c_str(),
@@ -2777,20 +2781,21 @@ void WindowMain() {
 
     constexpr DWORD kLayeredStyle = WS_EX_TOPMOST | WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
     if (cardClassRegistered) {
-        g_gWindow = CreateWindowExW(kLayeredStyle, cardClass.lpszClassName, WindowTitle(g_txt->showGMeter).c_str(), WS_POPUP,
-            g_gPosition.x - layout.GlowMargin(), g_gPosition.y - layout.GlowMargin(), card.windowWidth, card.windowHeight,
-            nullptr, nullptr, g_module, nullptr);
+        g_gWindow = CreateWindowExW(kLayeredStyle, cardClass.lpszClassName,
+            WindowTitle(TextFor(g_settings)->showGMeter).c_str(), WS_POPUP,
+            g_settings.gMeterPosition.x - layout.GlowMargin(), g_settings.gMeterPosition.y - layout.GlowMargin(),
+            card.windowWidth, card.windowHeight, nullptr, nullptr, g_module, nullptr);
     }
 
     HWND window = CreateWindowExW(kLayeredStyle,
-        wc.lpszClassName, kVersionTitle, WS_POPUP, g_position.x - layout.GlowMargin(), g_position.y - layout.GlowMargin(),
-        main.windowWidth, main.windowHeight,
+        wc.lpszClassName, kVersionTitle, WS_POPUP, g_settings.position.x - layout.GlowMargin(),
+        g_settings.position.y - layout.GlowMargin(), main.windowWidth, main.windowHeight,
         nullptr, nullptr, g_module, nullptr);
     if (window) {
         g_window = window;
-        PresentAll();
+        PresentAll(g_settings);
         ShowWindow(window, SW_HIDE);
-        RefreshOverlayState(true);
+        RefreshOverlayState(g_settings, true);
         MSG msg{};
         while (g_running.load() && GetMessageW(&msg, nullptr, 0, 0) > 0) {
             TranslateMessage(&msg);
