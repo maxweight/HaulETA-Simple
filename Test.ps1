@@ -25,8 +25,9 @@ New-Item -ItemType Directory -Path $outDir -Force | Out-Null
 $object = Join-Path $outDir 'HaulETA.tests.obj'
 $include = Join-Path $root 'thirdparty\scs_sdk_include'
 $thirdParty = Join-Path $root 'thirdparty'
+$ruleset = Join-Path $root 'rulesets\HaulETA.tests.ruleset'
 $output = Join-Path $outDir 'HaulETA.tests.exe'
-$compile = 'cl.exe /nologo /EHsc /std:c++17 /utf-8 /O2 /DUNICODE /D_UNICODE /I "{0}" /I "{1}" /Fo"{2}" "{3}" user32.lib gdi32.lib shell32.lib ole32.lib /link /OUT:"{4}"' -f $include, $thirdParty, $object, $testSource, $output
+$compile = 'cl.exe /nologo /std:c++17 /utf-8 /O2 /W4 /WX /permissive- /sdl /GR- /EHsc /DUNICODE /D_UNICODE /analyze /analyze:plugin EspXEngine.dll /analyze:ruleset "{0}" /external:W0 /analyze:external- /external:I "{1}" /external:I "{2}" /Fo"{3}" "{4}" user32.lib gdi32.lib shell32.lib ole32.lib /link /OUT:"{5}"' -f $ruleset, $include, $thirdParty, $object, $testSource, $output
 
 $env:PATH = (Split-Path -Parent $vswhere) + ';' + $env:PATH
 $cmd = 'call "{0}" >nul && cd /d "{1}" && {2}' -f $vcvars, $root, $compile

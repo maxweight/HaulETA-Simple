@@ -137,6 +137,22 @@ Only if textures or panel dimensions change, regenerate the texture assets first
 .\Prepare-Textures.ps1
 ```
 
+### Strict compiler configuration
+
+All three workflows compile with `/W4 /WX /permissive- /sdl /GR- /EHsc`: every compiler and analyzer warning fails the build, C++17 conformance and security checks are on, and RTTI is unavailable. `/analyze` runs the C++ Core Check engine, `EspXEngine.dll`, and the analysis rules come from a rule set file instead of the default selection.
+
+Windows SDK and STL headers are isolated with `/external:W0 /analyze:external-`, and the vendored directories are additionally marked with `/external:I`, so third-party header warnings neither appear in the output nor fail the build. `rulesets\HaulETA.ruleset` covers `HaulETA.cpp` and `tools\Render-Docs.cpp`; `rulesets\HaulETA.tests.ruleset` covers `tests\HaulETA.tests.cpp`, includes the first rule set, and relaxes one further rule for doctest test registration. Both rule sets include `NativeRecommendedRules` and `CppCoreCheckRules`.
+
+Thirteen Core Check rules are excluded, each because its suggested fix is structurally unavailable here rather than because the diagnostic is tolerated:
+
+| Rules | Family | Reason for exclusion |
+|---|---|---|
+| `C26429`, `C26430`, `C26446`, `C26459`, `C26472`, `C26481`, `C26482`, `C26485`, `C26490`, `C26491` | GSL idioms: non-null contracts, span and bounds access, narrow casts, pointer casts | The suggested replacements come from the Guidelines Support Library, which is not vendored; the Win32 and SCS boundaries establish these contracts and the banned casts are enforced lexically instead. |
+| `C26440`, `C26447`, `C26455` | `noexcept` adoption | The analyzer reports both functions that could be `noexcept` and existing `noexcept` functions whose STL allocations are considered throwing; resolving the pair needs a separate exception-safety design. |
+
+The tests rule set additionally excludes `C26426` (global initializer): doctest's `TEST_CASE` macro registers a global object per test, and the analyzer attributes the third-party expansion to the invoking test file. The plugin build and the documentation renderer keep that rule enabled.
+Native buffer-overrun and null-pointer checks (`C6001`, `C6385`, `C6386`) remain enabled through `NativeRecommendedRules`.
+
 | Path | Content |
 |---|---|
 | `HaulETA.cpp` | Plugin source |
@@ -146,6 +162,7 @@ Only if textures or panel dimensions change, regenerate the texture assets first
 | `assets\` | Pre-sized texture bitmaps |
 | `textures_src\` | Source texture maps |
 | `thirdparty\` | Vendored dependencies: SCS Telemetry SDK headers and doctest |
+| `rulesets\` | MSVC static analysis rule sets |
 | `docs\` | Documentation images and architecture decision records (`adr\`) |
 
 ## Credits & licenses
