@@ -3159,7 +3159,7 @@ TEST_CASE("overlay controller defaults the overlays relative to the game viewpor
     CHECK(refresh.cardY == 498 - layout.MainHeight() - layout.CardGap());
 }
 
-TEST_CASE("overlay controller clamps both axes of the main panel against a clamped main panel") {
+TEST_CASE("overlay controller clamps a saved position that overflows both client axes") {
     SettingsState settings;
     settings.position = WindowPosition{5000, -900, true};
     const WindowPosition clamped = settings.position;
