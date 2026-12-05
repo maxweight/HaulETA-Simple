@@ -540,7 +540,6 @@ constexpr int kOpacityMenuHeight = 712;
 constexpr double kPi = 3.14159265358979323846;
 
 std::atomic<bool> g_running{false};
-std::atomic<bool> g_onFoot{false};
 
 scs_log_t g_log = nullptr;
 
@@ -1933,13 +1932,6 @@ void PlaceWindow(HWND window, const PanelSize& size, int x, int y, bool place, b
     if ((IsWindowVisible(window) != FALSE) != show) ShowWindow(window, show ? SW_SHOWNOACTIVATE : SW_HIDE);
 }
 
-struct GameLogWatch {
-    std::wstring path;
-    HANDLE file = INVALID_HANDLE_VALUE;
-    LONGLONG offset = 0;
-    std::string partial;
-} g_logWatch;
-
 std::wstring GameLogPath() {
     wchar_t custom[MAX_PATH]{};
     const DWORD n = GetEnvironmentVariableW(L"HAULETA_GAMELOG", custom, MAX_PATH);
@@ -1956,62 +1948,118 @@ std::wstring GameLogPath() {
     return path;
 }
 
-void ScanLogLine(const std::string& line) {
-    if (line.find("[TMRealWalk]") == std::string::npos) return;
-    if (line.find("[walker] enter at world") != std::string::npos) g_onFoot = true;
-    else if (line.find("[walker] exit at world") != std::string::npos) g_onFoot = false;
+namespace {
+constexpr size_t kLogReadChunkBytes = 1 << 20;
+constexpr size_t kLogPartialLineLimit = 65536;
 }
 
-void PollGameLog() {
-    GameLogWatch& w = g_logWatch;
-    if (w.file == INVALID_HANDLE_VALUE) {
-        if (w.path.empty()) w.path = GameLogPath();
-        if (w.path.empty()) return;
-        w.file = CreateFileW(w.path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+class GameLogWatcher {
+public:
+    GameLogWatcher() = default;
+    explicit GameLogWatcher(std::wstring logPath) : path(std::move(logPath)) {}
+    ~GameLogWatcher() { Close(); }
+    GameLogWatcher(const GameLogWatcher&) = delete;
+    GameLogWatcher& operator=(const GameLogWatcher&) = delete;
+    GameLogWatcher(GameLogWatcher&& other) noexcept { Take(other); }
+    GameLogWatcher& operator=(GameLogWatcher&& other) noexcept {
+        if (this != &other) {
+            Close();
+            Take(other);
+        }
+        return *this;
+    }
+
+    void Poll();
+    bool OnFoot() const { return onFoot; }
+
+private:
+    void Close();
+    void Take(GameLogWatcher& other) noexcept;
+    void ScanLine(const std::string& line);
+
+    std::wstring path;
+    HANDLE file = INVALID_HANDLE_VALUE;
+    LONGLONG offset = 0;
+    std::string partial;
+    std::vector<char> buffer;
+    bool onFoot = false;
+};
+
+GameLogWatcher g_gameLog;
+
+void GameLogWatcher::Close() {
+    if (file != INVALID_HANDLE_VALUE) CloseHandle(file);
+    file = INVALID_HANDLE_VALUE;
+    offset = 0;
+    partial.clear();
+    buffer.clear();
+    onFoot = false;
+}
+
+void GameLogWatcher::Take(GameLogWatcher& other) noexcept {
+    path = std::move(other.path);
+    file = other.file;
+    offset = other.offset;
+    partial = std::move(other.partial);
+    buffer = std::move(other.buffer);
+    onFoot = other.onFoot;
+    other.file = INVALID_HANDLE_VALUE;
+    other.offset = 0;
+    other.partial.clear();
+    other.buffer.clear();
+    other.onFoot = false;
+    other.path.clear();
+}
+
+void GameLogWatcher::ScanLine(const std::string& line) {
+    if (line.find("[TMRealWalk]") == std::string::npos) return;
+    if (line.find("[walker] enter at world") != std::string::npos) onFoot = true;
+    else if (line.find("[walker] exit at world") != std::string::npos) onFoot = false;
+}
+
+void GameLogWatcher::Poll() {
+    if (file == INVALID_HANDLE_VALUE) {
+        if (path.empty()) return;
+        file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
             nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-        if (w.file == INVALID_HANDLE_VALUE) return;
-        w.offset = 0;
-        w.partial.clear();
+        if (file == INVALID_HANDLE_VALUE) return;
+        offset = 0;
+        partial.clear();
     }
     LARGE_INTEGER size{};
-    if (!GetFileSizeEx(w.file, &size)) return;
-    if (size.QuadPart < w.offset) {
-        w.offset = 0;
-        w.partial.clear();
-        g_onFoot = false;
+    if (!GetFileSizeEx(file, &size)) return;
+    if (size.QuadPart < offset) {
+        offset = 0;
+        partial.clear();
+        onFoot = false;
     }
-    static std::vector<char> buffer(1 << 20);
-    while (w.offset < size.QuadPart) {
-        LARGE_INTEGER pos{};
-        pos.QuadPart = w.offset;
-        if (!SetFilePointerEx(w.file, pos, nullptr, FILE_BEGIN)) return;
+    if (buffer.empty()) buffer.resize(kLogReadChunkBytes);
+    while (offset < size.QuadPart) {
+        LARGE_INTEGER position{};
+        position.QuadPart = offset;
+        if (!SetFilePointerEx(file, position, nullptr, FILE_BEGIN)) return;
         DWORD read = 0;
-        const DWORD want = static_cast<DWORD>(std::min<LONGLONG>(static_cast<LONGLONG>(buffer.size()), size.QuadPart - w.offset));
-        if (!ReadFile(w.file, buffer.data(), want, &read, nullptr) || read == 0) return;
-        w.offset += read;
+        const DWORD want = static_cast<DWORD>(std::min<LONGLONG>(static_cast<LONGLONG>(buffer.size()), size.QuadPart - offset));
+        if (!ReadFile(file, buffer.data(), want, &read, nullptr) || read == 0) return;
+        offset += read;
         size_t start = 0;
         for (size_t i = 0; i < read; ++i) {
             if (buffer[i] != '\n') continue;
-            w.partial.append(buffer.data() + start, i - start);
-            ScanLogLine(w.partial);
-            w.partial.clear();
+            partial.append(buffer.data() + start, i - start);
+            ScanLine(partial);
+            partial.clear();
             start = i + 1;
         }
-        w.partial.append(buffer.data() + start, read - start);
-        if (w.partial.size() > 65536) w.partial.clear();
+        partial.append(buffer.data() + start, read - start);
+        if (partial.size() > kLogPartialLineLimit) partial.clear();
     }
-}
-
-void CloseGameLog() {
-    if (g_logWatch.file != INVALID_HANDLE_VALUE) CloseHandle(g_logWatch.file);
-    g_logWatch = GameLogWatch{};
 }
 
 void RefreshOverlayState(const SettingsState& settings, bool force = false) {
     const long long now = SteadyMillis();
     if (!force && now - g_lastWindowRefreshMs < 250) return;
     g_lastWindowRefreshMs = now;
-    PollGameLog();
+    g_gameLog.Poll();
     g_gameWindow = FindGameWindow();
     HWND window = g_window.load();
     if (!window) return;
@@ -2029,7 +2077,7 @@ void RefreshOverlayState(const SettingsState& settings, bool force = false) {
     const int clientWidth = static_cast<int>(gameClient.right - gameClient.left);
     const int clientHeight = static_cast<int>(gameClient.bottom - gameClient.top);
 
-    const bool show = g_telemetry.Read().driverActive && (!g_onFoot.load() || g_dragMode) && !(g_gameWindow && IsIconic(g_gameWindow));
+    const bool show = g_telemetry.Read().driverActive && (!g_gameLog.OnFoot() || g_dragMode) && !(g_gameWindow && IsIconic(g_gameWindow));
     const bool place = show && !g_dragMode && hasClient;
     const MainPanelLayout layout(settings.showGMeter, settings.gMeterSeparate, settings.gMeterDisplayMode);
     const PanelSize main = layout.Main();
@@ -2873,6 +2921,7 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 
 void WindowMain() {
     g_settings = HostSettingsStore().Load();
+    g_gameLog = GameLogWatcher(GameLogPath());
     g_menu = std::make_unique<SettingsMenu>(g_module);
     g_compositor = std::make_unique<MainPanelCompositor>(g_module);
     g_retainedMain = RetainedFrame{};
@@ -2960,7 +3009,7 @@ void WindowMain() {
     if (menuClassRegistered) UnregisterClassW(menuClass.lpszClassName, g_module);
     if (cardClassRegistered) UnregisterClassW(cardClass.lpszClassName, g_module);
     UnregisterClassW(wc.lpszClassName, g_module);
-    CloseGameLog();
+    g_gameLog = GameLogWatcher{};
     g_menu.reset();
     g_overlayVisible = false;
     g_dragMode = false;
@@ -3244,6 +3293,5 @@ extern "C" __declspec(dllexport) SCSAPI_RESULT scs_telemetry_init(
 extern "C" __declspec(dllexport) SCSAPI_VOID scs_telemetry_shutdown(void) {
     StopWindow();
     g_log = nullptr;
-    g_onFoot = false;
     g_telemetry.Reset();
 }
