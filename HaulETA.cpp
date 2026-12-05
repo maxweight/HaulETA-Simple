@@ -552,9 +552,6 @@ std::atomic<HWND> g_window{nullptr};
 HWND g_opacityMenu = nullptr;
 HINSTANCE g_module = nullptr;
 HWND g_gameWindow = nullptr;
-bool g_dragMode = false;
-bool g_overlayVisible = false;
-long long g_lastWindowRefreshMs = 0;
 struct WindowPosition { int x; int y; bool saved; };
 
 struct SettingsState {
@@ -878,13 +875,6 @@ struct Canvas {
     uint32_t* pixels = nullptr;
 };
 
-struct GlowTimer {
-    GlowState state;
-    bool running = false;
-    long long lastMs = 0;
-};
-GlowTimer g_glowTimer;
-
 constexpr Rgb kGlowHalo{255, 166, 34};
 constexpr Rgb kGlowRim{255, 190, 72};
 constexpr Rgb kLightWhiteHalo{226, 236, 255};
@@ -907,9 +897,6 @@ struct Surface {
     bool glowActive = false;
     Canvas frame;
 };
-
-GMeter g_gmeter;
-long long g_gmeterLastMs = 0;
 
 Texture LoadTexture(HINSTANCE module, int resourceId) {
     Texture texture;
@@ -1257,13 +1244,6 @@ int MeasureTextWidth(HDC dc, HFONT font, const wchar_t* text) {
     return size.cx;
 }
 
-void UpdateGMeter(std::optional<Vec2> acceleration) {
-    const long long now = SteadyMillis();
-    const double dt = g_gmeterLastMs ? (now - g_gmeterLastMs) / 1000.0 : 0.0;
-    g_gmeterLastMs = now;
-    g_gmeter.Advance(acceleration, dt);
-}
-
 constexpr double DialRightAxis(double bodyRight) { return -bodyRight; }
 
 constexpr double LongitudinalForwardAxis(double bodyBackward) { return -bodyBackward; }
@@ -1575,6 +1555,169 @@ struct MainPanelRequest {
     GlowLevels glow;
 };
 
+void ApplySettings(MainPanelRequest& request, const SettingsState& settings) {
+    request.lightTheme = settings.lightTheme;
+    request.showGMeter = settings.showGMeter;
+    request.gMeterSeparate = settings.gMeterSeparate;
+    request.useMph = settings.useMph;
+    request.accelerationUnit = settings.accelerationUnit;
+    request.gMeterDisplayMode = settings.gMeterDisplayMode;
+    request.language = LanguageIndex(settings);
+}
+
+struct GameViewport {
+    bool hasClient = false;
+    bool minimized = false;
+    int left = 0;
+    int top = 0;
+    int width = 0;
+    int height = 0;
+};
+
+struct OverlayRefresh {
+    bool throttled = false;
+    bool showMain = false;
+    bool showCard = false;
+    bool place = false;
+    bool startGlow = false;
+    PanelSize main;
+    PanelSize card;
+    int mainX = 0;
+    int mainY = 0;
+    int cardX = 0;
+    int cardY = 0;
+};
+
+namespace {
+constexpr long long kOverlayRefreshMs = 250;
+
+int ClampPanelAxis(int position, int origin, int extent, int size) {
+    return std::clamp(position, origin, std::max(origin, origin + extent - size));
+}
+}
+
+class OverlayController {
+public:
+    OverlayRefresh Refresh(const TelemetrySnapshot& snapshot, const SettingsState& settings,
+        const GameViewport& viewport, bool onFoot, long long nowMs, bool force);
+    bool ToggleDragMode();
+    bool StepGMeter(std::optional<Vec2> acceleration, bool showGMeter, long long nowMs);
+    bool StartGlow(long long nowMs);
+    void StopGlow();
+    bool StepGlow(const TelemetrySnapshot& snapshot, long long nowMs);
+    MainPanelRequest BuildRequest(const TelemetrySnapshot& snapshot, const SettingsState& settings) const;
+    GForceReading CurrentGForce() const;
+    bool DragMode() const { return dragMode; }
+    bool OverlaysVisible() const { return overlayVisible; }
+    void Reset();
+
+private:
+    GMeter meter;
+    GlowState glow;
+    bool dragMode = false;
+    bool overlayVisible = false;
+    long long refreshMs = 0;
+    long long meterMs = 0;
+    long long glowMs = 0;
+    bool glowRunning = false;
+};
+
+OverlayRefresh OverlayController::Refresh(const TelemetrySnapshot& snapshot, const SettingsState& settings,
+    const GameViewport& viewport, bool onFoot, long long nowMs, bool force) {
+    OverlayRefresh refresh;
+    refresh.startGlow = !glowRunning && !glow.Settled(snapshot);
+    if (!force && nowMs - refreshMs < kOverlayRefreshMs) {
+        refresh.throttled = true;
+        return refresh;
+    }
+    refreshMs = nowMs;
+    refresh.showMain = snapshot.driverActive && (!onFoot || dragMode) && !viewport.minimized;
+    refresh.showCard = refresh.showMain && GMeterCardShown(settings);
+    refresh.place = refresh.showMain && !dragMode && viewport.hasClient;
+    overlayVisible = refresh.showMain;
+
+    const MainPanelLayout layout(settings.showGMeter, settings.gMeterSeparate, settings.gMeterDisplayMode);
+    refresh.main = layout.Main();
+    refresh.card = layout.Card();
+    refresh.mainX = settings.position.saved ? settings.position.x
+        : viewport.left + static_cast<int>(viewport.width * 0.3125f);
+    refresh.mainY = settings.position.saved ? settings.position.y
+        : viewport.top + static_cast<int>(viewport.height * 0.56f);
+    if (refresh.place) {
+        refresh.mainX = ClampPanelAxis(refresh.mainX, viewport.left, viewport.width, refresh.main.width);
+        refresh.mainY = ClampPanelAxis(refresh.mainY, viewport.top, viewport.height, refresh.main.height);
+    }
+    refresh.cardX = settings.gMeterPosition.saved ? settings.gMeterPosition.x
+        : refresh.mainX + layout.CardOffset();
+    refresh.cardY = settings.gMeterPosition.saved ? settings.gMeterPosition.y
+        : refresh.mainY - refresh.main.height - layout.CardGap();
+    if (refresh.place) {
+        refresh.cardX = ClampPanelAxis(refresh.cardX, viewport.left, viewport.width, refresh.card.width);
+        refresh.cardY = ClampPanelAxis(refresh.cardY, viewport.top, viewport.height, refresh.card.height);
+    }
+    return refresh;
+}
+
+bool OverlayController::ToggleDragMode() {
+    dragMode = !dragMode;
+    return !dragMode;
+}
+
+bool OverlayController::StepGMeter(std::optional<Vec2> acceleration, bool showGMeter, long long nowMs) {
+    if (!overlayVisible && !dragMode) return false;
+    const double dt = meterMs ? static_cast<double>(nowMs - meterMs) / 1000.0 : 0.0;
+    meterMs = nowMs;
+    meter.Advance(acceleration, dt);
+    return showGMeter;
+}
+
+bool OverlayController::StartGlow(long long nowMs) {
+    if (glowRunning) return false;
+    glowMs = nowMs;
+    glowRunning = true;
+    return true;
+}
+
+void OverlayController::StopGlow() {
+    glowRunning = false;
+}
+
+bool OverlayController::StepGlow(const TelemetrySnapshot& snapshot, long long nowMs) {
+    const double dt = static_cast<double>(nowMs - glowMs) / 1000.0;
+    glowMs = nowMs;
+    glow.Advance(snapshot, dt);
+    if (!glow.Settled(snapshot)) return true;
+    glowRunning = false;
+    return false;
+}
+
+MainPanelRequest OverlayController::BuildRequest(const TelemetrySnapshot& snapshot, const SettingsState& settings) const {
+    MainPanelRequest request;
+    ApplySettings(request, settings);
+    request.dragMode = dragMode;
+    request.speedLimitMps = snapshot.speedLimitMps;
+    request.gForce = meter.Read();
+    request.glow = glow.Levels();
+    return request;
+}
+
+GForceReading OverlayController::CurrentGForce() const {
+    return meter.Read();
+}
+
+void OverlayController::Reset() {
+    meter = GMeter{};
+    glow.Reset();
+    dragMode = false;
+    overlayVisible = false;
+    refreshMs = 0;
+    meterMs = 0;
+    glowMs = 0;
+    glowRunning = false;
+}
+
+OverlayController g_overlay;
+
 class SurfaceFrame {
 public:
     SurfaceFrame() = default;
@@ -1802,26 +1945,6 @@ BYTE PresentAlpha(const SettingsState& settings) {
     return static_cast<BYTE>((100 - settings.transparency) * 255 / 100);
 }
 
-void ApplySettings(MainPanelRequest& request, const SettingsState& settings) {
-    request.lightTheme = settings.lightTheme;
-    request.showGMeter = settings.showGMeter;
-    request.gMeterSeparate = settings.gMeterSeparate;
-    request.useMph = settings.useMph;
-    request.accelerationUnit = settings.accelerationUnit;
-    request.gMeterDisplayMode = settings.gMeterDisplayMode;
-    request.language = LanguageIndex(settings);
-}
-
-MainPanelRequest BuildMainPanelRequest(const TelemetrySnapshot& snapshot, const SettingsState& settings) {
-    MainPanelRequest request;
-    ApplySettings(request, settings);
-    request.dragMode = g_dragMode;
-    request.speedLimitMps = snapshot.speedLimitMps;
-    request.gForce = g_gmeter.Read();
-    request.glow = g_glowTimer.state.Levels();
-    return request;
-}
-
 void PresentLayered(HWND window, HDC source, int width, int height, const SettingsState& settings) {
     if (!window || !source) return;
     POINT origin{0, 0};
@@ -1841,7 +1964,7 @@ RetainedFrame Retain(const SurfaceFrame& frame) {
 
 void PresentAll(const SettingsState& settings) {
     if (!g_compositor) return;
-    const PanelFrames frames = g_compositor->Render(BuildMainPanelRequest(g_telemetry.Read(), settings));
+    const PanelFrames frames = g_compositor->Render(g_overlay.BuildRequest(g_telemetry.Read(), settings));
     g_retainedMain = Retain(frames.main);
     g_retainedCard = Retain(frames.gCard);
     if (frames.main.Active() && frames.main.Updated()) PresentFrame(g_window.load(), frames.main, settings);
@@ -1856,22 +1979,15 @@ void ApplyWindowTransparency(const SettingsState& settings) {
 }
 
 void StartGlowAnimation(HWND window) {
-    if (g_glowTimer.running || !window) return;
-    g_glowTimer.lastMs = SteadyMillis();
-    g_glowTimer.running = SetTimer(window, kGlowTimerId, 16, nullptr) != 0;
+    if (!window) return;
+    if (!g_overlay.StartGlow(SteadyMillis())) return;
+    if (!SetTimer(window, kGlowTimerId, 16, nullptr)) g_overlay.StopGlow();
 }
 
 void OnGlowTimer(HWND window, const SettingsState& settings) {
-    const long long now = SteadyMillis();
-    const double dt = static_cast<double>(now - g_glowTimer.lastMs) / 1000.0;
-    g_glowTimer.lastMs = now;
-    const TelemetrySnapshot snapshot = g_telemetry.Read();
-    g_glowTimer.state.Advance(snapshot, dt);
-    if (g_overlayVisible || g_dragMode) PresentAll(settings);
-    if (g_glowTimer.state.Settled(snapshot)) {
-        KillTimer(window, kGlowTimerId);
-        g_glowTimer.running = false;
-    }
+    const bool animating = g_overlay.StepGlow(g_telemetry.Read(), SteadyMillis());
+    if (g_overlay.OverlaysVisible() || g_overlay.DragMode()) PresentAll(settings);
+    if (!animating) KillTimer(window, kGlowTimerId);
 }
 
 struct GameWindowSearch {
@@ -1915,12 +2031,9 @@ HWND FindGameWindow() {
     return search.window;
 }
 
-void PlaceWindow(HWND window, const PanelSize& size, int x, int y, bool place, bool show,
-    int clientLeft, int clientTop, int clientWidth, int clientHeight) {
+void PlaceWindow(HWND window, const PanelSize& size, int x, int y, bool place, bool show) {
     if (!window) return;
     if (place) {
-        x = std::clamp(x, clientLeft, std::max(clientLeft, clientLeft + clientWidth - size.width));
-        y = std::clamp(y, clientTop, std::max(clientTop, clientTop + clientHeight - size.height));
         const int windowX = x - kGlowMargin;
         const int windowY = y - kGlowMargin;
         RECT current{};
@@ -2055,49 +2168,37 @@ void GameLogWatcher::Poll() {
     }
 }
 
-void RefreshOverlayState(const SettingsState& settings, bool force = false) {
-    const long long now = SteadyMillis();
-    if (!force && now - g_lastWindowRefreshMs < 250) return;
-    g_lastWindowRefreshMs = now;
-    g_gameLog.Poll();
-    g_gameWindow = FindGameWindow();
-    HWND window = g_window.load();
-    if (!window) return;
-
-    RECT gameClient{};
-    POINT clientOrigin{};
-    const bool hasClient = g_gameWindow && IsWindowVisible(g_gameWindow) && !IsIconic(g_gameWindow) &&
-        GetClientRect(g_gameWindow, &gameClient);
-    if (hasClient) {
-        clientOrigin = {gameClient.left, gameClient.top};
-        ClientToScreen(g_gameWindow, &clientOrigin);
-    }
-    const int left = static_cast<int>(clientOrigin.x);
-    const int top = static_cast<int>(clientOrigin.y);
-    const int clientWidth = static_cast<int>(gameClient.right - gameClient.left);
-    const int clientHeight = static_cast<int>(gameClient.bottom - gameClient.top);
-
-    const bool show = g_telemetry.Read().driverActive && (!g_gameLog.OnFoot() || g_dragMode) && !(g_gameWindow && IsIconic(g_gameWindow));
-    const bool place = show && !g_dragMode && hasClient;
-    const MainPanelLayout layout(settings.showGMeter, settings.gMeterSeparate, settings.gMeterDisplayMode);
-    const PanelSize main = layout.Main();
-    int mainX = settings.position.saved ? settings.position.x : left + static_cast<int>(clientWidth * 0.3125f);
-    int mainY = settings.position.saved ? settings.position.y : top + static_cast<int>(clientHeight * 0.56f);
-    if (place) {
-        mainX = std::clamp(mainX, left, std::max(left, left + clientWidth - main.width));
-        mainY = std::clamp(mainY, top, std::max(top, top + clientHeight - main.height));
-    }
-    PlaceWindow(window, main, mainX, mainY, place, show, left, top, clientWidth, clientHeight);
-    g_overlayVisible = show;
-
-    const int cardY = mainY - main.height - layout.CardGap();
-    PlaceWindow(g_gWindow, layout.Card(),
-        settings.gMeterPosition.saved ? settings.gMeterPosition.x : mainX + layout.CardOffset(),
-        settings.gMeterPosition.saved ? settings.gMeterPosition.y : cardY, place, show && layout.CardShown(),
-        left, top, clientWidth, clientHeight);
+GameViewport CaptureGameViewport() {
+    GameViewport viewport;
+    if (!g_gameWindow) return viewport;
+    viewport.minimized = IsIconic(g_gameWindow) != FALSE;
+    if (!IsWindowVisible(g_gameWindow) || viewport.minimized) return viewport;
+    RECT client{};
+    if (!GetClientRect(g_gameWindow, &client)) return viewport;
+    POINT origin{client.left, client.top};
+    if (!ClientToScreen(g_gameWindow, &origin)) return viewport;
+    viewport.left = static_cast<int>(origin.x);
+    viewport.top = static_cast<int>(origin.y);
+    viewport.width = static_cast<int>(client.right - client.left);
+    viewport.height = static_cast<int>(client.bottom - client.top);
+    viewport.hasClient = true;
+    return viewport;
 }
 
-void SetWindowMovable(bool movable, SettingsState& settings) {
+OverlayRefresh RefreshOverlayState(const SettingsState& settings, bool force = false) {
+    HWND window = g_window.load();
+    g_gameLog.Poll();
+    g_gameWindow = FindGameWindow();
+    const GameViewport viewport = CaptureGameViewport();
+    const OverlayRefresh refresh = g_overlay.Refresh(g_telemetry.Read(), settings, viewport,
+        g_gameLog.OnFoot(), SteadyMillis(), force);
+    if (refresh.throttled || !window) return refresh;
+    PlaceWindow(window, refresh.main, refresh.mainX, refresh.mainY, refresh.place, refresh.showMain);
+    PlaceWindow(g_gWindow, refresh.card, refresh.cardX, refresh.cardY, refresh.place, refresh.showCard);
+    return refresh;
+}
+
+void SetWindowMovable(bool movable, const SettingsState& settings) {
     for (HWND window : {g_window.load(), g_gWindow}) {
         if (!window) continue;
         LONG_PTR ex = GetWindowLongPtrW(window, GWL_EXSTYLE);
@@ -2108,7 +2209,6 @@ void SetWindowMovable(bool movable, SettingsState& settings) {
             SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
     }
     PresentAll(settings);
-    if (!movable) SavePositions(settings);
 }
 
 void ApplyLayout(const SettingsState& settings) {
@@ -2794,7 +2894,7 @@ LRESULT CALLBACK OpacityMenuProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
     case WM_PAINT: {
         PAINTSTRUCT ps{};
         HDC dc = BeginPaint(hwnd, &ps);
-        const GForceReading live = g_gmeter.Read();
+        const GForceReading live = g_overlay.CurrentGForce();
         const MenuView view = menu.Render(g_settings, g_telemetry.Read(),
             live.available ? live : DemoGForceReading());
         if (view.Valid()) BitBlt(dc, 0, 0, view.Width(), view.Height(), view.Dc(), 0, 0, SRCCOPY);
@@ -2834,7 +2934,7 @@ void ToggleOpacityMenu() {
 LRESULT CALLBACK CardProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     switch (msg) {
     case WM_NCHITTEST:
-        return g_dragMode ? HTCAPTION : HTTRANSPARENT;
+        return g_overlay.DragMode() ? HTCAPTION : HTTRANSPARENT;
     case WM_ERASEBKGND:
         return 1;
     case WM_PAINT: {
@@ -2862,28 +2962,26 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     }
     case WM_HOTKEY:
         if (wParam == kMoveHotkeyId) {
-            g_dragMode = !g_dragMode;
-            SetWindowMovable(g_dragMode, g_settings);
+            const bool persist = g_overlay.ToggleDragMode();
+            SetWindowMovable(g_overlay.DragMode(), g_settings);
+            if (persist) SavePositions(g_settings);
         } else if (wParam == kOpacityHotkeyId) {
             ToggleOpacityMenu();
         }
         return 0;
     case WM_NCHITTEST:
-        return g_dragMode ? HTCAPTION : HTTRANSPARENT;
+        return g_overlay.DragMode() ? HTCAPTION : HTTRANSPARENT;
     case WM_TIMER:
         if (wParam == kGlowTimerId) {
             OnGlowTimer(hwnd, g_settings);
             return 0;
         }
         if (wParam == kGMeterTimerId) {
-            if (!g_overlayVisible && !g_dragMode) return 0;
-            UpdateGMeter(g_telemetry.Read().acceleration);
-            if (!g_settings.showGMeter) return 0;
+            if (!g_overlay.StepGMeter(g_telemetry.Read().acceleration, g_settings.showGMeter, SteadyMillis())) return 0;
             PresentAll(g_settings);
             return 0;
         }
-        RefreshOverlayState(g_settings);
-        if (!g_glowTimer.running && !g_glowTimer.state.Settled(g_telemetry.Read())) StartGlowAnimation(hwnd);
+        if (RefreshOverlayState(g_settings).startGlow) StartGlowAnimation(hwnd);
         PresentAll(g_settings);
         if (g_opacityMenu && IsWindowVisible(g_opacityMenu)) {
             SetWindowPos(g_opacityMenu, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
@@ -2905,11 +3003,10 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         KillTimer(hwnd, kTimerId);
         KillTimer(hwnd, kGlowTimerId);
         KillTimer(hwnd, kGMeterTimerId);
-        g_glowTimer.running = false;
-        g_glowTimer.state.Reset();
         UnregisterHotKey(hwnd, kMoveHotkeyId);
         UnregisterHotKey(hwnd, kOpacityHotkeyId);
-        if (g_dragMode) SavePositions(g_settings);
+        if (g_overlay.DragMode()) SavePositions(g_settings);
+        g_overlay.Reset();
         g_window = nullptr;
         PostQuitMessage(0);
         return 0;
@@ -3011,13 +3108,7 @@ void WindowMain() {
     UnregisterClassW(wc.lpszClassName, g_module);
     g_gameLog = GameLogWatcher{};
     g_menu.reset();
-    g_overlayVisible = false;
-    g_dragMode = false;
-    g_glowTimer.state.Reset();
-    g_glowTimer.running = false;
-    g_glowTimer.lastMs = 0;
-    g_gmeter = GMeter{};
-    g_gmeterLastMs = 0;
+    g_overlay.Reset();
 }
 
 void StopWindow() {
