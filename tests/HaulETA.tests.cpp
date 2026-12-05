@@ -1281,14 +1281,16 @@ TEST_CASE("the layout sizes the main panel and the g meter card") {
     CHECK_FALSE(hiddenSeparated.CardShown());
 
     const MainPanelLayout compactCombined(true, false, GMeterDisplayMode::Compact);
-    CHECK(compactCombined.MainWidth() == 188);
-    CHECK(compactCombined.CardWidth() == 114);
+    CHECK(compactCombined.MainWidth() == 200);
+    CHECK(compactCombined.MainWindowWidth() == 228);
+    CHECK(compactCombined.CardWidth() == 126);
+    CHECK(compactCombined.CardWindowWidth() == 154);
     CHECK(compactCombined.CardOffset() == 74);
     CHECK_FALSE(compactCombined.CardShown());
 
     const MainPanelLayout compactSeparated(true, true, GMeterDisplayMode::Compact);
     CHECK(compactSeparated.MainWidth() == 72);
-    CHECK(compactSeparated.CardWidth() == 114);
+    CHECK(compactSeparated.CardWidth() == 126);
     CHECK(compactSeparated.CardShown());
 
     const MainPanelLayout detailedCombined(true, false, GMeterDisplayMode::Detailed);
@@ -1784,7 +1786,7 @@ TEST_CASE("detailed mode resizes compositor frames cleanly across mode transitio
     request.gMeterDisplayMode = GMeterDisplayMode::Compact;
     const PanelFrames compact = compositor.Render(request);
     CHECK(compact.main.Updated());
-    CHECK(compact.main.PanelWidth() == 188);
+    CHECK(compact.main.PanelWidth() == 200);
     CHECK(IsPremultiplied(compact.main));
 }
 
@@ -1952,12 +1954,13 @@ TEST_CASE("compact mode renders flush header, unsigned lat lon values, and match
         request.accelerationUnit = AccelerationUnit::G;
         request.gMeterDisplayMode = GMeterDisplayMode::Classic;
         const PanelFrames classicFrame = compositor.Render(request);
-        const int w = classicFrame.main.WindowWidth();
+        const int classicW = classicFrame.main.WindowWidth();
         const std::vector<uint32_t> classic = CaptureSurfacePixels(classicFrame.main);
 
         request.gMeterDisplayMode = GMeterDisplayMode::Compact;
         const PanelFrames compactFrame = compositor.Render(request);
-        REQUIRE(compactFrame.main.WindowWidth() == w);
+        REQUIRE(compactFrame.main.PanelWidth() == 200);
+        const int w = compactFrame.main.WindowWidth();
         const std::vector<uint32_t> compact = CaptureSurfacePixels(compactFrame.main);
 
         for (int y = 32; y <= 90; ++y) {
@@ -1965,36 +1968,37 @@ TEST_CASE("compact mode renders flush header, unsigned lat lon values, and match
                 const int dx = x - 109;
                 const int dy = y - 61;
                 if (dx * dx + dy * dy <= 28 * 28) {
-                    const size_t idx = static_cast<size_t>(14 + y) * w + (14 + x);
-                    CHECK(compact[idx] == classic[idx]);
+                    const size_t classicIdx = static_cast<size_t>(14 + y) * classicW + (14 + x);
+                    const size_t compactIdx = static_cast<size_t>(14 + y) * w + (14 + x);
+                    CHECK(compact[compactIdx] == classic[classicIdx]);
                 }
             }
         }
 
-        CHECK_FALSE(RegionsEqual(classic, compact, w, 78, 6, 184, 24));
-        CHECK_FALSE(RegionsEqual(classic, compact, w, 141, 28, 184, 92));
-
-        CHECK(RegionHasPixel(compact, w, 141, 40, 184, 60, IsCyanPixel));
-        CHECK(RegionHasPixel(compact, w, 141, 70, 184, 92, IsPurplePixel));
+        CHECK(RegionHasPixel(compact, w, 145, 40, 188, 60, IsCyanPixel));
+        CHECK(RegionHasPixel(compact, w, 145, 70, 188, 92, IsPurplePixel));
+        CHECK_FALSE(RegionHasPixel(compact, w, 189, 40, 200, 60, IsCyanPixel));
+        CHECK_FALSE(RegionHasPixel(compact, w, 189, 70, 200, 92, IsPurplePixel));
 
         MainPanelRequest flipped = request;
         flipped.gForce.bodyG = Vec2{0.16f, -0.06f};
         flipped.gForce.trail = {Vec2{0.0f, 0.0f}, Vec2{0.16f, -0.06f}};
         const std::vector<uint32_t> compactFlipped = CaptureSurfacePixels(compositor.Render(flipped).main);
-        CHECK(RegionsEqual(compact, compactFlipped, w, 141, 28, 184, 92));
+        CHECK(RegionsEqual(compact, compactFlipped, w, 145, 28, 188, 92));
 
         MainPanelRequest ms2Request = request;
         ms2Request.accelerationUnit = AccelerationUnit::MetersPerSecondSquared;
         const std::vector<uint32_t> compactMs2 = CaptureSurfacePixels(compositor.Render(ms2Request).main);
-        CHECK_FALSE(RegionsEqual(compact, compactMs2, w, 130, 6, 184, 24));
-        CHECK_FALSE(RegionsEqual(compact, compactMs2, w, 141, 40, 184, 92));
+        CHECK_FALSE(RegionsEqual(compact, compactMs2, w, 130, 6, 188, 24));
+        CHECK_FALSE(RegionsEqual(compact, compactMs2, w, 145, 40, 188, 92));
 
         request.gMeterSeparate = true;
         const PanelFrames separated = compositor.Render(request);
         REQUIRE(separated.gCard.Active());
+        CHECK(separated.gCard.PanelWidth() == 126);
         for (int y = 6; y < 94; ++y) {
-            for (int x = 4; x < 110; ++x) {
-                if ((y < 18 || y >= 86) && (x < 18 || x >= 96)) continue;
+            for (int x = 4; x < 122; ++x) {
+                if ((y < 18 || y >= 86) && (x < 18 || x >= 108)) continue;
                 CHECK(WindowPixel(separated.gCard, 14 + x, 14 + y) ==
                     compact[static_cast<size_t>(14 + y) * w + (14 + 74 + x)]);
             }
@@ -2036,7 +2040,7 @@ TEST_CASE("compact mode renders 14.71 m/s2 and all language headers without clip
             int bestGapStart = 0;
             int curGapLen = 0;
             int curGapStart = 78;
-            for (int x = 78; x < 184; ++x) {
+            for (int x = 78; x < 188; ++x) {
                 if (!colHasInk(x)) {
                     if (curGapLen == 0) curGapStart = x;
                     ++curGapLen;
@@ -2052,19 +2056,19 @@ TEST_CASE("compact mode renders 14.71 m/s2 and all language headers without clip
             for (int x = 78; x < bestGapStart; ++x)
                 if (colHasInk(x)) hasLeftInk = true;
             bool hasRightInk = false;
-            for (int x = bestGapStart + bestGapLen; x < 184; ++x)
+            for (int x = bestGapStart + bestGapLen; x < 188; ++x)
                 if (colHasInk(x)) hasRightInk = true;
             CHECK(bestGapLen >= 4);
             CHECK(hasLeftInk);
             CHECK(hasRightInk);
             CHECK(bestGapStart >= 100);
-            CHECK(bestGapStart + bestGapLen <= 150);
+            CHECK(bestGapStart + bestGapLen <= 156);
 
             if (lang == 2) {
-                CHECK(RegionHasPixel(pixels, w, 142, 40, 184, 59, IsCyanPixel));
-                CHECK_FALSE(RegionHasPixel(pixels, w, 140, 40, 142, 59, IsCyanPixel));
-                CHECK(RegionHasPixel(pixels, w, 142, 72, 184, 91, IsPurplePixel));
-                CHECK_FALSE(RegionHasPixel(pixels, w, 140, 72, 142, 91, IsPurplePixel));
+                CHECK(RegionHasPixel(pixels, w, 145, 40, 188, 59, IsCyanPixel));
+                CHECK_FALSE(RegionHasPixel(pixels, w, 140, 40, 145, 59, IsCyanPixel));
+                CHECK(RegionHasPixel(pixels, w, 145, 72, 188, 91, IsPurplePixel));
+                CHECK_FALSE(RegionHasPixel(pixels, w, 140, 72, 145, 91, IsPurplePixel));
             }
         }
     }

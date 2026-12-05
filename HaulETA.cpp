@@ -291,8 +291,10 @@ constexpr wchar_t kVersionTitle[] = L"HaulETA Simple 0.2.0-beta.1";
 
 constexpr int kSpeedColumnWidth = 72;
 constexpr int kGMeterColumnWidth = 116;
+constexpr int kCompactGMeterColumnWidth = 128;
 constexpr int kDetailedGMeterColumnWidth = 176;
 constexpr int kPanelWidth = kSpeedColumnWidth + kGMeterColumnWidth;
+constexpr int kCompactPanelWidth = kSpeedColumnWidth + kCompactGMeterColumnWidth;
 constexpr int kDetailedPanelWidth = kSpeedColumnWidth + kDetailedGMeterColumnWidth;
 constexpr int kPanelHeight = 104;
 constexpr double kPanelRadius = 18.0;
@@ -306,8 +308,9 @@ constexpr double kGFaceRadius = 28.0;
 constexpr int kGCenterX = kSpeedColumnWidth + 6 + kGBezelRadius;
 constexpr int kGCenterY = 61;
 constexpr int kGTextLeft = kGCenterX + kGBezelRadius + 3;
-constexpr int kCompactTextLeft = kGCenterX + kGBezelRadius + 1;
-constexpr int kCompactEdgePad = 4;
+constexpr int kCompactTextLeft = kGCenterX + kGBezelRadius + 5;
+constexpr int kCompactLeftPad = 4;
+constexpr int kCompactRightPad = 12;
 constexpr int kDetailedTextLeft = kGCenterX + kGBezelRadius + 6;
 constexpr double kGFullScale = 0.5;
 constexpr double kGComfortGood = 0.15;
@@ -317,6 +320,7 @@ constexpr UINT kGMeterIntervalMs = 50;
 
 constexpr int kGCardLeft = kSpeedColumnWidth + 2;
 constexpr int kGCardWidth = kGMeterColumnWidth - 2;
+constexpr int kCompactCardWidth = kCompactGMeterColumnWidth - 2;
 constexpr int kDetailedCardWidth = kDetailedGMeterColumnWidth - 2;
 constexpr int kCardGap = 24;
 
@@ -332,11 +336,15 @@ constexpr UINT_PTR kGlowTimerId = 2;
 enum class GMeterDisplayMode { Classic, Compact, Detailed };
 
 inline int PanelWidthForMode(GMeterDisplayMode mode) {
-    return mode == GMeterDisplayMode::Detailed ? kDetailedPanelWidth : kPanelWidth;
+    if (mode == GMeterDisplayMode::Compact) return kCompactPanelWidth;
+    if (mode == GMeterDisplayMode::Detailed) return kDetailedPanelWidth;
+    return kPanelWidth;
 }
 
 inline int CardWidthForMode(GMeterDisplayMode mode) {
-    return mode == GMeterDisplayMode::Detailed ? kDetailedCardWidth : kGCardWidth;
+    if (mode == GMeterDisplayMode::Compact) return kCompactCardWidth;
+    if (mode == GMeterDisplayMode::Detailed) return kDetailedCardWidth;
+    return kGCardWidth;
 }
 
 struct PanelSize {
@@ -1298,7 +1306,7 @@ void DrawGMeterDial(HDC dc, PixelTarget target, const PanelPaint& paint) {
         [=](double px, double py) { return SdSegment(px, py, cx, cy - F + 3, cx, cy + F - 3, 0.5); }, Solid(pal.tick), 0.22);
 
     if (paint.gMeterDisplayMode == GMeterDisplayMode::Compact) {
-        const int rightEdge = kPanelWidth - kCompactEdgePad;
+        const int rightEdge = paint.compositeWidth - kCompactRightPad;
         DrawTextIn(dc, paint.fonts.compactLabel, Ref(pal.textLabel), L"LAT",
             RECT{kCompactTextLeft, 29, rightEdge, 41}, DT_RIGHT);
         DrawTextIn(dc, paint.fonts.compactLabel, Ref(pal.textLabel), L"LON",
@@ -1359,8 +1367,8 @@ void DrawGMeterDynamic(HDC dc, PixelTarget target, const PanelPaint& paint, cons
         }
         wchar_t maxText[32]{};
         _snwprintf_s(maxText, _countof(maxText), _TRUNCATE, L"%ls %ls", paint.text->peak, peakValue);
-        const int leftEdge = kGCardLeft + kCompactEdgePad;
-        const int rightEdge = kPanelWidth - kCompactEdgePad;
+        const int leftEdge = kGCardLeft + kCompactLeftPad;
+        const int rightEdge = paint.compositeWidth - kCompactRightPad;
         const int headerSpan = rightEdge - leftEdge;
         constexpr int kHeaderGap = 5;
         HFONT headerFont = paint.fonts.compactHeader;
