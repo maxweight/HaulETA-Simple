@@ -333,15 +333,13 @@ void DriveFrame(const FakeScsApi& fake, const MotionStep& step) {
     PublishEvent(fake, SCS_TELEMETRY_EVENT_frame_start, &start);
     const ChannelCall* velocity = fake.FindChannel("truck.local.velocity.linear");
     const ChannelCall* placement = fake.FindChannel("truck.world.placement");
-    if (velocity) {
-        const scs_value_t value = step.mistypedVelocity ? U32Value(70)
-            : FVectorValue(step.velocityX, step.velocityY, step.velocityZ);
-        Publish(*velocity, step.hasVelocity ? &value : nullptr);
-    }
-    if (placement) {
-        const scs_value_t value = DPlacementValue(step.heading, step.pitch, step.roll);
-        Publish(*placement, step.hasOrientation ? &value : nullptr);
-    }
+    REQUIRE(velocity != nullptr);
+    REQUIRE(placement != nullptr);
+    const scs_value_t velocityValue = step.mistypedVelocity ? U32Value(70)
+        : FVectorValue(step.velocityX, step.velocityY, step.velocityZ);
+    Publish(*velocity, step.hasVelocity ? &velocityValue : nullptr);
+    const scs_value_t placementValue = DPlacementValue(step.heading, step.pitch, step.roll);
+    Publish(*placement, step.hasOrientation ? &placementValue : nullptr);
     PublishEvent(fake, SCS_TELEMETRY_EVENT_frame_end);
 }
 
@@ -2611,7 +2609,9 @@ int CenterY(const RECT& r) { return (r.top + r.bottom) / 2; }
 
 std::wstring TemporaryFilePath(const wchar_t* name) {
     wchar_t tempDir[MAX_PATH]{};
-    if (GetTempPathW(MAX_PATH, tempDir) == 0) return std::wstring();
+    const DWORD length = GetTempPathW(MAX_PATH, tempDir);
+    REQUIRE(length != 0);
+    REQUIRE(length < MAX_PATH);
     return std::wstring(tempDir) + name;
 }
 
@@ -2643,7 +2643,7 @@ public:
     const wchar_t* Text() const { return file.Text(); }
 
     void Write(const wchar_t* section, const wchar_t* key, const wchar_t* value) const {
-        WritePrivateProfileStringW(section, key, value, Text());
+        REQUIRE(WritePrivateProfileStringW(section, key, value, Text()) != FALSE);
     }
 
     SettingsStore Store() const { return SettingsStore(Path()); }
@@ -2663,13 +2663,17 @@ public:
 
 private:
     void Write(const char* text, DWORD disposition, DWORD access) const {
+        const std::string content(text);
+        const DWORD expected = static_cast<DWORD>(content.size());
         HANDLE handle = CreateFileW(Path().c_str(), access, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
             nullptr, disposition, FILE_ATTRIBUTE_NORMAL, nullptr);
-        if (handle == INVALID_HANDLE_VALUE) return;
-        const std::string content(text);
+        REQUIRE(handle != INVALID_HANDLE_VALUE);
         DWORD written = 0;
-        WriteFile(handle, content.data(), static_cast<DWORD>(content.size()), &written, nullptr);
-        CloseHandle(handle);
+        const BOOL wrote = WriteFile(handle, content.data(), expected, &written, nullptr);
+        const BOOL closed = CloseHandle(handle);
+        REQUIRE(wrote != FALSE);
+        REQUIRE(written == expected);
+        REQUIRE(closed != FALSE);
     }
 
     TemporaryFile file;
@@ -2763,9 +2767,11 @@ TEST_CASE("settings store falls back to defaults for unknown values") {
     ini.Write(L"appearance", L"units", L"knots");
     ini.Write(L"appearance", L"acceleration_units", L"ms3");
     ini.Write(L"layout", L"gmeter_display", L"unknown");
+    ini.Write(L"layout", L"show_gmeter", L"0");
 
     const SettingsState settings = ini.Store().Load();
 
+    CHECK_FALSE(settings.showGMeter);
     CHECK_FALSE(settings.lightTheme);
     CHECK(settings.language == 0);
     CHECK_FALSE(settings.useMph);
