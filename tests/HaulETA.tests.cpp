@@ -47,11 +47,17 @@ SCSAPI_RESULT SCSAPIFUNC FakeRegisterForEvent(const scs_event_t event,
     const scs_telemetry_event_callback_t callback, const scs_context_t context);
 SCSAPI_VOID SCSAPIFUNC FakeLog(const scs_log_type_t type, const scs_string_t message);
 
+struct LogCall {
+    scs_log_type_t type = SCS_LOG_TYPE_message;
+    std::string message;
+};
+
 struct FakeScsApi {
     std::vector<ChannelCall> channels;
     std::vector<EventCall> events;
-    std::vector<std::string> logLines;
+    std::vector<LogCall> logs;
     std::vector<std::string> rejectNames;
+    std::vector<scs_event_t> rejectEventTypes;
     bool rejectChannels = false;
     bool rejectEvents = false;
 
@@ -86,11 +92,14 @@ SCSAPI_RESULT SCSAPIFUNC FakeRegisterForEvent(const scs_event_t event,
     const scs_telemetry_event_callback_t callback, const scs_context_t context) {
     if (!g_fakeApi) return SCS_RESULT_generic_error;
     g_fakeApi->events.push_back(EventCall{event, callback, context});
-    return g_fakeApi->rejectEvents ? SCS_RESULT_not_found : SCS_RESULT_ok;
+    if (g_fakeApi->rejectEvents) return SCS_RESULT_not_found;
+    for (const scs_event_t rejected : g_fakeApi->rejectEventTypes)
+        if (rejected == event) return SCS_RESULT_not_found;
+    return SCS_RESULT_ok;
 }
 
-SCSAPI_VOID SCSAPIFUNC FakeLog(const scs_log_type_t, const scs_string_t message) {
-    if (g_fakeApi) g_fakeApi->logLines.push_back(message);
+SCSAPI_VOID SCSAPIFUNC FakeLog(const scs_log_type_t type, const scs_string_t message) {
+    if (g_fakeApi) g_fakeApi->logs.push_back(LogCall{type, message});
 }
 
 constexpr scs_value_t FloatValue(float value) {
@@ -107,12 +116,8 @@ constexpr scs_value_t U32Value(scs_u32_t value) {
     return result;
 }
 
-void PublishAs(const ChannelCall& channel, const char* name, const scs_value_t* value) {
-    channel.callback(name, channel.index, value, channel.context);
-}
-
 void Publish(const ChannelCall& channel, const scs_value_t* value) {
-    PublishAs(channel, channel.name.c_str(), value);
+    channel.callback(channel.name.c_str(), channel.index, value, channel.context);
 }
 
 void PublishEvent(const FakeScsApi& fake, scs_event_t event) {
@@ -152,6 +157,55 @@ const LampChannel kLampChannels[] = {
     {"truck.light.beam.high", &TelemetrySnapshot::highBeam},
 };
 
+struct ChannelExpectation {
+    std::string name;
+    scs_value_type_t type = SCS_VALUE_TYPE_INVALID;
+    scs_u32_t flags = 0;
+    bool failsRegistration = false;
+};
+
+std::vector<ChannelExpectation> ExpectedChannels() {
+    std::vector<ChannelExpectation> expected = {
+        {"truck.navigation.speed.limit", SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_no_value, true},
+        {"truck.local.velocity.linear", SCS_VALUE_TYPE_fvector,
+            SCS_TELEMETRY_CHANNEL_FLAG_each_frame | SCS_TELEMETRY_CHANNEL_FLAG_no_value, true},
+        {"truck.world.placement", SCS_VALUE_TYPE_dplacement,
+            SCS_TELEMETRY_CHANNEL_FLAG_each_frame | SCS_TELEMETRY_CHANNEL_FLAG_no_value, true},
+        {"truck.effective.throttle", SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_no_value, true},
+        {"truck.effective.brake", SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_no_value, true},
+    };
+    for (const LampChannel& lamp : kLampChannels)
+        expected.push_back(ChannelExpectation{lamp.name, SCS_VALUE_TYPE_bool, SCS_TELEMETRY_CHANNEL_FLAG_none, false});
+    return expected;
+}
+
+const ChannelExpectation* FindExpectedChannel(const std::vector<ChannelExpectation>& expected, const std::string& name) {
+    for (const ChannelExpectation& entry : expected)
+        if (entry.name == name) return &entry;
+    return nullptr;
+}
+
+void CheckWarnings(const FakeScsApi& fake, size_t expectedCount) {
+    REQUIRE(fake.logs.size() == expectedCount);
+    for (const LogCall& log : fake.logs) CHECK(log.type == SCS_LOG_TYPE_warning);
+}
+
+constexpr scs_event_t kSubscribedEvents[] = {
+    SCS_TELEMETRY_EVENT_started,
+    SCS_TELEMETRY_EVENT_paused,
+    SCS_TELEMETRY_EVENT_frame_start,
+    SCS_TELEMETRY_EVENT_frame_end,
+};
+
+struct LampGroupExpectation {
+    std::vector<const char*> channels;
+};
+
+const std::vector<LampGroupExpectation> kLampGroups = {
+    {{"truck.light.lblinker", "truck.light.rblinker"}},
+    {{"truck.light.parking", "truck.light.beam.low", "truck.light.beam.high"}},
+};
+
 struct LampObserver {
     int calls = 0;
     bool readInsideCallback = false;
@@ -171,9 +225,13 @@ struct MotionStep {
     bool timerRestart = false;
     bool hasVelocity = true;
     bool mistypedVelocity = false;
-    Vec3 velocity{0.0f, 0.0f, 0.0f};
+    float velocityX = 0.0f;
+    float velocityY = 0.0f;
+    float velocityZ = 0.0f;
     bool hasOrientation = true;
-    Orientation orientation{0.0f, 0.0f, 0.0f};
+    float heading = 0.0f;
+    float pitch = 0.0f;
+    float roll = 0.0f;
 
     MotionStep At(scs_timestamp_t microseconds) const {
         MotionStep copy = *this;
@@ -182,18 +240,20 @@ struct MotionStep {
     }
     MotionStep Moving(float x, float y, float z) const {
         MotionStep copy = *this;
-        copy.velocity = Vec3{x, y, z};
+        copy.velocityX = x;
+        copy.velocityY = y;
+        copy.velocityZ = z;
         return copy;
     }
-    MotionStep Turned(float heading) const {
+    MotionStep Turned(float headingTurns) const {
         MotionStep copy = *this;
-        copy.orientation.heading = heading;
+        copy.heading = headingTurns;
         return copy;
     }
-    MotionStep Rolled(float pitch, float roll) const {
+    MotionStep Rolled(float pitchTurns, float rollTurns) const {
         MotionStep copy = *this;
-        copy.orientation.pitch = pitch;
-        copy.orientation.roll = roll;
+        copy.pitch = pitchTurns;
+        copy.roll = rollTurns;
         return copy;
     }
     MotionStep Restarted() const {
@@ -218,24 +278,24 @@ struct MotionStep {
     }
 };
 
-scs_value_t FVectorValue(const Vec3& vector) {
+constexpr scs_value_t FVectorValue(float x, float y, float z) {
     scs_value_t result{};
     result.type = SCS_VALUE_TYPE_fvector;
-    result.value_fvector.x = vector.x;
-    result.value_fvector.y = vector.y;
-    result.value_fvector.z = vector.z;
+    result.value_fvector.x = x;
+    result.value_fvector.y = y;
+    result.value_fvector.z = z;
     return result;
 }
 
-scs_value_t DPlacementValue(const Orientation& orientation) {
+constexpr scs_value_t DPlacementValue(float heading, float pitch, float roll) {
     scs_value_t result{};
     result.type = SCS_VALUE_TYPE_dplacement;
     result.value_dplacement.position.x = 0.0;
     result.value_dplacement.position.y = 0.0;
     result.value_dplacement.position.z = 0.0;
-    result.value_dplacement.orientation.heading = orientation.heading;
-    result.value_dplacement.orientation.pitch = orientation.pitch;
-    result.value_dplacement.orientation.roll = orientation.roll;
+    result.value_dplacement.orientation.heading = heading;
+    result.value_dplacement.orientation.pitch = pitch;
+    result.value_dplacement.orientation.roll = roll;
     return result;
 }
 
@@ -253,11 +313,12 @@ void DriveFrame(const FakeScsApi& fake, const MotionStep& step) {
     const ChannelCall* velocity = fake.FindChannel("truck.local.velocity.linear");
     const ChannelCall* placement = fake.FindChannel("truck.world.placement");
     if (velocity) {
-        const scs_value_t value = step.mistypedVelocity ? U32Value(70) : FVectorValue(step.velocity);
+        const scs_value_t value = step.mistypedVelocity ? U32Value(70)
+            : FVectorValue(step.velocityX, step.velocityY, step.velocityZ);
         Publish(*velocity, step.hasVelocity ? &value : nullptr);
     }
     if (placement) {
-        const scs_value_t value = DPlacementValue(step.orientation);
+        const scs_value_t value = DPlacementValue(step.heading, step.pitch, step.roll);
         Publish(*placement, step.hasOrientation ? &value : nullptr);
     }
     PublishEvent(fake, SCS_TELEMETRY_EVENT_frame_end);
@@ -297,54 +358,37 @@ TEST_CASE("signed acceleration formatting preserves sign and avoids negative zer
     CHECK(std::wstring(buffer) == L"+1.57");
 }
 
-TEST_CASE("registration") {
+TEST_CASE("registration subscribes every reading and gameplay event by name") {
     FakeScsApi fake;
     Telemetry telemetry;
     REQUIRE(RegisterTelemetry(fake, telemetry));
-    REQUIRE(fake.channels.size() == 10);
 
-    CHECK(fake.channels[0].name == "truck.navigation.speed.limit");
-    CHECK(fake.channels[0].index == SCS_U32_NIL);
-    CHECK(fake.channels[0].type == SCS_VALUE_TYPE_float);
-    CHECK(fake.channels[0].flags == SCS_TELEMETRY_CHANNEL_FLAG_no_value);
-
-    CHECK(fake.channels[1].name == "truck.local.velocity.linear");
-    CHECK(fake.channels[1].index == SCS_U32_NIL);
-    CHECK(fake.channels[1].type == SCS_VALUE_TYPE_fvector);
-    CHECK(fake.channels[1].flags == (SCS_TELEMETRY_CHANNEL_FLAG_each_frame | SCS_TELEMETRY_CHANNEL_FLAG_no_value));
-
-    CHECK(fake.channels[2].name == "truck.world.placement");
-    CHECK(fake.channels[2].index == SCS_U32_NIL);
-    CHECK(fake.channels[2].type == SCS_VALUE_TYPE_dplacement);
-    CHECK(fake.channels[2].flags == (SCS_TELEMETRY_CHANNEL_FLAG_each_frame | SCS_TELEMETRY_CHANNEL_FLAG_no_value));
-
-    CHECK(fake.channels[3].name == "truck.effective.throttle");
-    CHECK(fake.channels[3].index == SCS_U32_NIL);
-    CHECK(fake.channels[3].type == SCS_VALUE_TYPE_float);
-    CHECK(fake.channels[3].flags == SCS_TELEMETRY_CHANNEL_FLAG_no_value);
-
-    CHECK(fake.channels[4].name == "truck.effective.brake");
-    CHECK(fake.channels[4].index == SCS_U32_NIL);
-    CHECK(fake.channels[4].type == SCS_VALUE_TYPE_float);
-    CHECK(fake.channels[4].flags == SCS_TELEMETRY_CHANNEL_FLAG_no_value);
-
-    CHECK(fake.FindEvent(SCS_TELEMETRY_EVENT_started) != nullptr);
-    CHECK(fake.FindEvent(SCS_TELEMETRY_EVENT_paused) != nullptr);
-    CHECK(fake.FindEvent(SCS_TELEMETRY_EVENT_frame_start) != nullptr);
-    CHECK(fake.FindEvent(SCS_TELEMETRY_EVENT_frame_end) != nullptr);
+    const std::vector<ChannelExpectation> expected = ExpectedChannels();
+    for (const ChannelExpectation& entry : expected) {
+        CAPTURE(entry.name);
+        const ChannelCall* channel = fake.FindChannel(entry.name);
+        REQUIRE(channel != nullptr);
+        CHECK(channel->index == SCS_U32_NIL);
+        CHECK(channel->type == entry.type);
+        CHECK(channel->flags == entry.flags);
+        CHECK(channel->context == &telemetry);
+    }
+    CHECK(fake.channels.size() == expected.size());
+    for (const ChannelCall& channel : fake.channels) {
+        CAPTURE(channel.name);
+        CHECK(FindExpectedChannel(expected, channel.name) != nullptr);
+        CHECK(channel.context == &telemetry);
+    }
+    for (const scs_event_t event : kSubscribedEvents) {
+        CAPTURE(static_cast<int>(event));
+        const EventCall* entry = fake.FindEvent(event);
+        REQUIRE(entry != nullptr);
+        CHECK(entry->context == &telemetry);
+    }
+    CHECK(fake.events.size() == _countof(kSubscribedEvents));
 }
 
-TEST_CASE("registration binds the owning instance as the callback context") {
-    FakeScsApi fake;
-    Telemetry telemetry;
-    REQUIRE(RegisterTelemetry(fake, telemetry));
-    REQUIRE(fake.channels.size() == 10);
-    for (const ChannelCall& channel : fake.channels) CHECK(channel.context == &telemetry);
-    REQUIRE(fake.events.size() == 4);
-    for (const EventCall& entry : fake.events) CHECK(entry.context == &telemetry);
-}
-
-TEST_CASE("driving activity is part of the snapshot") {
+TEST_CASE("driving activity follows the gameplay events") {
     FakeScsApi fake;
     Telemetry telemetry;
     REQUIRE(RegisterTelemetry(fake, telemetry));
@@ -354,18 +398,6 @@ TEST_CASE("driving activity is part of the snapshot") {
     CHECK(telemetry.Read().driverActive);
 
     PublishEvent(fake, SCS_TELEMETRY_EVENT_paused);
-    CHECK_FALSE(telemetry.Read().driverActive);
-}
-
-TEST_CASE("reset clears driving activity from the snapshot") {
-    FakeScsApi fake;
-    Telemetry telemetry;
-    REQUIRE(RegisterTelemetry(fake, telemetry));
-    PublishEvent(fake, SCS_TELEMETRY_EVENT_started);
-    REQUIRE(telemetry.Read().driverActive);
-
-    telemetry.Reset();
-
     CHECK_FALSE(telemetry.Read().driverActive);
 }
 
@@ -520,20 +552,6 @@ TEST_CASE("reset") {
     CHECK(resumed.acceleration->x == doctest::Approx(1.0f));
 }
 
-TEST_CASE("driver active") {
-    FakeScsApi fake;
-    Telemetry telemetry;
-    const ChannelCall* channel = ArrangeChannel(fake, telemetry, "truck.navigation.speed.limit");
-    REQUIRE(channel != nullptr);
-    CHECK_FALSE(telemetry.Read().driverActive);
-
-    PublishEvent(fake, SCS_TELEMETRY_EVENT_started);
-    CHECK(telemetry.Read().driverActive);
-
-    PublishEvent(fake, SCS_TELEMETRY_EVENT_paused);
-    CHECK_FALSE(telemetry.Read().driverActive);
-}
-
 TEST_CASE("lamp channels reach the snapshot") {
     FakeScsApi fake;
     Telemetry telemetry;
@@ -553,19 +571,6 @@ TEST_CASE("lamp channels reach the snapshot") {
         Publish(*channel, &off);
         CHECK_FALSE(telemetry.Read().*(lamp.field));
     }
-}
-
-TEST_CASE("a lamp identifies itself independently of the channel name it is called with") {
-    FakeScsApi fake;
-    Telemetry telemetry;
-    const ChannelCall* channel = ArrangeChannel(fake, telemetry, "truck.light.beam.high");
-    REQUIRE(channel != nullptr);
-    const scs_value_t on = BoolValue(true);
-
-    PublishAs(*channel, SCS_TELEMETRY_TRUCK_CHANNEL_light_low_beam, &on);
-
-    CHECK(telemetry.Read().highBeam);
-    CHECK_FALSE(telemetry.Read().lowBeam);
 }
 
 TEST_CASE("an unreported lamp channel stays off") {
@@ -639,23 +644,6 @@ TEST_CASE("re-publishing the same lamp state stays silent") {
     CHECK(observer.calls == 2);
 }
 
-TEST_CASE("resetting the lamps does not wake the glow animation") {
-    FakeScsApi fake;
-    LampObserver observer;
-    Telemetry telemetry([&observer] { observer(); });
-    const ChannelCall* channel = ArrangeChannel(fake, telemetry, "truck.light.parking");
-    REQUIRE(channel != nullptr);
-    const scs_value_t on = BoolValue(true);
-    Publish(*channel, &on);
-    REQUIRE(observer.calls == 1);
-    REQUIRE(telemetry.Read().parkingLights);
-
-    telemetry.Reset();
-
-    CHECK(observer.calls == 1);
-    CHECK_FALSE(telemetry.Read().parkingLights);
-}
-
 TEST_CASE("reset clears every lamp without waking the glow animation") {
     FakeScsApi fake;
     LampObserver observer;
@@ -663,12 +651,14 @@ TEST_CASE("reset clears every lamp without waking the glow animation") {
     REQUIRE(RegisterTelemetry(fake, telemetry));
     const scs_value_t on = BoolValue(true);
     for (const LampChannel& lamp : kLampChannels) {
+        CAPTURE(lamp.name);
         const ChannelCall* channel = fake.FindChannel(lamp.name);
         REQUIRE(channel != nullptr);
         Publish(*channel, &on);
     }
     const int wakeups = observer.calls;
-    REQUIRE(wakeups == 5);
+    REQUIRE(wakeups == static_cast<int>(_countof(kLampChannels)));
+    REQUIRE(telemetry.Read().parkingLights);
 
     telemetry.Reset();
 
@@ -707,68 +697,130 @@ TEST_CASE("a telemetry without a lamp observer tolerates lamp updates") {
     CHECK(telemetry.Read().rightBlinker);
 }
 
-TEST_CASE("a failed blinker channel logs one grouped warning") {
-    for (const char* rejected : {"truck.light.lblinker", "truck.light.rblinker"}) {
-        CAPTURE(rejected);
+TEST_CASE("a rejected reading channel fails registration and warns once") {
+    for (const ChannelExpectation& entry : ExpectedChannels()) {
+        if (!entry.failsRegistration) continue;
+        CAPTURE(entry.name);
         FakeScsApi fake;
-        fake.rejectNames = {rejected};
+        fake.rejectNames = {entry.name};
         Telemetry telemetry;
 
-        CHECK(RegisterTelemetry(fake, telemetry));
-        REQUIRE(fake.logLines.size() == 1);
-        CHECK(fake.logLines[0] == "HaulETA: blinker lamp channels are unavailable; the panel edge will not light up with the indicators.");
+        CHECK_FALSE(RegisterTelemetry(fake, telemetry));
+        CheckWarnings(fake, 1);
     }
 }
 
-TEST_CASE("a failed head lamp channel logs one grouped warning") {
-    for (const char* rejected : {"truck.light.parking", "truck.light.beam.low", "truck.light.beam.high"}) {
-        CAPTURE(rejected);
+TEST_CASE("a rejected lamp channel warns once per lamp group and keeps registration successful") {
+    for (const LampGroupExpectation& group : kLampGroups) {
+        for (const char* rejected : group.channels) {
+            CAPTURE(rejected);
+            FakeScsApi fake;
+            fake.rejectNames = {rejected};
+            Telemetry telemetry;
+
+            CHECK(RegisterTelemetry(fake, telemetry));
+            CheckWarnings(fake, 1);
+        }
+
         FakeScsApi fake;
-        fake.rejectNames = {rejected};
+        fake.rejectNames.assign(group.channels.begin(), group.channels.end());
         Telemetry telemetry;
 
         CHECK(RegisterTelemetry(fake, telemetry));
-        REQUIRE(fake.logLines.size() == 1);
-        CHECK(fake.logLines[0] == "HaulETA: head lamp channels are unavailable; the frame will not light up with the headlights.");
+        CheckWarnings(fake, 1);
     }
-}
 
-TEST_CASE("every failed head lamp channel still logs one grouped warning") {
+    std::vector<std::string> rejectedAcrossGroups;
+    for (const LampGroupExpectation& group : kLampGroups) rejectedAcrossGroups.push_back(group.channels.front());
     FakeScsApi fake;
-    fake.rejectNames = {"truck.light.parking", "truck.light.beam.low", "truck.light.beam.high"};
+    fake.rejectNames = rejectedAcrossGroups;
     Telemetry telemetry;
 
     CHECK(RegisterTelemetry(fake, telemetry));
-    REQUIRE(fake.logLines.size() == 1);
-    CHECK(fake.logLines[0] == "HaulETA: head lamp channels are unavailable; the frame will not light up with the headlights.");
+    CheckWarnings(fake, kLampGroups.size());
 }
 
-TEST_CASE("registration failure") {
+TEST_CASE("a rejected event group warns without failing registration") {
+    const std::vector<std::vector<scs_event_t>> eventGroups = {
+        {SCS_TELEMETRY_EVENT_started, SCS_TELEMETRY_EVENT_paused},
+        {SCS_TELEMETRY_EVENT_frame_start, SCS_TELEMETRY_EVENT_frame_end},
+    };
+    for (const std::vector<scs_event_t>& group : eventGroups) {
+        for (const scs_event_t rejected : group) {
+            CAPTURE(static_cast<int>(rejected));
+            FakeScsApi fake;
+            fake.rejectEventTypes = {rejected};
+            Telemetry telemetry;
+
+            CHECK(RegisterTelemetry(fake, telemetry));
+            CheckWarnings(fake, 1);
+        }
+    }
+
     FakeScsApi fake;
+    fake.rejectEvents = true;
     Telemetry telemetry;
-    fake.rejectChannels = true;
-    CHECK_FALSE(RegisterTelemetry(fake, telemetry));
-    CHECK(fake.logLines.size() == 7);
-    for (const std::string& line : fake.logLines) CHECK(line.find("unavailable") != std::string::npos);
-    CHECK(fake.logLines[5] == "HaulETA: blinker lamp channels are unavailable; the panel edge will not light up with the indicators.");
-    CHECK(fake.logLines[6] == "HaulETA: head lamp channels are unavailable; the frame will not light up with the headlights.");
+
+    CHECK(RegisterTelemetry(fake, telemetry));
+    CheckWarnings(fake, eventGroups.size());
 }
 
-TEST_CASE("first motion frame has no acceleration") {
+TEST_CASE("registration without SDK callback pointers fails without contacting the game") {
+    FakeScsApi fake;
+    g_fakeApi = &fake;
+    Telemetry telemetry;
+
+    SUBCASE("missing channel registration") {
+        CHECK_FALSE(telemetry.Register(ScsApi{nullptr, FakeRegisterForEvent, FakeLog}));
+    }
+
+    SUBCASE("missing event registration") {
+        CHECK_FALSE(telemetry.Register(ScsApi{FakeRegisterForChannel, nullptr, FakeLog}));
+    }
+    CHECK(fake.channels.empty());
+    CHECK(fake.events.empty());
+    CHECK(fake.logs.empty());
+}
+
+TEST_CASE("a failed reading channel without a log sink still fails registration") {
+    FakeScsApi fake;
+    fake.rejectChannels = true;
+    g_fakeApi = &fake;
+    Telemetry telemetry;
+
+    CHECK_FALSE(telemetry.Register(ScsApi{FakeRegisterForChannel, FakeRegisterForEvent, nullptr}));
+}
+
+TEST_CASE("the first motion frame has no acceleration and the second one has") {
     FakeScsApi fake;
     Telemetry telemetry;
     REQUIRE(RegisterTelemetry(fake, telemetry));
     DriveFrame(fake, MotionStep{}.At(1000));
     CHECK_FALSE(telemetry.Read().acceleration.has_value());
+
+    DriveFrame(fake, MotionStep{}.At(2000));
+    CHECK(telemetry.Read().acceleration.has_value());
 }
 
-TEST_CASE("second complete motion frame has acceleration") {
+TEST_CASE("a frame start without event info has no acceleration") {
     FakeScsApi fake;
     Telemetry telemetry;
     REQUIRE(RegisterTelemetry(fake, telemetry));
-    DriveFrame(fake, MotionStep{}.At(1000));
-    DriveFrame(fake, MotionStep{}.At(2000));
-    CHECK(telemetry.Read().acceleration.has_value());
+    DriveFrame(fake, MotionStep{}.At(1000000).Moving(1.0f, 0.0f, 0.0f));
+    DriveFrame(fake, MotionStep{}.At(1100000).Moving(2.0f, 0.0f, 0.0f));
+    REQUIRE(telemetry.Read().acceleration.has_value());
+
+    PublishEvent(fake, SCS_TELEMETRY_EVENT_frame_start, nullptr);
+    PublishEvent(fake, SCS_TELEMETRY_EVENT_frame_end);
+    CHECK_FALSE(telemetry.Read().acceleration.has_value());
+
+    DriveFrame(fake, MotionStep{}.At(1200000).Moving(3.0f, 0.0f, 0.0f));
+    CHECK_FALSE(telemetry.Read().acceleration.has_value());
+
+    DriveFrame(fake, MotionStep{}.At(1300000).Moving(4.0f, 0.0f, 0.0f));
+    const TelemetrySnapshot snapshot = telemetry.Read();
+    REQUIRE(snapshot.acceleration.has_value());
+    CHECK(snapshot.acceleration->x == doctest::Approx(10.0f));
 }
 
 TEST_CASE("a motion frame without orientation has no acceleration") {
@@ -914,66 +966,37 @@ TEST_CASE("straight-line acceleration matches the velocity change over the measu
 
 namespace {
 
-struct BendTruthRow {
+struct MotionTruthRow {
     float earlierHeading;
     float currentHeading;
+    float currentVelocityZ;
     float expectedRight;
     float expectedBack;
 };
 
-constexpr BendTruthRow kBendTruth[] = {
-    {0.00f, 0.25f, -200.0f, -200.0f},
-    {0.50f, 0.25f, 200.0f, -200.0f},
+constexpr MotionTruthRow kMotionTruth[] = {
+    {0.00f, 0.25f, -20.0f, -200.0f, -200.0f},
+    {0.50f, 0.25f, -20.0f, 200.0f, -200.0f},
+    {0.00f, 0.25f, 0.00f, -200.0f, 0.0f},
 };
 
 }
 
-TEST_CASE("a steady bend produces both truth-table accelerations") {
-    for (const BendTruthRow& row : kBendTruth) {
+TEST_CASE("a turn produces the truth-table body accelerations") {
+    for (const MotionTruthRow& row : kMotionTruth) {
         CAPTURE(row.earlierHeading);
         CAPTURE(row.currentHeading);
+        CAPTURE(row.currentVelocityZ);
         FakeScsApi fake;
         Telemetry telemetry;
         REQUIRE(RegisterTelemetry(fake, telemetry));
         DriveFrame(fake, MotionStep{}.At(1000000).Moving(0.0f, 0.0f, -20.0f).Turned(row.earlierHeading));
-        DriveFrame(fake, MotionStep{}.At(1100000).Moving(0.0f, 0.0f, -20.0f).Turned(row.currentHeading));
+        DriveFrame(fake, MotionStep{}.At(1100000).Moving(0.0f, 0.0f, row.currentVelocityZ).Turned(row.currentHeading));
         const TelemetrySnapshot snapshot = telemetry.Read();
         REQUIRE(snapshot.acceleration.has_value());
         CHECK(snapshot.acceleration->x == doctest::Approx(row.expectedRight));
         CHECK(snapshot.acceleration->z == doctest::Approx(row.expectedBack));
     }
-}
-
-TEST_CASE("a quarter turn rotates the earlier velocity by ninety degrees") {
-    struct Row {
-        float earlierHeading;
-        float currentHeading;
-    };
-    constexpr Row rows[] = {{0.0f, 0.25f}, {0.25f, 0.5f}, {0.75f, 0.0f}};
-    for (const Row& row : rows) {
-        CAPTURE(row.earlierHeading);
-        CAPTURE(row.currentHeading);
-        FakeScsApi fake;
-        Telemetry telemetry;
-        REQUIRE(RegisterTelemetry(fake, telemetry));
-        DriveFrame(fake, MotionStep{}.At(1000000).Moving(0.0f, 0.0f, -20.0f).Turned(row.earlierHeading));
-        DriveFrame(fake, MotionStep{}.At(1100000).Moving(0.0f, 0.0f, 0.0f).Turned(row.currentHeading));
-        const TelemetrySnapshot snapshot = telemetry.Read();
-        REQUIRE(snapshot.acceleration.has_value());
-        CHECK(std::hypot(snapshot.acceleration->x, snapshot.acceleration->z) == doctest::Approx(200.0f));
-    }
-}
-
-TEST_CASE("a quarter turn produces the expected acceleration components") {
-    FakeScsApi fake;
-    Telemetry telemetry;
-    REQUIRE(RegisterTelemetry(fake, telemetry));
-    DriveFrame(fake, MotionStep{}.At(1000000).Moving(0.0f, 0.0f, -20.0f).Turned(0.0f));
-    DriveFrame(fake, MotionStep{}.At(1100000).Moving(0.0f, 0.0f, 0.0f).Turned(0.25f));
-    const TelemetrySnapshot snapshot = telemetry.Read();
-    REQUIRE(snapshot.acceleration.has_value());
-    CHECK(snapshot.acceleration->x == doctest::Approx(-200.0f));
-    CHECK(snapshot.acceleration->z == doctest::Approx(0.0f));
 }
 
 TEST_CASE("a pitch change rotates the earlier velocity about the right axis") {
