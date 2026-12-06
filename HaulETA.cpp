@@ -479,9 +479,12 @@ void WindowMain() {
     g_retainedMain = RetainedFrame{};
     g_retainedCard = RetainedFrame{};
 
-    const MainPanelLayout layout(g_settings.showGMeter, g_settings.gMeterSeparate, g_settings.gMeterDisplayMode);
-    const PanelSize main = layout.Main();
-    const PanelSize card = layout.Card();
+    MainPanelRequest panelLayout;
+    panelLayout.showGMeter = g_settings.showGMeter;
+    panelLayout.gMeterSeparate = g_settings.gMeterSeparate;
+    panelLayout.gMeterDisplayMode = g_settings.gMeterDisplayMode;
+    const PanelSize main = panelLayout.MainSize();
+    const PanelSize card = panelLayout.CardSize();
 
     WNDCLASSEXW wc{};
     wc.cbSize = sizeof(wc);
@@ -528,13 +531,13 @@ void WindowMain() {
     if (cardClassRegistered) {
         g_gWindow = CreateWindowExW(kLayeredStyle, cardClass.lpszClassName,
             WindowTitle(TextFor(g_settings)->showGMeter).c_str(), WS_POPUP,
-            g_settings.gMeterPosition.x - layout.GlowMargin(), g_settings.gMeterPosition.y - layout.GlowMargin(),
+            g_settings.gMeterPosition.x - kGlowMargin, g_settings.gMeterPosition.y - kGlowMargin,
             card.windowWidth, card.windowHeight, nullptr, nullptr, g_module, nullptr);
     }
 
     HWND window = CreateWindowExW(kLayeredStyle,
-        wc.lpszClassName, kVersionTitle, WS_POPUP, g_settings.position.x - layout.GlowMargin(),
-        g_settings.position.y - layout.GlowMargin(), main.windowWidth, main.windowHeight,
+        wc.lpszClassName, kVersionTitle, WS_POPUP, g_settings.position.x - kGlowMargin,
+        g_settings.position.y - kGlowMargin, main.windowWidth, main.windowHeight,
         nullptr, nullptr, g_module, nullptr);
     if (window) {
         g_window = window;

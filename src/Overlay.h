@@ -33,28 +33,6 @@ struct GForceReading {
     }
 };
 
-class GMeter {
-public:
-    void Advance(std::optional<Vec2> bodyAcceleration, double wallSeconds);
-    GForceReading Read() const;
-
-private:
-    void Clear();
-
-    bool available = false;
-    double bodyGx = 0.0;
-    double bodyGz = 0.0;
-    double peak = 0.0;
-    double peakWallSeconds = 0.0;
-    double wallClockSeconds = 0.0;
-    std::vector<Vec2> trail;
-};
-
-constexpr double kLowBeamGlow = 0.78;
-constexpr double kHighBeamGlow = 0.90;
-
-constexpr int kGTrailLength = 24;
-
 struct GlowLevels {
     double white = 0.0;
     double blue = 0.0;
@@ -66,77 +44,20 @@ struct GlowLevels {
     bool Active() const { return white > 0.0 || blue > 0.0 || left > 0.0 || right > 0.0; }
 };
 
-class GlowState {
-public:
-    void Advance(const TelemetrySnapshot& snapshot, double dt);
-    bool Settled(const TelemetrySnapshot& snapshot) const;
-    GlowLevels Levels() const { return levels; }
-    void Reset();
-
-private:
-    static GlowLevels Targets(const TelemetrySnapshot& snapshot);
-    static void Step(double& level, double target, double riseSeconds, double fallSeconds, double dt);
-
-    GlowLevels levels;
-};
-
 constexpr int kSpeedColumnWidth = 72;
 constexpr int kGMeterColumnWidth = 116;
-constexpr int kCompactGMeterColumnWidth = 128;
-constexpr int kDetailedGMeterColumnWidth = 176;
 constexpr int kPanelWidth = kSpeedColumnWidth + kGMeterColumnWidth;
-constexpr int kCompactPanelWidth = kSpeedColumnWidth + kCompactGMeterColumnWidth;
-constexpr int kDetailedPanelWidth = kSpeedColumnWidth + kDetailedGMeterColumnWidth;
-constexpr int kPanelHeight = 104;
-
 constexpr int kGCardLeft = kSpeedColumnWidth + 2;
-constexpr int kGCardWidth = kGMeterColumnWidth - 2;
-constexpr int kCompactCardWidth = kCompactGMeterColumnWidth - 2;
-constexpr int kDetailedCardWidth = kDetailedGMeterColumnWidth - 2;
-constexpr int kCardGap = 24;
+constexpr int kGTrailLength = 24;
 constexpr int kGlowMargin = 14;
+constexpr int kCardGap = 24;
+constexpr int kPanelHeight = 104;
 
 struct PanelSize {
     int width = 0;
     int height = 0;
     int windowWidth = 0;
     int windowHeight = 0;
-};
-
-class MainPanelLayout {
-public:
-    MainPanelLayout(bool showGMeter, bool separate, GMeterDisplayMode mode = GMeterDisplayMode::Classic)
-        : mainWidth(showGMeter && !separate ? ModePanelWidth(mode) : kSpeedColumnWidth),
-          cardWidth(ModeCardWidth(mode)),
-          cardShown(showGMeter && separate) {}
-
-    PanelSize Main() const { return PanelSizeFor(mainWidth); }
-    PanelSize Card() const { return PanelSizeFor(cardWidth); }
-    bool CardShown() const { return cardShown; }
-    int CardGap() const { return kCardGap; }
-    int CardOffset() const { return kGCardLeft; }
-    int GlowMargin() const { return kGlowMargin; }
-
-private:
-    static constexpr int ModePanelWidth(GMeterDisplayMode mode) {
-        if (mode == GMeterDisplayMode::Compact) return kCompactPanelWidth;
-        if (mode == GMeterDisplayMode::Detailed) return kDetailedPanelWidth;
-        return kPanelWidth;
-    }
-
-    static constexpr int ModeCardWidth(GMeterDisplayMode mode) {
-        if (mode == GMeterDisplayMode::Compact) return kCompactCardWidth;
-        if (mode == GMeterDisplayMode::Detailed) return kDetailedCardWidth;
-        return kGCardWidth;
-    }
-
-    static constexpr PanelSize PanelSizeFor(int width) {
-        return PanelSize{width, kPanelHeight, width + 2 * kGlowMargin, kPanelHeight + 2 * kGlowMargin};
-    }
-
-    int mainWidth = kSpeedColumnWidth;
-    int cardWidth = kGCardWidth;
-    bool cardShown = false;
 };
 
 struct MainPanelRequest {
@@ -152,9 +73,11 @@ struct MainPanelRequest {
     GForceReading gForce;
     PedalInput pedals;
     GlowLevels glow;
-};
 
-MainPanelRequest MainPanelRequestFor(const SettingsState& settings);
+    PanelSize MainSize() const;
+    PanelSize CardSize() const;
+    bool CardShown() const;
+};
 
 struct GameViewport {
     bool hasClient = false;
@@ -200,8 +123,10 @@ public:
     void Reset();
 
 private:
-    GMeter meter;
-    GlowState glow;
+    void AdvanceMeter(std::optional<Vec2> bodyAcceleration, double wallSeconds);
+    GForceReading ReadMeter() const;
+    void ClearMeter();
+
     bool dragMode = false;
     bool overlayVisible = false;
     long long refreshMs = 0;
@@ -209,6 +134,14 @@ private:
     long long meterMs = 0;
     long long glowMs = 0;
     bool glowRunning = false;
+    bool meterAvailable = false;
+    double meterBodyGx = 0.0;
+    double meterBodyGz = 0.0;
+    double meterPeak = 0.0;
+    double meterPeakWallSeconds = 0.0;
+    double meterWallSeconds = 0.0;
+    std::vector<Vec2> meterTrail;
+    GlowLevels glow;
 };
 
 class GameLogWatcher {

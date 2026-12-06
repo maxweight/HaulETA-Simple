@@ -5,85 +5,50 @@
 #include <utility>
 
 namespace {
+
 constexpr double kGSmoothingSeconds = 0.12;
 constexpr double kGPeakHoldSeconds = 5.0;
-}
+constexpr double kGPeakDecayPerSecond = 0.1;
+constexpr double kGMaxSmoothingStepSeconds = 0.5;
 
-void GMeter::Advance(std::optional<Vec2> bodyAcceleration, double wallSeconds) {
-    const double wallStep = std::max(wallSeconds, 0.0);
-    wallClockSeconds += wallStep;
-    if (!bodyAcceleration) {
-        Clear();
-        return;
-    }
-    const double step = std::min(wallStep, 0.5);
-    available = true;
-    const double targetX = bodyAcceleration->x / kGravity;
-    const double targetZ = bodyAcceleration->z / kGravity;
-    const double blend = step > 0.0 ? 1.0 - std::exp(-step / kGSmoothingSeconds) : 1.0;
-    bodyGx += (targetX - bodyGx) * blend;
-    bodyGz += (targetZ - bodyGz) * blend;
-
-    const double magnitude = std::hypot(bodyGx, bodyGz);
-    if (trail.size() == static_cast<size_t>(kGTrailLength)) trail.erase(trail.begin());
-    trail.push_back(Vec2{static_cast<float>(bodyGx), static_cast<float>(bodyGz)});
-
-    if (magnitude >= peak) {
-        peak = magnitude;
-        peakWallSeconds = wallClockSeconds;
-    } else if (wallClockSeconds - peakWallSeconds > kGPeakHoldSeconds) {
-        peak = std::max(magnitude, peak - step * 0.1);
-    }
-}
-
-GForceReading GMeter::Read() const {
-    GForceReading reading;
-    reading.available = available;
-    if (!available) return reading;
-    reading.bodyG = Vec2{static_cast<float>(bodyGx), static_cast<float>(bodyGz)};
-    reading.magnitude = std::hypot(bodyGx, bodyGz);
-    reading.peak = peak;
-    reading.trail = trail;
-    return reading;
-}
-
-void GMeter::Clear() {
-    available = false;
-    bodyGx = 0.0;
-    bodyGz = 0.0;
-    peak = 0.0;
-    peakWallSeconds = 0.0;
-    trail.clear();
-}
-
-namespace {
 constexpr double kParkingGlow = 0.32;
+constexpr double kLowBeamGlow = 0.78;
+constexpr double kHighBeamGlow = 0.90;
 constexpr double kLightRiseSeconds = 0.18;
 constexpr double kLightFallSeconds = 0.35;
-constexpr double kGlowRiseSeconds = 0.06;
-constexpr double kGlowFallSeconds = 0.22;
+constexpr double kBlinkerRiseSeconds = 0.06;
+constexpr double kBlinkerFallSeconds = 0.22;
 constexpr double kGlowMaxStepSeconds = 0.10;
+
+constexpr long long kOverlayRefreshMs = 250;
+
+constexpr int kCompactGMeterColumnWidth = 128;
+constexpr int kDetailedGMeterColumnWidth = 176;
+constexpr int kGCardInset = 2;
+
+constexpr int GMeterColumnWidthFor(GMeterDisplayMode mode) {
+    if (mode == GMeterDisplayMode::Compact) return kCompactGMeterColumnWidth;
+    if (mode == GMeterDisplayMode::Detailed) return kDetailedGMeterColumnWidth;
+    return kGMeterColumnWidth;
 }
 
-void GlowState::Advance(const TelemetrySnapshot& snapshot, double dt) {
-    const double step = std::clamp(dt, 0.0, kGlowMaxStepSeconds);
-    const GlowLevels target = Targets(snapshot);
-    Step(levels.white, target.white, kLightRiseSeconds, kLightFallSeconds, step);
-    Step(levels.blue, target.blue, kLightRiseSeconds, kLightFallSeconds, step);
-    Step(levels.left, target.left, kGlowRiseSeconds, kGlowFallSeconds, step);
-    Step(levels.right, target.right, kGlowRiseSeconds, kGlowFallSeconds, step);
+constexpr PanelSize PanelSizeFor(int width) {
+    return PanelSize{width, kPanelHeight, width + 2 * kGlowMargin, kPanelHeight + 2 * kGlowMargin};
 }
 
-bool GlowState::Settled(const TelemetrySnapshot& snapshot) const {
-    const GlowLevels target = Targets(snapshot);
-    return levels == target;
+constexpr PanelSize MainSizeFor(bool showGMeter, bool separate, GMeterDisplayMode mode) {
+    return PanelSizeFor(showGMeter && !separate ? kSpeedColumnWidth + GMeterColumnWidthFor(mode) : kSpeedColumnWidth);
 }
 
-void GlowState::Reset() {
-    levels = GlowLevels{};
+constexpr PanelSize CardSizeFor(GMeterDisplayMode mode) {
+    return PanelSizeFor(GMeterColumnWidthFor(mode) - kGCardInset);
 }
 
-GlowLevels GlowState::Targets(const TelemetrySnapshot& snapshot) {
+int ClampPanelAxis(int position, int origin, int extent, int size) {
+    return std::clamp(position, origin, std::max(origin, origin + extent - size));
+}
+
+GlowLevels GlowTargets(const TelemetrySnapshot& snapshot) {
     GlowLevels targets;
     if (snapshot.highBeam) targets.blue = kHighBeamGlow;
     else if (snapshot.lowBeam) targets.white = kLowBeamGlow;
@@ -93,29 +58,70 @@ GlowLevels GlowState::Targets(const TelemetrySnapshot& snapshot) {
     return targets;
 }
 
-void GlowState::Step(double& level, double target, double riseSeconds, double fallSeconds, double dt) {
+void StepGlowLevel(double& level, double target, double riseSeconds, double fallSeconds, double dt) {
     if (level < target) level = std::min(target, level + dt / riseSeconds);
     else if (level > target) level = std::max(target, level - dt / fallSeconds);
 }
 
-MainPanelRequest MainPanelRequestFor(const SettingsState& settings) {
-    MainPanelRequest request;
-    request.lightTheme = settings.lightTheme;
-    request.showGMeter = settings.showGMeter;
-    request.gMeterSeparate = settings.gMeterSeparate;
-    request.useMph = settings.useMph;
-    request.accelerationUnit = settings.accelerationUnit;
-    request.gMeterDisplayMode = settings.gMeterDisplayMode;
-    request.language = LanguageIndex(settings);
-    return request;
 }
 
-namespace {
-constexpr long long kOverlayRefreshMs = 250;
-
-int ClampPanelAxis(int position, int origin, int extent, int size) {
-    return std::clamp(position, origin, std::max(origin, origin + extent - size));
+PanelSize MainPanelRequest::MainSize() const {
+    return MainSizeFor(showGMeter, gMeterSeparate, gMeterDisplayMode);
 }
+
+PanelSize MainPanelRequest::CardSize() const {
+    return CardSizeFor(gMeterDisplayMode);
+}
+
+bool MainPanelRequest::CardShown() const {
+    return showGMeter && gMeterSeparate;
+}
+
+void OverlayController::AdvanceMeter(std::optional<Vec2> bodyAcceleration, double wallSeconds) {
+    const double wallStep = std::max(wallSeconds, 0.0);
+    meterWallSeconds += wallStep;
+    if (!bodyAcceleration) {
+        ClearMeter();
+        return;
+    }
+    const double step = std::min(wallStep, kGMaxSmoothingStepSeconds);
+    meterAvailable = true;
+    const double targetX = bodyAcceleration->x / kGravity;
+    const double targetZ = bodyAcceleration->z / kGravity;
+    const double blend = step > 0.0 ? 1.0 - std::exp(-step / kGSmoothingSeconds) : 1.0;
+    meterBodyGx += (targetX - meterBodyGx) * blend;
+    meterBodyGz += (targetZ - meterBodyGz) * blend;
+
+    const double magnitude = std::hypot(meterBodyGx, meterBodyGz);
+    if (meterTrail.size() == static_cast<size_t>(kGTrailLength)) meterTrail.erase(meterTrail.begin());
+    meterTrail.push_back(Vec2{static_cast<float>(meterBodyGx), static_cast<float>(meterBodyGz)});
+
+    if (magnitude >= meterPeak) {
+        meterPeak = magnitude;
+        meterPeakWallSeconds = meterWallSeconds;
+    } else if (meterWallSeconds - meterPeakWallSeconds > kGPeakHoldSeconds) {
+        meterPeak = std::max(magnitude, meterPeak - step * kGPeakDecayPerSecond);
+    }
+}
+
+GForceReading OverlayController::ReadMeter() const {
+    GForceReading reading;
+    reading.available = meterAvailable;
+    if (!meterAvailable) return reading;
+    reading.bodyG = Vec2{static_cast<float>(meterBodyGx), static_cast<float>(meterBodyGz)};
+    reading.magnitude = std::hypot(meterBodyGx, meterBodyGz);
+    reading.peak = meterPeak;
+    reading.trail = meterTrail;
+    return reading;
+}
+
+void OverlayController::ClearMeter() {
+    meterAvailable = false;
+    meterBodyGx = 0.0;
+    meterBodyGz = 0.0;
+    meterPeak = 0.0;
+    meterPeakWallSeconds = 0.0;
+    meterTrail.clear();
 }
 
 bool OverlayController::Throttled(long long nowMs, bool force) const {
@@ -127,7 +133,7 @@ bool OverlayController::Throttled(long long nowMs, bool force) const {
 OverlayRefresh OverlayController::Refresh(const TelemetrySnapshot& snapshot, const SettingsState& settings,
     const GameViewport& viewport, bool onFoot, long long nowMs, bool force) {
     OverlayRefresh refresh;
-    refresh.startGlow = !glowRunning && !glow.Settled(snapshot);
+    refresh.startGlow = !glowRunning && !(glow == GlowTargets(snapshot));
     if (Throttled(nowMs, force)) {
         refresh.throttled = true;
         return refresh;
@@ -139,9 +145,8 @@ OverlayRefresh OverlayController::Refresh(const TelemetrySnapshot& snapshot, con
     refresh.place = refresh.showMain && !dragMode && viewport.hasClient;
     overlayVisible = refresh.showMain;
 
-    const MainPanelLayout layout(settings.showGMeter, settings.gMeterSeparate, settings.gMeterDisplayMode);
-    refresh.main = layout.Main();
-    refresh.card = layout.Card();
+    refresh.main = MainSizeFor(settings.showGMeter, settings.gMeterSeparate, settings.gMeterDisplayMode);
+    refresh.card = CardSizeFor(settings.gMeterDisplayMode);
     refresh.mainX = settings.position.saved ? settings.position.x
         : viewport.left + static_cast<int>(viewport.width * 0.3125f);
     refresh.mainY = settings.position.saved ? settings.position.y
@@ -150,10 +155,9 @@ OverlayRefresh OverlayController::Refresh(const TelemetrySnapshot& snapshot, con
         refresh.mainX = ClampPanelAxis(refresh.mainX, viewport.left, viewport.width, refresh.main.width);
         refresh.mainY = ClampPanelAxis(refresh.mainY, viewport.top, viewport.height, refresh.main.height);
     }
-    refresh.cardX = settings.gMeterPosition.saved ? settings.gMeterPosition.x
-        : refresh.mainX + layout.CardOffset();
+    refresh.cardX = settings.gMeterPosition.saved ? settings.gMeterPosition.x : refresh.mainX + kGCardLeft;
     refresh.cardY = settings.gMeterPosition.saved ? settings.gMeterPosition.y
-        : refresh.mainY - refresh.main.height - layout.CardGap();
+        : refresh.mainY - refresh.main.height - kCardGap;
     if (refresh.place) {
         refresh.cardX = ClampPanelAxis(refresh.cardX, viewport.left, viewport.width, refresh.card.width);
         refresh.cardY = ClampPanelAxis(refresh.cardY, viewport.top, viewport.height, refresh.card.height);
@@ -171,10 +175,10 @@ PersistPositions OverlayController::ShouldPersistPositions() const {
 }
 
 GMeterAdvance OverlayController::StepGMeter(std::optional<Vec2> acceleration, bool showGMeter, long long nowMs) {
-    if (!overlayVisible && !dragMode) return GMeterAdvance::Skipped;
+    if (!OverlaysLive()) return GMeterAdvance::Skipped;
     const double dt = meterMs ? static_cast<double>(nowMs - meterMs) / 1000.0 : 0.0;
     meterMs = nowMs;
-    meter.Advance(acceleration, dt);
+    AdvanceMeter(acceleration, dt);
     return showGMeter ? GMeterAdvance::AdvancedAndShown : GMeterAdvance::Advanced;
 }
 
@@ -186,36 +190,48 @@ bool OverlayController::StartGlow(long long nowMs, std::function<bool()> armTime
 }
 
 GlowPresentation OverlayController::StepGlow(const TelemetrySnapshot& snapshot, long long nowMs) {
-    const double dt = static_cast<double>(nowMs - glowMs) / 1000.0;
+    const double dt = std::clamp(static_cast<double>(nowMs - glowMs) / 1000.0, 0.0, kGlowMaxStepSeconds);
     glowMs = nowMs;
-    glow.Advance(snapshot, dt);
-    if (!glow.Settled(snapshot)) return GlowPresentation::RePresent;
+    const GlowLevels target = GlowTargets(snapshot);
+    StepGlowLevel(glow.white, target.white, kLightRiseSeconds, kLightFallSeconds, dt);
+    StepGlowLevel(glow.blue, target.blue, kLightRiseSeconds, kLightFallSeconds, dt);
+    StepGlowLevel(glow.left, target.left, kBlinkerRiseSeconds, kBlinkerFallSeconds, dt);
+    StepGlowLevel(glow.right, target.right, kBlinkerRiseSeconds, kBlinkerFallSeconds, dt);
+    if (!(glow == target)) return GlowPresentation::RePresent;
     glowRunning = false;
     return GlowPresentation::Settled;
 }
 
 MainPanelRequest OverlayController::BuildRequest(const TelemetrySnapshot& snapshot, const SettingsState& settings) const {
-    MainPanelRequest request = MainPanelRequestFor(settings);
+    MainPanelRequest request;
+    request.lightTheme = settings.lightTheme;
+    request.showGMeter = settings.showGMeter;
+    request.gMeterSeparate = settings.gMeterSeparate;
+    request.useMph = settings.useMph;
+    request.accelerationUnit = settings.accelerationUnit;
+    request.gMeterDisplayMode = settings.gMeterDisplayMode;
+    request.language = LanguageIndex(settings);
     request.dragMode = dragMode;
     request.speedLimitMps = snapshot.speedLimitMps;
-    request.gForce = meter.Read();
+    request.gForce = ReadMeter();
     request.pedals = PedalInput{snapshot.effectiveThrottle, snapshot.effectiveBrake};
-    request.glow = glow.Levels();
+    request.glow = glow;
     return request;
 }
 
 GForceReading OverlayController::CurrentGForce() const {
-    return meter.Read();
+    return ReadMeter();
 }
 
 void OverlayController::Reset() {
-    meter = GMeter{};
-    glow.Reset();
+    ClearMeter();
+    glow = GlowLevels{};
     dragMode = false;
     overlayVisible = false;
     refreshMs = 0;
     refreshed = false;
     meterMs = 0;
+    meterWallSeconds = 0.0;
     glowMs = 0;
     glowRunning = false;
 }
