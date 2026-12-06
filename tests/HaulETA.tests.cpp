@@ -301,7 +301,7 @@ TEST_CASE("registration") {
     FakeScsApi fake;
     Telemetry telemetry;
     REQUIRE(RegisterTelemetry(fake, telemetry));
-    REQUIRE(fake.channels.size() == 8);
+    REQUIRE(fake.channels.size() == 10);
 
     CHECK(fake.channels[0].name == "truck.navigation.speed.limit");
     CHECK(fake.channels[0].index == SCS_U32_NIL);
@@ -318,6 +318,16 @@ TEST_CASE("registration") {
     CHECK(fake.channels[2].type == SCS_VALUE_TYPE_dplacement);
     CHECK(fake.channels[2].flags == (SCS_TELEMETRY_CHANNEL_FLAG_each_frame | SCS_TELEMETRY_CHANNEL_FLAG_no_value));
 
+    CHECK(fake.channels[3].name == "truck.effective.throttle");
+    CHECK(fake.channels[3].index == SCS_U32_NIL);
+    CHECK(fake.channels[3].type == SCS_VALUE_TYPE_float);
+    CHECK(fake.channels[3].flags == SCS_TELEMETRY_CHANNEL_FLAG_no_value);
+
+    CHECK(fake.channels[4].name == "truck.effective.brake");
+    CHECK(fake.channels[4].index == SCS_U32_NIL);
+    CHECK(fake.channels[4].type == SCS_VALUE_TYPE_float);
+    CHECK(fake.channels[4].flags == SCS_TELEMETRY_CHANNEL_FLAG_no_value);
+
     CHECK(fake.FindEvent(SCS_TELEMETRY_EVENT_started) != nullptr);
     CHECK(fake.FindEvent(SCS_TELEMETRY_EVENT_paused) != nullptr);
     CHECK(fake.FindEvent(SCS_TELEMETRY_EVENT_frame_start) != nullptr);
@@ -328,7 +338,7 @@ TEST_CASE("registration binds the owning instance as the callback context") {
     FakeScsApi fake;
     Telemetry telemetry;
     REQUIRE(RegisterTelemetry(fake, telemetry));
-    REQUIRE(fake.channels.size() == 8);
+    REQUIRE(fake.channels.size() == 10);
     for (const ChannelCall& channel : fake.channels) CHECK(channel.context == &telemetry);
     REQUIRE(fake.events.size() == 4);
     for (const EventCall& entry : fake.events) CHECK(entry.context == &telemetry);
@@ -395,6 +405,41 @@ TEST_CASE("acceleration value") {
     CHECK(snapshot.acceleration->x == doctest::Approx(-15.0f));
     CHECK(snapshot.acceleration->z == doctest::Approx(22.5f));
     CHECK_FALSE(snapshot.speedLimitMps.has_value());
+}
+
+TEST_CASE("effective throttle and brake values") {
+    FakeScsApi fake;
+    Telemetry telemetry;
+    REQUIRE(RegisterTelemetry(fake, telemetry));
+    const ChannelCall* throttle = fake.FindChannel("truck.effective.throttle");
+    const ChannelCall* brake = fake.FindChannel("truck.effective.brake");
+    REQUIRE(throttle != nullptr);
+    REQUIRE(brake != nullptr);
+
+    const scs_value_t throttleVal = FloatValue(0.75f);
+    const scs_value_t brakeVal = FloatValue(0.35f);
+    Publish(*throttle, &throttleVal);
+    Publish(*brake, &brakeVal);
+
+    TelemetrySnapshot snapshot = telemetry.Read();
+    REQUIRE(snapshot.effectiveThrottle.has_value());
+    REQUIRE(snapshot.effectiveBrake.has_value());
+    CHECK(*snapshot.effectiveThrottle == doctest::Approx(0.75f));
+    CHECK(*snapshot.effectiveBrake == doctest::Approx(0.35f));
+
+    Publish(*throttle, nullptr);
+    const scs_value_t wrongType = U32Value(1);
+    Publish(*brake, &wrongType);
+    snapshot = telemetry.Read();
+    CHECK_FALSE(snapshot.effectiveThrottle.has_value());
+    CHECK_FALSE(snapshot.effectiveBrake.has_value());
+
+    Publish(*throttle, &throttleVal);
+    Publish(*brake, &brakeVal);
+    telemetry.Reset();
+    snapshot = telemetry.Read();
+    CHECK_FALSE(snapshot.effectiveThrottle.has_value());
+    CHECK_FALSE(snapshot.effectiveBrake.has_value());
 }
 
 TEST_CASE("absent value") {
@@ -703,10 +748,10 @@ TEST_CASE("registration failure") {
     Telemetry telemetry;
     fake.rejectChannels = true;
     CHECK_FALSE(RegisterTelemetry(fake, telemetry));
-    CHECK(fake.logLines.size() == 5);
+    CHECK(fake.logLines.size() == 7);
     for (const std::string& line : fake.logLines) CHECK(line.find("unavailable") != std::string::npos);
-    CHECK(fake.logLines[3] == "HaulETA: blinker lamp channels are unavailable; the panel edge will not light up with the indicators.");
-    CHECK(fake.logLines[4] == "HaulETA: head lamp channels are unavailable; the frame will not light up with the headlights.");
+    CHECK(fake.logLines[5] == "HaulETA: blinker lamp channels are unavailable; the panel edge will not light up with the indicators.");
+    CHECK(fake.logLines[6] == "HaulETA: head lamp channels are unavailable; the frame will not light up with the headlights.");
 }
 
 TEST_CASE("g meter jumps on a zero interval") {
@@ -3422,12 +3467,29 @@ TEST_CASE("overlay controller builds the main panel request from its own state")
 
     TelemetrySnapshot snapshot = DrivingSnapshot();
     snapshot.speedLimitMps = 30.0f;
+    snapshot.effectiveThrottle = 0.62f;
+    snapshot.effectiveBrake = 0.18f;
     const MainPanelRequest request = controller.BuildRequest(snapshot, settings);
 
     CHECK(request.dragMode);
     CHECK(request.speedLimitMps == std::optional<float>{30.0f});
     CHECK(request.gForce.available);
     CHECK(request.gForce.bodyG.z == doctest::Approx(0.5f));
+    CHECK(request.pedals.throttle == std::optional<float>{0.62f});
+    CHECK(request.pedals.brake == std::optional<float>{0.18f});
+}
+
+TEST_CASE("overlay controller propagates pedal inputs independently of g force availability") {
+    const SettingsState settings;
+    OverlayController controller;
+    TelemetrySnapshot snapshot = DrivingSnapshot();
+    snapshot.effectiveThrottle = 0.4f;
+    snapshot.effectiveBrake = std::nullopt;
+
+    const MainPanelRequest request = controller.BuildRequest(snapshot, settings);
+    CHECK_FALSE(request.gForce.available);
+    CHECK(request.pedals.throttle == std::optional<float>{0.4f});
+    CHECK_FALSE(request.pedals.brake.has_value());
 }
 
 TEST_CASE("main panel requests take their settings from the settings projector") {
@@ -3452,4 +3514,78 @@ TEST_CASE("main panel requests take their settings from the settings projector")
     CHECK_FALSE(request.dragMode);
     CHECK_FALSE(request.gForce.available);
     CHECK_FALSE(request.speedLimitMps.has_value());
+}
+
+TEST_CASE("detailed mode renders dual independent pedal cursors on the LON bar") {
+    MainPanelCompositor compositor;
+    MainPanelRequest request;
+    request.gMeterDisplayMode = GMeterDisplayMode::Detailed;
+
+    const PanelFrames baseline = compositor.Render(request);
+    REQUIRE(baseline.main.Updated());
+
+    SUBCASE("brake and throttle cursors appear simultaneously on the main panel") {
+        const uint32_t baseBrk = WindowPixel(baseline.main, 14 + 169, 14 + 74);
+        const uint32_t baseThr = WindowPixel(baseline.main, 14 + 216, 14 + 74);
+
+        request.pedals = PedalInput{0.5f, 0.5f};
+        const PanelFrames overlap = compositor.Render(request);
+        CHECK(overlap.main.Updated());
+
+        const uint32_t ovlBrk = WindowPixel(overlap.main, 14 + 169, 14 + 74);
+        const int brkRedDelta = static_cast<int>((ovlBrk >> 16) & 255) - static_cast<int>((baseBrk >> 16) & 255);
+        CHECK(brkRedDelta > 120);
+
+        const uint32_t ovlThr = WindowPixel(overlap.main, 14 + 216, 14 + 74);
+        const int thrGreenDelta = static_cast<int>((ovlThr >> 8) & 255) - static_cast<int>((baseThr >> 8) & 255);
+        CHECK(thrGreenDelta > 100);
+    }
+
+    SUBCASE("light theme separated g meter card renders cursors without updating main panel") {
+        request.lightTheme = true;
+        request.gMeterSeparate = true;
+        const PanelFrames lightBase = compositor.Render(request);
+        REQUIRE(lightBase.gCard.Updated());
+        const uint32_t baseBrk = WindowPixel(lightBase.gCard, 14 + 95, 14 + 74);
+        const uint32_t baseThr = WindowPixel(lightBase.gCard, 14 + 142, 14 + 74);
+
+        request.pedals = PedalInput{0.5f, 0.5f};
+        const PanelFrames lightOverlap = compositor.Render(request);
+        CHECK_FALSE(lightOverlap.main.Updated());
+        CHECK(lightOverlap.gCard.Updated());
+
+        const uint32_t ovlBrk = WindowPixel(lightOverlap.gCard, 14 + 95, 14 + 74);
+        const int brkRed = static_cast<int>((ovlBrk >> 16) & 255);
+        const int brkGreen = static_cast<int>((ovlBrk >> 8) & 255);
+        CHECK(brkRed - brkGreen > 100);
+        CHECK(ovlBrk != baseBrk);
+
+        const uint32_t ovlThr = WindowPixel(lightOverlap.gCard, 14 + 142, 14 + 74);
+        const int thrGreen = static_cast<int>((ovlThr >> 8) & 255);
+        const int thrRed = static_cast<int>((ovlThr >> 16) & 255);
+        CHECK(thrGreen - thrRed > 80);
+        CHECK(ovlThr != baseThr);
+    }
+
+    SUBCASE("deadzone and absent inputs keep cursors hidden") {
+        const std::vector<uint32_t> basePixels(baseline.main.Pixels(),
+            baseline.main.Pixels() + static_cast<size_t>(baseline.main.WindowWidth()) * baseline.main.WindowHeight());
+        request.pedals = PedalInput{0.005f, 0.004f};
+        const PanelFrames deadzone = compositor.Render(request);
+        CHECK(std::equal(basePixels.begin(), basePixels.end(), deadzone.main.Pixels()));
+    }
+
+    SUBCASE("classic and compact modes ignore pedal input changes") {
+        for (const GMeterDisplayMode mode : {GMeterDisplayMode::Classic, GMeterDisplayMode::Compact}) {
+            MainPanelCompositor modeCompositor;
+            MainPanelRequest modeRequest;
+            modeRequest.gMeterDisplayMode = mode;
+            const PanelFrames first = modeCompositor.Render(modeRequest);
+            REQUIRE(first.main.Updated());
+
+            modeRequest.pedals = PedalInput{0.8f, 0.4f};
+            const PanelFrames second = modeCompositor.Render(modeRequest);
+            CHECK_FALSE(second.main.Updated());
+        }
+    }
 }

@@ -13,6 +13,14 @@
 #include "Settings.h"
 #include "Telemetry.h"
 
+struct PedalInput {
+    std::optional<float> throttle;
+    std::optional<float> brake;
+    bool operator==(const PedalInput& other) const {
+        return throttle == other.throttle && brake == other.brake;
+    }
+};
+
 struct GForceReading {
     bool available = false;
     Vec2 bodyG;
@@ -142,6 +150,7 @@ struct MainPanelRequest {
     bool dragMode = false;
     std::optional<float> speedLimitMps;
     GForceReading gForce;
+    PedalInput pedals;
     GlowLevels glow;
 };
 

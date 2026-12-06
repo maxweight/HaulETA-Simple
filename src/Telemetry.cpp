@@ -121,6 +121,10 @@ bool Telemetry::Register(const ScsApi& api) {
         {SCS_TELEMETRY_TRUCK_CHANNEL_world_placement, SCS_U32_NIL, SCS_VALUE_TYPE_dplacement,
             SCS_TELEMETRY_CHANNEL_FLAG_each_frame | SCS_TELEMETRY_CHANNEL_FLAG_no_value,
             StoreMotionPlacement, "HaulETA: placement channel is unavailable; the G-meter will show no values."},
+        {SCS_TELEMETRY_TRUCK_CHANNEL_effective_throttle, SCS_U32_NIL, SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_no_value,
+            StoreOptionalFloat<&TelemetrySnapshot::effectiveThrottle>, "HaulETA: effective throttle channel is unavailable."},
+        {SCS_TELEMETRY_TRUCK_CHANNEL_effective_brake, SCS_U32_NIL, SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_no_value,
+            StoreOptionalFloat<&TelemetrySnapshot::effectiveBrake>, "HaulETA: effective brake channel is unavailable."},
     };
     bool coreChannelsRegistered = true;
     LampGroup blinkerGroup{
@@ -169,6 +173,14 @@ void SCSAPIFUNC Telemetry::StoreSpeedLimit(const scs_string_t, const scs_u32_t, 
     Telemetry* owner = Owner(context);
     if (!owner) return;
     owner->PublishSpeedLimit(ReadOptional<float>(value, SCS_VALUE_TYPE_float,
+        [](const scs_value_t& reading) { return reading.value_float.value; }));
+}
+
+template <std::optional<float> TelemetrySnapshot::*Field>
+void SCSAPIFUNC Telemetry::StoreOptionalFloat(const scs_string_t, const scs_u32_t, const scs_value_t* value, const scs_context_t context) {
+    Telemetry* owner = Owner(context);
+    if (!owner) return;
+    owner->PublishOptionalFloat(Field, ReadOptional<float>(value, SCS_VALUE_TYPE_float,
         [](const scs_value_t& reading) { return reading.value_float.value; }));
 }
 
@@ -247,6 +259,11 @@ void Telemetry::SetDriverActive(bool active) {
 void Telemetry::PublishSpeedLimit(std::optional<float> speedLimitMps) {
     std::lock_guard<std::mutex> lock(mutex);
     snapshot.speedLimitMps = speedLimitMps;
+}
+
+void Telemetry::PublishOptionalFloat(std::optional<float> TelemetrySnapshot::*field, std::optional<float> value) {
+    std::lock_guard<std::mutex> lock(mutex);
+    snapshot.*field = value;
 }
 
 void Telemetry::BeginMotionFrame(scs_timestamp_t physicsMicroseconds, bool timerRestart) {

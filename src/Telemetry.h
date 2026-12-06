@@ -37,6 +37,8 @@ struct MotionFrame {
 
 struct TelemetrySnapshot {
     std::optional<float> speedLimitMps;
+    std::optional<float> effectiveThrottle;
+    std::optional<float> effectiveBrake;
     std::optional<Vec2> acceleration;
     bool driverActive = false;
     bool leftBlinker = false;
@@ -82,6 +84,9 @@ private:
     static Telemetry* Owner(const scs_context_t context);
     static void SCSAPIFUNC StoreSpeedLimit(const scs_string_t name, const scs_u32_t index,
         const scs_value_t* value, const scs_context_t context);
+    template <std::optional<float> TelemetrySnapshot::*Field>
+    static void SCSAPIFUNC StoreOptionalFloat(const scs_string_t name, const scs_u32_t index,
+        const scs_value_t* value, const scs_context_t context);
     static void SCSAPIFUNC StoreDrivingState(const scs_event_t event, const void* eventInfo,
         const scs_context_t context);
     static void SCSAPIFUNC StoreMotionVelocity(const scs_string_t name, const scs_u32_t index,
@@ -99,6 +104,7 @@ private:
     void SetLamp(bool TelemetrySnapshot::*field, bool lit);
     void SetDriverActive(bool active);
     void PublishSpeedLimit(std::optional<float> speedLimitMps);
+    void PublishOptionalFloat(std::optional<float> TelemetrySnapshot::*field, std::optional<float> value);
     void BeginMotionFrame(scs_timestamp_t physicsMicroseconds, bool timerRestart);
     void SetBodyVelocity(std::optional<Vec3> bodyVelocity);
     void SetOrientation(std::optional<Orientation> orientation);

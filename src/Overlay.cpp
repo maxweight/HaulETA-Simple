@@ -199,6 +199,7 @@ MainPanelRequest OverlayController::BuildRequest(const TelemetrySnapshot& snapsh
     request.dragMode = dragMode;
     request.speedLimitMps = snapshot.speedLimitMps;
     request.gForce = meter.Read();
+    request.pedals = PedalInput{snapshot.effectiveThrottle, snapshot.effectiveBrake};
     request.glow = glow.Levels();
     return request;
 }

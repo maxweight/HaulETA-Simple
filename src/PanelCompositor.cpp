@@ -297,6 +297,49 @@ void DrawBidirectionalTrack(PixelTarget target, const BarBounds& bounds, bool li
         Solid(color), 0.10);
 }
 
+constexpr double kPedalDeadzone = 0.005;
+constexpr double kCursorHalfWidth = 1.25;
+constexpr double kCursorOutsetY = 2.0;
+constexpr double kCursorRadius = 1.0;
+
+void DrawPedalCursor(PixelTarget target, const BarBounds& bounds, double cursorX, Rgb coreColor, Rgb glowColor, bool light) {
+    const double left = cursorX - kCursorHalfWidth;
+    const double right = cursorX + kCursorHalfWidth;
+    const double top = bounds.top - kCursorOutsetY;
+    const double bottom = bounds.bottom + kCursorOutsetY;
+    FillShape(target, left - 4.0, top - 4.0, right + 4.0, bottom + 4.0,
+        [=](double px, double py) { return SdRoundRect(px, py, left, top, right, bottom, kCursorRadius); },
+        Solid(glowColor), light ? 0.45 : 0.70, 3.0);
+    if (!light) {
+        FillShape(target, left - 2.0, top - 2.0, right + 2.0, bottom + 2.0,
+            [=](double px, double py) { return SdRoundRect(px, py, left, top, right, bottom, kCursorRadius); },
+            Solid(Rgb{255, 255, 255}), 0.45, 1.0);
+    }
+    FillShape(target, left - 1.0, top - 1.0, right + 1.0, bottom + 1.0,
+        [=](double px, double py) { return SdRoundRect(px, py, left, top, right, bottom, kCursorRadius); },
+        Solid(coreColor), 1.0);
+}
+
+void DrawPedalCursors(PixelTarget target, const BarBounds& bounds, const PedalInput& pedals, bool light) {
+    const double cx = (bounds.left + bounds.right) / 2.0;
+    const double halfSpan = (bounds.right - bounds.left) / 2.0;
+    struct CursorSpec {
+        std::optional<float> input;
+        double direction;
+        Rgb core;
+        Rgb glow;
+    };
+    const CursorSpec specs[] = {
+        {pedals.brake, -1.0, light ? Rgb{220, 38, 38} : Rgb{255, 82, 82}, light ? Rgb{220, 38, 38} : Rgb{255, 23, 68}},
+        {pedals.throttle, 1.0, light ? Rgb{22, 163, 74} : Rgb{74, 222, 128}, light ? Rgb{22, 163, 74} : Rgb{34, 197, 94}},
+    };
+    for (const CursorSpec& spec : specs) {
+        if (!spec.input || static_cast<double>(*spec.input) <= kPedalDeadzone) continue;
+        const double ratio = std::clamp(static_cast<double>(*spec.input), 0.0, 1.0);
+        DrawPedalCursor(target, bounds, cx + spec.direction * ratio * halfSpan, spec.core, spec.glow, light);
+    }
+}
+
 void DrawBidirectionalBar(PixelTarget target, const BarBounds& bounds,
     double valueG, bool available, Rgb startColor, Rgb endColor, bool light) {
     if (available && valueG != 0.0) {
@@ -413,7 +456,8 @@ void DrawGMeterDial(HDC dc, PixelTarget target, const PanelPaint& paint) {
     }
 }
 
-void DrawGMeterDynamic(HDC dc, PixelTarget target, const PanelPaint& paint, const GForceReading& reading) {
+void DrawGMeterDynamic(HDC dc, PixelTarget target, const PanelPaint& paint, const GForceReading& reading,
+    const PedalInput& pedals) {
     const bool available = reading.available;
     if (available) {
         const int sampleCount = static_cast<int>(reading.trail.size());
@@ -510,6 +554,7 @@ void DrawGMeterDynamic(HDC dc, PixelTarget target, const PanelPaint& paint, cons
             longitudinalG, available,
             light ? Rgb{91, 61, 245} : Rgb{124, 92, 255},
             light ? Rgb{132, 94, 247} : Rgb{177, 151, 252}, light);
+        DrawPedalCursors(target, DetailedBarBounds(68.0, rightEdge), pedals, light);
         GdiFlush();
         return;
     }
@@ -810,10 +855,12 @@ PanelFrames MainPanelCompositor::Render(const MainPanelRequest& request) {
     }
 
     const bool readingChanged = !lastReading || !(*lastReading == request.gForce);
+    const bool pedalsChanged = !lastPedals || !(*lastPedals == request.pedals);
     const bool accelerationUnitChanged = !lastAccelerationUnit || *lastAccelerationUnit != request.accelerationUnit;
     const bool glowChanged = !lastGlow || !(*lastGlow == request.glow);
     const bool dragChanged = !lastDragMode || *lastDragMode != request.dragMode;
-    const bool dynamicDirty = request.showGMeter && (readingChanged || accelerationUnitChanged);
+    const bool dynamicDirty = request.showGMeter && (readingChanged || accelerationUnitChanged ||
+        (request.gMeterDisplayMode == GMeterDisplayMode::Detailed && pedalsChanged));
     const bool panelDirty = baseDirty || surfacesDirty || cardSurfacesDirty;
     const bool mainUpdated = panelDirty || glowChanged || dragChanged ||
         (dynamicDirty && !request.gMeterSeparate);
@@ -822,7 +869,7 @@ PanelFrames MainPanelCompositor::Render(const MainPanelRequest& request) {
         std::copy(panelBase.begin(), panelBase.end(), canvas.Pixels());
         if (request.showGMeter) {
             const PixelTarget target{canvas.Pixels(), compositeWidth, kPanelHeight};
-            DrawGMeterDynamic(canvas.Dc(), target, paint, request.gForce);
+            DrawGMeterDynamic(canvas.Dc(), target, paint, request.gForce, request.pedals);
         }
     }
 
@@ -832,6 +879,7 @@ PanelFrames MainPanelCompositor::Render(const MainPanelRequest& request) {
         UpdateSurfaceFrame(cardSurface, canvas.Pixels(), compositeWidth, paint, request.glow, layout.CardOffset(), compositeWidth);
 
     lastReading = request.gForce;
+    lastPedals = request.pedals;
     lastAccelerationUnit = request.accelerationUnit;
     lastGlow = request.glow;
     lastDragMode = request.dragMode;
