@@ -11,7 +11,7 @@ if ($actualHash -ne $expectedHash) { throw "doctest.h does not match the pinned 
 if ($LASTEXITCODE -ne 0) { throw 'The C++ rule gate harness failed.' }
 
 $output = Join-Path $root 'build\HaulETA.tests.exe'
-Invoke-MsvcBuild -Sources (Join-Path $root 'src\Telemetry.cpp'), (Join-Path $root 'src\Settings.cpp'), (Join-Path $root 'src\Overlay.cpp'), (Join-Path $root 'src\PanelCompositor.cpp'), (Join-Path $root 'src\SettingsMenu.cpp'), (Join-Path $root 'tests\HaulETA.tests.cpp') -Output $output -Ruleset (Join-Path $root 'rulesets\HaulETA.tests.ruleset') -ExtraExternalIncludes (Join-Path $root 'thirdparty') -Target 'Test build'
+Invoke-MsvcBuild -Sources (Join-Path $root 'src\Telemetry.cpp'), (Join-Path $root 'src\Settings.cpp'), (Join-Path $root 'src\Overlay.cpp'), (Join-Path $root 'src\Drawing.cpp'), (Join-Path $root 'src\PanelCompositor.cpp'), (Join-Path $root 'src\SettingsMenu.cpp'), (Join-Path $root 'tests\HaulETA.tests.cpp') -Output $output -Ruleset (Join-Path $root 'rulesets\HaulETA.tests.ruleset') -ExtraExternalIncludes (Join-Path $root 'thirdparty') -Target 'Test build'
 
 & $output
 $exitCode = $LASTEXITCODE
