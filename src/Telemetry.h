@@ -1,6 +1,7 @@
 #pragma once
 
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <optional>
 
@@ -16,25 +17,6 @@ struct Vec2 {
     bool operator==(const Vec2& other) const { return x == other.x && z == other.z; }
 };
 
-struct Vec3 {
-    float x = 0.0f;
-    float y = 0.0f;
-    float z = 0.0f;
-};
-
-struct Orientation {
-    float heading = 0.0f;
-    float pitch = 0.0f;
-    float roll = 0.0f;
-};
-
-struct MotionFrame {
-    scs_timestamp_t physicsMicroseconds = 0;
-    bool timerRestart = false;
-    std::optional<Vec3> bodyVelocity;
-    std::optional<Orientation> orientation;
-};
-
 struct TelemetrySnapshot {
     std::optional<float> speedLimitMps;
     std::optional<float> effectiveThrottle;
@@ -48,25 +30,6 @@ struct TelemetrySnapshot {
     bool highBeam = false;
 };
 
-class VehicleBodyAcceleration {
-public:
-    std::optional<Vec2> Step(const MotionFrame& frame);
-    void Reset();
-
-private:
-    struct Mat3 {
-        double m[3][3];
-    };
-
-    static double WrapTurns(double turns);
-    static Mat3 Multiply(const Mat3& left, const Mat3& right);
-    static Mat3 Transpose(const Mat3& value);
-    static Mat3 OrientationMatrix(const Orientation& orientation);
-    static Vec3 Rotate(const Mat3& matrix, const Vec3& vector);
-
-    std::optional<MotionFrame> previous;
-};
-
 struct ScsApi {
     scs_telemetry_register_for_channel_t registerForChannel = nullptr;
     scs_telemetry_register_for_event_t registerForEvent = nullptr;
@@ -76,11 +39,15 @@ struct ScsApi {
 class Telemetry {
 public:
     explicit Telemetry(std::function<void()> onLampsChanged = {});
+    ~Telemetry();
+
     bool Register(const ScsApi& api);
     TelemetrySnapshot Read() const;
     void Reset();
 
 private:
+    struct MotionState;
+
     static Telemetry* Owner(const scs_context_t context);
     static void SCSAPIFUNC StoreSpeedLimit(const scs_string_t name, const scs_u32_t index,
         const scs_value_t* value, const scs_context_t context);
@@ -105,14 +72,9 @@ private:
     void SetDriverActive(bool active);
     void PublishSpeedLimit(std::optional<float> speedLimitMps);
     void PublishOptionalFloat(std::optional<float> TelemetrySnapshot::*field, std::optional<float> value);
-    void BeginMotionFrame(scs_timestamp_t physicsMicroseconds, bool timerRestart);
-    void SetBodyVelocity(std::optional<Vec3> bodyVelocity);
-    void SetOrientation(std::optional<Orientation> orientation);
-    void EndMotionFrame();
 
     mutable std::mutex mutex;
     std::function<void()> onLampsChanged;
     TelemetrySnapshot snapshot;
-    VehicleBodyAcceleration vehicleBodyAcceleration;
-    MotionFrame pendingFrame;
+    std::unique_ptr<MotionState> motionState;
 };

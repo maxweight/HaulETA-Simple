@@ -12,33 +12,43 @@ namespace {
 constexpr double kTurnRadians = 6.28318530717958647692;
 constexpr double kMotionTimeoutSeconds = 0.25;
 
-struct ChannelRegistration {
-    const char* name;
-    scs_u32_t index;
-    scs_value_type_t type;
-    scs_u32_t flags;
-    scs_telemetry_channel_callback_t callback;
-    const char* failureMessage;
+struct Vec3 {
+    float x = 0.0f;
+    float y = 0.0f;
+    float z = 0.0f;
 };
 
-struct LampGroup {
-    const char* failureMessage;
-    bool failed = false;
+struct Orientation {
+    float heading = 0.0f;
+    float pitch = 0.0f;
+    float roll = 0.0f;
 };
 
-struct LampRegistration {
-    const char* name;
-    scs_telemetry_channel_callback_t callback;
-    LampGroup* group;
+struct MotionFrame {
+    scs_timestamp_t physicsMicroseconds = 0;
+    bool timerRestart = false;
+    std::optional<Vec3> bodyVelocity;
+    std::optional<Orientation> orientation;
 };
 
-template <typename T, typename Convert>
-std::optional<T> ReadOptional(const scs_value_t* value, scs_value_type_t type, Convert convert) {
-    if (!value || value->type != type) return std::nullopt;
-    return std::optional<T>{convert(*value)};
-}
+class VehicleBodyAcceleration {
+public:
+    std::optional<Vec2> Step(const MotionFrame& frame);
+    void Reset();
 
-}
+private:
+    struct Mat3 {
+        double m[3][3];
+    };
+
+    static double WrapTurns(double turns);
+    static Mat3 Multiply(const Mat3& left, const Mat3& right);
+    static Mat3 Transpose(const Mat3& value);
+    static Mat3 OrientationMatrix(const Orientation& orientation);
+    static Vec3 Rotate(const Mat3& matrix, const Vec3& vector);
+
+    std::optional<MotionFrame> previous;
+};
 
 double VehicleBodyAcceleration::WrapTurns(double turns) { return turns - std::floor(turns); }
 
@@ -108,7 +118,82 @@ void VehicleBodyAcceleration::Reset() {
     previous.reset();
 }
 
-Telemetry::Telemetry(std::function<void()> lampsChanged) : onLampsChanged(std::move(lampsChanged)) {}
+struct ChannelRegistration {
+    const char* name;
+    scs_u32_t index;
+    scs_value_type_t type;
+    scs_u32_t flags;
+    scs_telemetry_channel_callback_t callback;
+    const char* failureMessage;
+};
+
+struct LampGroup {
+    const char* failureMessage;
+    bool failed = false;
+};
+
+struct LampRegistration {
+    const char* name;
+    scs_telemetry_channel_callback_t callback;
+    LampGroup* group;
+};
+
+template <typename T, typename Convert>
+std::optional<T> ReadOptional(const scs_value_t* value, scs_value_type_t type, Convert convert) {
+    if (!value || value->type != type) return std::nullopt;
+    return std::optional<T>{convert(*value)};
+}
+
+}
+
+struct Telemetry::MotionState {
+    void Begin(scs_timestamp_t physicsMicroseconds, bool timerRestart);
+    void SetBodyVelocity(const scs_value_t* value);
+    void SetOrientation(const scs_value_t* value);
+    std::optional<Vec2> End();
+    void Reset();
+
+private:
+    VehicleBodyAcceleration vehicleBodyAcceleration;
+    MotionFrame pendingFrame;
+};
+
+void Telemetry::MotionState::Begin(scs_timestamp_t physicsMicroseconds, bool timerRestart) {
+    pendingFrame = MotionFrame{};
+    pendingFrame.physicsMicroseconds = physicsMicroseconds;
+    pendingFrame.timerRestart = timerRestart;
+}
+
+void Telemetry::MotionState::SetBodyVelocity(const scs_value_t* value) {
+    pendingFrame.bodyVelocity = ReadOptional<Vec3>(value, SCS_VALUE_TYPE_fvector,
+        [](const scs_value_t& reading) {
+            return Vec3{reading.value_fvector.x, reading.value_fvector.y, reading.value_fvector.z};
+        });
+}
+
+void Telemetry::MotionState::SetOrientation(const scs_value_t* value) {
+    pendingFrame.orientation = ReadOptional<Orientation>(value, SCS_VALUE_TYPE_dplacement,
+        [](const scs_value_t& reading) {
+            const scs_value_euler_t& euler = reading.value_dplacement.orientation;
+            return Orientation{euler.heading, euler.pitch, euler.roll};
+        });
+}
+
+std::optional<Vec2> Telemetry::MotionState::End() {
+    const MotionFrame frame = pendingFrame;
+    pendingFrame = MotionFrame{};
+    return vehicleBodyAcceleration.Step(frame);
+}
+
+void Telemetry::MotionState::Reset() {
+    vehicleBodyAcceleration.Reset();
+    pendingFrame = MotionFrame{};
+}
+
+Telemetry::Telemetry(std::function<void()> lampsChanged)
+    : onLampsChanged(std::move(lampsChanged)), motionState(std::make_unique<MotionState>()) {}
+
+Telemetry::~Telemetry() = default;
 
 bool Telemetry::Register(const ScsApi& api) {
     if (!api.registerForChannel || !api.registerForEvent) return false;
@@ -194,38 +279,35 @@ void SCSAPIFUNC Telemetry::StoreDrivingState(const scs_event_t event, const void
 void SCSAPIFUNC Telemetry::StoreMotionVelocity(const scs_string_t, const scs_u32_t, const scs_value_t* value, const scs_context_t context) {
     Telemetry* owner = Owner(context);
     if (!owner) return;
-    owner->SetBodyVelocity(ReadOptional<Vec3>(value, SCS_VALUE_TYPE_fvector,
-        [](const scs_value_t& reading) {
-            return Vec3{reading.value_fvector.x, reading.value_fvector.y, reading.value_fvector.z};
-        }));
+    std::lock_guard<std::mutex> lock(owner->mutex);
+    owner->motionState->SetBodyVelocity(value);
 }
 
 void SCSAPIFUNC Telemetry::StoreMotionPlacement(const scs_string_t, const scs_u32_t, const scs_value_t* value, const scs_context_t context) {
     Telemetry* owner = Owner(context);
     if (!owner) return;
-    owner->SetOrientation(ReadOptional<Orientation>(value, SCS_VALUE_TYPE_dplacement,
-        [](const scs_value_t& reading) {
-            const scs_value_euler_t& euler = reading.value_dplacement.orientation;
-            return Orientation{euler.heading, euler.pitch, euler.roll};
-        }));
+    std::lock_guard<std::mutex> lock(owner->mutex);
+    owner->motionState->SetOrientation(value);
 }
 
 void SCSAPIFUNC Telemetry::StoreFrameStart(const scs_event_t, const void* const eventInfo, const scs_context_t context) {
     Telemetry* owner = Owner(context);
     if (!owner) return;
     const auto* start = static_cast<const scs_telemetry_frame_start_t*>(eventInfo);
+    std::lock_guard<std::mutex> lock(owner->mutex);
     if (!start) {
-        owner->BeginMotionFrame(0, true);
+        owner->motionState->Begin(0, true);
         return;
     }
-    owner->BeginMotionFrame(start->paused_simulation_time,
+    owner->motionState->Begin(start->paused_simulation_time,
         (start->flags & SCS_TELEMETRY_FRAME_START_FLAG_timer_restart) != 0);
 }
 
 void SCSAPIFUNC Telemetry::StoreFrameEnd(const scs_event_t, const void*, const scs_context_t context) {
     Telemetry* owner = Owner(context);
     if (!owner) return;
-    owner->EndMotionFrame();
+    std::lock_guard<std::mutex> lock(owner->mutex);
+    owner->snapshot.acceleration = owner->motionState->End();
 }
 
 template <bool TelemetrySnapshot::*Field>
@@ -266,33 +348,8 @@ void Telemetry::PublishOptionalFloat(std::optional<float> TelemetrySnapshot::*fi
     snapshot.*field = value;
 }
 
-void Telemetry::BeginMotionFrame(scs_timestamp_t physicsMicroseconds, bool timerRestart) {
-    std::lock_guard<std::mutex> lock(mutex);
-    pendingFrame = MotionFrame{};
-    pendingFrame.physicsMicroseconds = physicsMicroseconds;
-    pendingFrame.timerRestart = timerRestart;
-}
-
-void Telemetry::SetBodyVelocity(std::optional<Vec3> bodyVelocity) {
-    std::lock_guard<std::mutex> lock(mutex);
-    pendingFrame.bodyVelocity = bodyVelocity;
-}
-
-void Telemetry::SetOrientation(std::optional<Orientation> orientation) {
-    std::lock_guard<std::mutex> lock(mutex);
-    pendingFrame.orientation = orientation;
-}
-
-void Telemetry::EndMotionFrame() {
-    std::lock_guard<std::mutex> lock(mutex);
-    const MotionFrame frame = pendingFrame;
-    pendingFrame = MotionFrame{};
-    snapshot.acceleration = vehicleBodyAcceleration.Step(frame);
-}
-
 void Telemetry::Reset() {
     std::lock_guard<std::mutex> lock(mutex);
     snapshot = TelemetrySnapshot{};
-    vehicleBodyAcceleration.Reset();
-    pendingFrame = MotionFrame{};
+    motionState->Reset();
 }
