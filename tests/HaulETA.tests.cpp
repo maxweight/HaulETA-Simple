@@ -2658,26 +2658,53 @@ public:
 
     const std::wstring& Path() const { return file.Path(); }
 
-    void Append(const char* text) const { Write(text, OPEN_ALWAYS, FILE_APPEND_DATA); }
-    void Replace(const char* text) const { Write(text, CREATE_ALWAYS, GENERIC_WRITE); }
+    void Append(const char* text) const { Write({std::string(text)}, OPEN_ALWAYS, FILE_APPEND_DATA); }
+    void Replace(const char* text) const { Write({std::string(text)}, CREATE_ALWAYS, GENERIC_WRITE); }
+    void AppendSegments(const std::vector<std::string>& segments) const { Write(segments, OPEN_ALWAYS, FILE_APPEND_DATA); }
+    void ReplaceSegments(const std::vector<std::string>& segments) const { Write(segments, CREATE_ALWAYS, GENERIC_WRITE); }
 
 private:
-    void Write(const char* text, DWORD disposition, DWORD access) const {
-        const std::string content(text);
-        const DWORD expected = static_cast<DWORD>(content.size());
+    void Write(const std::vector<std::string>& segments, DWORD disposition, DWORD access) const {
+        size_t expectedTotal = 0;
+        for (const std::string& segment : segments) expectedTotal += segment.size();
+        REQUIRE(expectedTotal <= static_cast<size_t>(MAXDWORD));
         HANDLE handle = CreateFileW(Path().c_str(), access, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
             nullptr, disposition, FILE_ATTRIBUTE_NORMAL, nullptr);
         REQUIRE(handle != INVALID_HANDLE_VALUE);
-        DWORD written = 0;
-        const BOOL wrote = WriteFile(handle, content.data(), expected, &written, nullptr);
+        size_t writtenTotal = 0;
+        for (const std::string& segment : segments) {
+            const DWORD expected = static_cast<DWORD>(segment.size());
+            DWORD written = 0;
+            const BOOL wrote = WriteFile(handle, segment.data(), expected, &written, nullptr);
+            REQUIRE(wrote != FALSE);
+            REQUIRE(written == expected);
+            writtenTotal += written;
+        }
         const BOOL closed = CloseHandle(handle);
-        REQUIRE(wrote != FALSE);
-        REQUIRE(written == expected);
         REQUIRE(closed != FALSE);
+        REQUIRE(writtenTotal == expectedTotal);
     }
 
     TemporaryFile file;
 };
+
+constexpr size_t kLogChunkBoundaryBytes = 1u << 20;
+constexpr size_t kPartialLineLimitBytes = 64u * 1024;
+
+const char* const kFillerLogLine = "[TMRealWalk] ambient walker traffic sample\n";
+
+std::string FillerLog(size_t bytes) {
+    const std::string line(kFillerLogLine);
+    std::string out;
+    out.reserve(bytes);
+    while (out.size() + line.size() <= bytes) out += line;
+    if (out.size() < bytes) {
+        out.append(bytes - out.size() - 1, 'x');
+        out.push_back('\n');
+    }
+    REQUIRE(out.size() == bytes);
+    return out;
+}
 
 struct SettingsMenuFixture {
     SettingsMenu menu{nullptr};
@@ -3501,6 +3528,73 @@ TEST_CASE("game log watcher moves its file handle and never copies it") {
     CHECK_FALSE(std::is_copy_assignable_v<GameLogWatcher>);
     CHECK(std::is_move_constructible_v<GameLogWatcher>);
     CHECK(std::is_move_assignable_v<GameLogWatcher>);
+}
+
+TEST_CASE("game log watcher reassembles a walker line split across the read chunk boundary") {
+    const TemporaryLogFile log(L"HaulETA_test_gamelog_chunk.log");
+    const std::string enterLine = "[TMRealWalk] [walker] enter at world 21.75\n";
+    const std::string exitLine = "[TMRealWalk] [walker] exit at world 21.75\n";
+    const size_t splitAt = enterLine.size() / 2;
+    const std::string filler = FillerLog(kLogChunkBoundaryBytes - splitAt);
+    REQUIRE(filler.size() + splitAt == kLogChunkBoundaryBytes);
+    REQUIRE(filler.back() == '\n');
+    REQUIRE(splitAt > 0);
+    REQUIRE(splitAt < enterLine.size());
+
+    log.ReplaceSegments({filler, enterLine.substr(0, splitAt), enterLine.substr(splitAt), "\n"});
+    GameLogWatcher watcher(AtPath(log.Path()));
+    watcher.Poll();
+    CHECK(watcher.OnFoot());
+
+    log.AppendSegments({filler, exitLine.substr(0, splitAt), exitLine.substr(splitAt), "\n"});
+    watcher.Poll();
+    CHECK_FALSE(watcher.OnFoot());
+}
+
+TEST_CASE("game log watcher discards an oversized partial line and keeps later walker lines") {
+    const TemporaryLogFile log(L"HaulETA_test_gamelog_overflow.log");
+    const std::string oversizedDecoy = std::string("[TMRealWalk] [walker] enter at world 16.5")
+        + std::string(kPartialLineLimitBytes * 3 + 7, 'x');
+    REQUIRE(oversizedDecoy.find('\n') == std::string::npos);
+    REQUIRE(oversizedDecoy.size() > kPartialLineLimitBytes);
+    log.Replace("");
+    GameLogWatcher watcher(AtPath(log.Path()));
+    watcher.Poll();
+    REQUIRE_FALSE(watcher.OnFoot());
+
+    log.AppendSegments({oversizedDecoy});
+    watcher.Poll();
+    CHECK_FALSE(watcher.OnFoot());
+
+    log.AppendSegments({"\n"});
+    watcher.Poll();
+    CHECK_FALSE(watcher.OnFoot());
+
+    log.AppendSegments({"[TMRealWalk] [walker] enter at world 16.5\n"});
+    watcher.Poll();
+    CHECK(watcher.OnFoot());
+}
+
+TEST_CASE("game log watcher polling a moved-from watcher is a no-op") {
+    const TemporaryLogFile log(L"HaulETA_test_gamelog_moved_from.log");
+    log.Replace("[TMRealWalk] [walker] enter at world 6.5\n");
+    GameLogWatcher watcher(AtPath(log.Path()));
+    watcher.Poll();
+    REQUIRE(watcher.OnFoot());
+
+    GameLogWatcher moved(std::move(watcher));
+    REQUIRE(moved.OnFoot());
+
+    watcher.Poll();
+    CHECK_FALSE(watcher.OnFoot());
+    CHECK(moved.OnFoot());
+
+    log.Append("[TMRealWalk] [walker] exit at world 6.5\n");
+    moved.Poll();
+    CHECK_FALSE(moved.OnFoot());
+
+    watcher.Poll();
+    CHECK_FALSE(watcher.OnFoot());
 }
 
 namespace {
