@@ -127,7 +127,7 @@ Run the unit tests with:
 .\Test.ps1
 ```
 
-`Test.ps1` compiles `tests\HaulETA.tests.cpp` with the `src\` modules and runs the doctest suite; a non-zero exit code indicates failure. The doctest suite runs under a 120-second process timeout: `Test.ps1` terminates the test binary and fails when the bound is exceeded. The doctest header is vendored in `thirdparty\doctest\` and checked against a pinned SHA-256 digest before every run.
+`Test.ps1` compiles `tests\HaulETA.tests.cpp` with the `src\` modules and runs the doctest suite; a non-zero exit code indicates failure. The doctest header is vendored in `thirdparty\doctest\` and checked against a pinned SHA-256 digest before every run.
 
 Regenerate documentation screenshots from the plugin renderer with:
 
