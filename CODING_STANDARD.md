@@ -55,3 +55,23 @@ Any new unavoidable directive must be added to `$macroWhitelist` in `Check-CppRu
 - `Check-Comments.ps1` and `Check-CppRules.ps1` print `<path>:<line>: <finding>` and exit `1` on any violation.
 - `Invoke-MsvcBuild.ps1` runs both gates before compiling and aborts on failure.
 - `Test.ps1` additionally executes `tests\CppRules.Tests.ps1`.
+
+<!-- RFC 2119 / RFC 8174 Conformance Clause -->
+The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT", "SHOULD", "SHOULD NOT", "RECOMMENDED", "NOT RECOMMENDED", "MAY", and "OPTIONAL" in this document are to be interpreted as described in BCP 14 [RFC2119] [RFC8174] when, and only when, they appear in all capitals.
+
+## Module seam and test quality rules
+
+### 1. Module seams and visibility
+- Helper types, sub-state machines, and internal functions called by only one implementation file MUST remain private to that implementation and MUST NOT be exposed in public headers.
+- Public headers MUST NOT export internal constants, layout geometry, hit-test bounds, or low-level primitives solely for test fixtures; tests MUST cross the same public seam as production callers.
+
+### 2. Behavioral assertions and implementation decoupling
+- Tests MUST assert observable behavior and invariants (state transitions, direction, sign, monotonicity, convergence, or relative proportions).
+- Tests MUST NOT duplicate internal formulas, hardcode internal magic numbers or private coordinates, or couple assertions to internal registration order or log-line indices.
+
+### 3. Assertion validity and falsifiable fixtures
+- Assertions MUST NOT use the function under test to compute both expected and actual values (e.g., `f(x) == f(y)`), MUST NOT assert compile-time constant identities, and SHOULD NOT use bare `!=` checks in place of asserting the resulting state or properties.
+- Test doubles and fixtures MUST fail immediately when required preconditions (such as expected channel registrations) are missing or setup writes fail, and MUST NOT silently skip and allow negative-path assertions to pass vacuously.
+
+### 4. Test deduplication
+- Each behavioral contract SHOULD have a single representative test case; tests MUST NOT duplicate equivalent scenarios by varying unrelated inputs or weakening preconditions.
