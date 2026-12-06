@@ -115,7 +115,7 @@ struct GameViewport {
     int height = 0;
 };
 
-
+enum class OverlayEffect { None, Repaint, Relayout, RelayoutAndRaise, RetitleAndRepaint };
 
 class OverlayController {
 public:
@@ -126,14 +126,16 @@ public:
     OverlayActions StepGMeter(const TelemetrySnapshot& snapshot, const SettingsState& settings, long long nowMs);
     OverlayActions WakeGlow(const TelemetrySnapshot& snapshot, long long nowMs);
     OverlayActions StepGlow(const TelemetrySnapshot& snapshot, const SettingsState& settings, long long nowMs);
-    MainPanelRequest BuildRequest(const TelemetrySnapshot& snapshot, const SettingsState& settings) const;
+    OverlayActions ApplyMenuEffect(OverlayEffect effect, const TelemetrySnapshot& snapshot,
+        const SettingsState& settings, const GameViewport& viewport, bool onFoot, long long nowMs);
     GForceReading CurrentGForce() const;
     bool DragMode() const { return dragMode; }
-    bool OverlaysLive() const { return overlayVisible || dragMode; }
-    void Reset();
 
 private:
     bool Throttled(long long nowMs, bool force) const;
+    bool Live() const { return overlayVisible || dragMode; }
+    MainPanelRequest BuildRequest(const TelemetrySnapshot& snapshot, const SettingsState& settings) const;
+    void ResetAll();
     TimerCommand SyncGMeterTimer(bool live);
     void AdvanceMeter(std::optional<Vec2> bodyAcceleration, double wallSeconds);
     GForceReading ReadMeter() const;
@@ -190,4 +192,3 @@ private:
     bool onFoot = false;
 };
 
-enum class OverlayEffect { None, Repaint, Relayout, RelayoutAndRaise, RetitleAndRepaint };

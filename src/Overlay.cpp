@@ -154,7 +154,7 @@ OverlayActions OverlayController::Refresh(const TelemetrySnapshot& snapshot, con
     placement.showCard = placement.showMain && GMeterCardShown(settings);
     placement.place = placement.showMain && !dragMode && viewport.hasClient;
     overlayVisible = placement.showMain;
-    actions.gMeterTimer = SyncGMeterTimer(OverlaysLive());
+    actions.gMeterTimer = SyncGMeterTimer(Live());
 
     placement.main = MainSizeFor(settings.showGMeter, settings.gMeterSeparate, settings.gMeterDisplayMode);
     placement.card = CardSizeFor(settings.gMeterDisplayMode);
@@ -174,6 +174,7 @@ OverlayActions OverlayController::Refresh(const TelemetrySnapshot& snapshot, con
         placement.cardY = ClampPanelAxis(placement.cardY, viewport.top, viewport.height, placement.card.height);
     }
     actions.placement = placement;
+    if (Live()) actions.render = BuildRequest(snapshot, settings);
     return actions;
 }
 
@@ -182,7 +183,7 @@ OverlayActions OverlayController::ToggleDragMode() {
     OverlayActions actions;
     actions.movable = dragMode;
     actions.persistPositions = dragMode;
-    actions.gMeterTimer = SyncGMeterTimer(OverlaysLive());
+    actions.gMeterTimer = SyncGMeterTimer(Live());
     return actions;
 }
 
@@ -190,7 +191,33 @@ OverlayActions OverlayController::Shutdown() {
     OverlayActions actions;
     actions.persistPositions = dragMode;
     actions.gMeterTimer = SyncGMeterTimer(false);
-    Reset();
+    ResetAll();
+    return actions;
+}
+
+OverlayActions OverlayController::ApplyMenuEffect(OverlayEffect effect, const TelemetrySnapshot& snapshot,
+    const SettingsState& settings, const GameViewport& viewport, bool onFoot, long long nowMs) {
+    OverlayActions actions;
+    switch (effect) {
+    case OverlayEffect::Repaint:
+        actions.render = BuildRequest(snapshot, settings);
+        break;
+    case OverlayEffect::Relayout:
+        actions = Refresh(snapshot, settings, viewport, onFoot, nowMs, true);
+        actions.render = BuildRequest(snapshot, settings);
+        break;
+    case OverlayEffect::RelayoutAndRaise:
+        actions = Refresh(snapshot, settings, viewport, onFoot, nowMs, true);
+        actions.render = BuildRequest(snapshot, settings);
+        actions.raiseMenu = true;
+        break;
+    case OverlayEffect::RetitleAndRepaint:
+        actions.render = BuildRequest(snapshot, settings);
+        actions.retitle = true;
+        break;
+    case OverlayEffect::None:
+        break;
+    }
     return actions;
 }
 
@@ -203,7 +230,7 @@ TimerCommand OverlayController::SyncGMeterTimer(bool live) {
 OverlayActions OverlayController::StepGMeter(const TelemetrySnapshot& snapshot, const SettingsState& settings,
     long long nowMs) {
     OverlayActions actions;
-    if (!OverlaysLive()) return actions;
+    if (!Live()) return actions;
     const double dt = meterMs ? static_cast<double>(nowMs - meterMs) / 1000.0 : 0.0;
     meterMs = nowMs;
     AdvanceMeter(snapshot.acceleration, dt);
@@ -235,7 +262,7 @@ OverlayActions OverlayController::StepGlow(const TelemetrySnapshot& snapshot, co
         glowRunning = false;
         actions.glowTimer = TimerCommand::Stop;
     }
-    if (OverlaysLive()) actions.render = BuildRequest(snapshot, settings);
+    if (Live()) actions.render = BuildRequest(snapshot, settings);
     return actions;
 }
 
@@ -253,7 +280,7 @@ GForceReading OverlayController::CurrentGForce() const {
     return ReadMeter();
 }
 
-void OverlayController::Reset() {
+void OverlayController::ResetAll() {
     ClearMeter();
     glow = GlowLevels{};
     dragMode = false;
