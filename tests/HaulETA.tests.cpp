@@ -1456,6 +1456,135 @@ int ParityMismatch(const PixelSnapshot& combined, const SurfaceFrame& card, int 
     return mismatch;
 }
 
+constexpr int PixelBrightness(uint32_t p) {
+    return static_cast<int>((p >> 16) & 255) + static_cast<int>((p >> 8) & 255) + static_cast<int>(p & 255);
+}
+
+bool FramesMatch(const SurfaceFrame& a, const SurfaceFrame& b) {
+    if (a.WindowWidth() != b.WindowWidth() || a.WindowHeight() != b.WindowHeight()) return false;
+    const size_t count = static_cast<size_t>(a.WindowWidth()) * static_cast<size_t>(a.WindowHeight());
+    return std::equal(a.Pixels(), a.Pixels() + count, b.Pixels());
+}
+
+bool PanelRegionsMatch(const SurfaceFrame& a, const SurfaceFrame& b, int left, int top, int right, int bottom) {
+    for (int y = top; y < bottom; ++y) {
+        for (int x = left; x < right; ++x) {
+            if (PanelPixel(a, x, y) != PanelPixel(b, x, y)) return false;
+        }
+    }
+    return true;
+}
+
+int MeanPanelBrightness(const SurfaceFrame& frame, int left, int top, int right, int bottom) {
+    long long total = 0;
+    for (int y = top; y < bottom; ++y)
+        for (int x = left; x < right; ++x) total += PixelBrightness(PanelPixel(frame, x, y));
+    const long long pixels = (static_cast<long long>(right) - left) * (static_cast<long long>(bottom) - top);
+    return static_cast<int>(total / pixels);
+}
+
+int PeakPanelBrightness(const SurfaceFrame& frame, int left, int top, int right, int bottom) {
+    int peak = 0;
+    for (int y = top; y < bottom; ++y)
+        for (int x = left; x < right; ++x) peak = std::max(peak, PixelBrightness(PanelPixel(frame, x, y)));
+    return peak;
+}
+
+long long MarginAlphaSum(const SurfaceFrame& frame, int fromX, int toX) {
+    long long total = 0;
+    for (int y = 0; y < frame.WindowHeight(); ++y) {
+        for (int x = fromX; x < toX; ++x) {
+            const bool outside = x < kGlowMargin || y < kGlowMargin ||
+                x >= kGlowMargin + frame.PanelWidth() || y >= kGlowMargin + frame.PanelHeight();
+            if (outside) total += static_cast<int>(WindowPixel(frame, x, y) >> 24);
+        }
+    }
+    return total;
+}
+
+Texture UniformTexture(Rgb color) {
+    Texture texture;
+    texture.width = 4;
+    texture.height = 4;
+    texture.pixels.assign(16, Pack(color));
+    return texture;
+}
+
+Texture SplitTexture(int width, int height, Rgb leftHalf, Rgb rightHalf) {
+    Texture texture;
+    texture.width = width;
+    texture.height = height;
+    texture.pixels.resize(static_cast<size_t>(width) * height);
+    for (int y = 0; y < height; ++y)
+        for (int x = 0; x < width; ++x)
+            texture.pixels[PixelIndex(x, y, width)] = Pack(x < width / 2 ? leftHalf : rightHalf);
+    return texture;
+}
+
+constexpr bool IsSignInk(uint32_t p) {
+    return static_cast<int>((p >> 16) & 255) < 120 && static_cast<int>((p >> 8) & 255) < 120 &&
+        static_cast<int>(p & 255) < 120;
+}
+
+constexpr bool IsComfortGreenPixel(uint32_t p) {
+    const int r = static_cast<int>((p >> 16) & 255);
+    const int g = static_cast<int>((p >> 8) & 255);
+    const int b = static_cast<int>(p & 255);
+    return g > r + 40 && g > b + 25;
+}
+
+constexpr bool IsComfortYellowPixel(uint32_t p) {
+    const int r = static_cast<int>((p >> 16) & 255);
+    const int g = static_cast<int>((p >> 8) & 255);
+    const int b = static_cast<int>(p & 255);
+    return r > 180 && g > 130 && r - b > 120 && g - b > 80;
+}
+
+constexpr bool IsComfortRedPixel(uint32_t p) {
+    const int r = static_cast<int>((p >> 16) & 255);
+    const int g = static_cast<int>((p >> 8) & 255);
+    const int b = static_cast<int>(p & 255);
+    return r > 150 && r - g > 100 && r - b > 100;
+}
+
+constexpr int kSignTextLeft = 20;
+constexpr int kSignTextTop = 28;
+constexpr int kSignTextRight = 52;
+constexpr int kSignTextBottom = 53;
+constexpr int kSignMidBandTop = 37;
+constexpr int kSignMidBandBottom = 44;
+
+struct SignInk {
+    int count = 0;
+    int top = -1;
+    int bottom = -1;
+    int upper = 0;
+    int middle = 0;
+    int lower = 0;
+
+    int Height() const { return top < 0 ? 0 : bottom - top + 1; }
+};
+
+SignInk MeasureSignInk(const SurfaceFrame& frame) {
+    SignInk ink;
+    for (int y = kSignTextTop; y < kSignTextBottom; ++y) {
+        for (int x = kSignTextLeft; x < kSignTextRight; ++x) {
+            if (!IsSignInk(PanelPixel(frame, x, y))) continue;
+            ++ink.count;
+            if (ink.top < 0) ink.top = y;
+            ink.bottom = y;
+            if (y < kSignMidBandTop) {
+                ++ink.upper;
+            } else if (y >= kSignMidBandBottom) {
+                ++ink.lower;
+            } else {
+                ++ink.middle;
+            }
+        }
+    }
+    return ink;
+}
+
 }
 
 TEST_CASE("every composited pixel stays premultiplied") {
@@ -2046,6 +2175,151 @@ TEST_CASE("the detached g meter card reproduces the combined panel column for co
             CHECK(ParityMismatch(combinedPixels, separated.gCard, inset) == 0);
         }
     }
+}
+
+TEST_CASE("injected panel textures paint the background, dial bezel, and glow margin") {
+    MainPanelRequest request;
+    MainPanelCompositor fallback;
+    const PanelFrames plain = fallback.Render(request);
+    REQUIRE(plain.main.Active());
+
+    PanelTextures empty;
+    MainPanelCompositor injectedEmpty(empty);
+    CHECK(FramesMatch(injectedEmpty.Render(request).main, plain.main));
+
+    PanelTextures textures;
+    textures.carbon = UniformTexture(Rgb{240, 240, 240});
+    textures.paper = UniformTexture(Rgb{30, 30, 30});
+    textures.metal = UniformTexture(Rgb{255, 255, 255});
+    textures.diffuser = SplitTexture(plain.main.WindowWidth(), plain.main.WindowHeight(),
+        Rgb{255, 255, 255}, Rgb{16, 16, 16});
+    MainPanelCompositor textured(textures);
+    const PanelFrames dressed = textured.Render(request);
+
+    const int backgroundLeft = plain.main.PanelWidth() / 4;
+    const int backgroundRight = plain.main.PanelWidth() * 3 / 4;
+    constexpr int backgroundTop = kPanelHeight - 8;
+    constexpr int backgroundBottom = kPanelHeight - 2;
+    CHECK(MeanPanelBrightness(dressed.main, backgroundLeft, backgroundTop, backgroundRight, backgroundBottom) >
+        MeanPanelBrightness(plain.main, backgroundLeft, backgroundTop, backgroundRight, backgroundBottom) + 60);
+
+    const int dialLeft = plain.main.PanelWidth() * 4 / 10;
+    const int dialRight = plain.main.PanelWidth() * 3 / 4;
+    constexpr int dialTop = kPanelHeight * 3 / 10;
+    constexpr int dialBottom = kPanelHeight * 9 / 10;
+    CHECK(PeakPanelBrightness(dressed.main, dialLeft, dialTop, dialRight, dialBottom) >
+        PeakPanelBrightness(plain.main, dialLeft, dialTop, dialRight, dialBottom) + 50);
+
+    request.lightTheme = true;
+    const PanelFrames plainLight = fallback.Render(request);
+    const PanelFrames dressedLight = textured.Render(request);
+    CHECK(MeanPanelBrightness(plainLight.main, backgroundLeft, backgroundTop, backgroundRight, backgroundBottom) >
+        MeanPanelBrightness(dressedLight.main, backgroundLeft, backgroundTop, backgroundRight, backgroundBottom) + 100);
+
+    request.lightTheme = false;
+    request.glow = GlowLevels{0.0, 0.0, 0.35, 0.35};
+    const PanelFrames plainLit = fallback.Render(request);
+    const PanelFrames dressedLit = textured.Render(request);
+    const int half = plainLit.main.WindowWidth() / 2;
+    const long long plainLeftGlow = MarginAlphaSum(plainLit.main, 0, half);
+    const long long plainRightGlow = MarginAlphaSum(plainLit.main, half, plainLit.main.WindowWidth());
+    CHECK(plainLeftGlow > 0);
+    CHECK(plainLeftGlow == plainRightGlow);
+    const long long dressedLeftGlow = MarginAlphaSum(dressedLit.main, 0, half);
+    const long long dressedRightGlow = MarginAlphaSum(dressedLit.main, half, dressedLit.main.WindowWidth());
+    CHECK(dressedLeftGlow > dressedRightGlow + dressedRightGlow / 4);
+}
+
+TEST_CASE("the dial marker reports the green, yellow, and red comfort tiers") {
+    MainPanelCompositor compositor;
+    constexpr int dialLeft = kPanelWidth * 4 / 10;
+    constexpr int dialRight = kPanelWidth * 3 / 4;
+    constexpr int dialTop = kPanelHeight * 3 / 10;
+    constexpr int dialBottom = kPanelHeight * 9 / 10;
+    auto countTier = [&](double magnitude, bool (*predicate)(uint32_t)) {
+        MainPanelRequest request;
+        request.gForce.available = true;
+        request.gForce.bodyG = Vec2{0.2f, -0.15f};
+        request.gForce.magnitude = magnitude;
+        request.gForce.peak = magnitude;
+        const PanelFrames frames = compositor.Render(request);
+        int matches = 0;
+        for (int y = dialTop; y < dialBottom; ++y)
+            for (int x = dialLeft; x < dialRight; ++x)
+                if (predicate(PanelPixel(frames.main, x, y))) ++matches;
+        return matches;
+    };
+
+    constexpr double kGentleG = 0.10;
+    constexpr double kModerateG = 0.22;
+    constexpr double kHarshG = 0.45;
+
+    CHECK(countTier(kGentleG, IsComfortGreenPixel) > 10);
+    CHECK(countTier(kGentleG, IsComfortYellowPixel) == 0);
+    CHECK(countTier(kGentleG, IsComfortRedPixel) == 0);
+
+    CHECK(countTier(kModerateG, IsComfortYellowPixel) > 10);
+    CHECK(countTier(kModerateG, IsComfortGreenPixel) == 0);
+    CHECK(countTier(kModerateG, IsComfortRedPixel) == 0);
+
+    CHECK(countTier(kHarshG, IsComfortRedPixel) > 10);
+    CHECK(countTier(kHarshG, IsComfortGreenPixel) == 0);
+    CHECK(countTier(kHarshG, IsComfortYellowPixel) == 0);
+}
+
+TEST_CASE("the speed limit sign renders absent, two digit, and three digit limits in both speed units") {
+    MainPanelCompositor compositor;
+    auto signInk = [&compositor](std::optional<float> limit, bool useMph) {
+        MainPanelRequest request;
+        request.speedLimitMps = limit;
+        request.useMph = useMph;
+        return MeasureSignInk(compositor.Render(request).main);
+    };
+    auto checkPlaceholder = [](const SignInk& ink) {
+        CHECK(ink.count > 0);
+        CHECK(ink.middle > 0);
+        CHECK(ink.upper == 0);
+        CHECK(ink.lower == 0);
+    };
+    auto checkDigits = [](const SignInk& ink) {
+        CHECK(ink.upper > 0);
+        CHECK(ink.middle > 0);
+        CHECK(ink.lower > 0);
+    };
+
+    const SignInk absentKmh = signInk(std::nullopt, false);
+    const SignInk absentMph = signInk(std::nullopt, true);
+    checkPlaceholder(absentKmh);
+    checkPlaceholder(absentMph);
+
+    const SignInk twoKmh = signInk(20.0f, false);
+    const SignInk twoMph = signInk(20.0f, true);
+    checkDigits(twoKmh);
+    checkDigits(twoMph);
+
+    const SignInk threeKmh = signInk(34.0f, false);
+    const SignInk threeMph = signInk(50.0f, true);
+    checkDigits(threeKmh);
+    checkDigits(threeMph);
+
+    CHECK(twoKmh.Height() > absentKmh.Height());
+    CHECK(twoMph.Height() > absentMph.Height());
+    CHECK(threeKmh.Height() < twoKmh.Height());
+    CHECK(threeMph.Height() < twoMph.Height());
+
+    MainPanelCompositor kmhCompositor;
+    MainPanelCompositor mphCompositor;
+    MainPanelRequest kmhRequest;
+    kmhRequest.speedLimitMps = 18.6f;
+    MainPanelRequest mphRequest;
+    mphRequest.speedLimitMps = 30.0f;
+    mphRequest.useMph = true;
+    const PanelFrames sixtySevenKmh = kmhCompositor.Render(kmhRequest);
+    const PanelFrames sixtySevenMph = mphCompositor.Render(mphRequest);
+    REQUIRE(sixtySevenKmh.main.PanelWidth() == sixtySevenMph.main.PanelWidth());
+    CHECK(PanelRegionsMatch(sixtySevenKmh.main, sixtySevenMph.main,
+        kSignTextLeft, kSignTextTop, kSignTextRight, kSignTextBottom));
+    CHECK_FALSE(PanelRegionsMatch(sixtySevenKmh.main, sixtySevenMph.main, 4, 68, kSpeedColumnWidth - 4, 90));
 }
 
 namespace {
