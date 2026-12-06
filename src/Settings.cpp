@@ -3,8 +3,7 @@
 #include <windows.h>
 
 #include <algorithm>
-#include <cmath>
-#include <cstdio>
+#include <cstdlib>
 #include <cwchar>
 
 #include "Settings.h"
@@ -58,21 +57,6 @@ GMeterDisplayMode GMeterDisplayModeFrom(const std::wstring& value) {
         if (_wcsicmp(value.c_str(), entry.iniValue) == 0) return entry.mode;
     return kGMeterDisplayModes[0].mode;
 }
-}
-
-const wchar_t* SpeedUnitText(const UiText* text, bool useMph) { return useMph ? text->mph : text->kmh; }
-void FormatAccelerationValue(wchar_t* buffer, std::size_t count, double g, AccelerationUnit unit) {
-    _snwprintf_s(buffer, count, _TRUNCATE, L"%.2f", AccelerationInUnits(g, unit));
-}
-void FormatSignedAccelerationValue(wchar_t* buffer, std::size_t count, double g, AccelerationUnit unit) {
-    const double value = AccelerationInUnits(g, unit);
-    wchar_t digits[16]{};
-    _snwprintf_s(digits, _countof(digits), _TRUNCATE, L"%.2f", std::abs(value));
-    if (wcscmp(digits, L"0.00") == 0) {
-        _snwprintf_s(buffer, count, _TRUNCATE, L"0.00");
-        return;
-    }
-    _snwprintf_s(buffer, count, _TRUNCATE, L"%c%ls", value < 0.0 ? L'-' : L'+', digits);
 }
 
 SettingsState SettingsStore::Load() const {

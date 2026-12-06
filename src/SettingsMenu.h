@@ -6,6 +6,7 @@
 
 #include <cstdint>
 
+#include "Drawing.h"
 #include "Overlay.h"
 #include "PanelCompositor.h"
 #include "Settings.h"

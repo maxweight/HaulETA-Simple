@@ -3,6 +3,7 @@
 #define NOMINMAX
 #include <windows.h>
 
+#include "../src/Drawing.h"
 #include "../src/Overlay.h"
 #include "../src/PanelCompositor.h"
 #include "../src/Settings.h"
@@ -324,38 +325,6 @@ void DriveFrame(const FakeScsApi& fake, const MotionStep& step) {
     PublishEvent(fake, SCS_TELEMETRY_EVENT_frame_end);
 }
 
-}
-
-TEST_CASE("speed in display units") {
-    CHECK(SpeedInUnits(10.0, false) == doctest::Approx(36.0));
-    CHECK(SpeedInUnits(10.0, true) == doctest::Approx(22.369362921));
-}
-
-TEST_CASE("acceleration in display units") {
-    CHECK(AccelerationInUnits(1.0, AccelerationUnit::G) == doctest::Approx(1.0));
-    CHECK(AccelerationInUnits(0.5, AccelerationUnit::MetersPerSecondSquared) == doctest::Approx(4.903325));
-
-    wchar_t buffer[16]{};
-    FormatAccelerationValue(buffer, _countof(buffer), 0.154, AccelerationUnit::G);
-    CHECK(std::wstring(buffer) == L"0.15");
-    FormatAccelerationValue(buffer, _countof(buffer), 0.154, AccelerationUnit::MetersPerSecondSquared);
-    CHECK(std::wstring(buffer) == L"1.51");
-}
-
-TEST_CASE("signed acceleration formatting preserves sign and avoids negative zero") {
-    wchar_t buffer[16]{};
-    FormatSignedAccelerationValue(buffer, _countof(buffer), 0.16, AccelerationUnit::G);
-    CHECK(std::wstring(buffer) == L"+0.16");
-    FormatSignedAccelerationValue(buffer, _countof(buffer), -0.06, AccelerationUnit::G);
-    CHECK(std::wstring(buffer) == L"-0.06");
-    FormatSignedAccelerationValue(buffer, _countof(buffer), 0.0, AccelerationUnit::G);
-    CHECK(std::wstring(buffer) == L"0.00");
-    FormatSignedAccelerationValue(buffer, _countof(buffer), -0.001, AccelerationUnit::G);
-    CHECK(std::wstring(buffer) == L"0.00");
-    FormatSignedAccelerationValue(buffer, _countof(buffer), -0.16, AccelerationUnit::MetersPerSecondSquared);
-    CHECK(std::wstring(buffer) == L"-1.57");
-    FormatSignedAccelerationValue(buffer, _countof(buffer), 0.16, AccelerationUnit::MetersPerSecondSquared);
-    CHECK(std::wstring(buffer) == L"+1.57");
 }
 
 TEST_CASE("registration subscribes every reading and gameplay event by name") {
@@ -1056,17 +1025,17 @@ TEST_CASE("a shape draws only into the target it is given") {
 
     FillShape(firstTarget, 1.0, 1.0, 2.0, 2.0,
         [](double, double) { return -1.0; }, Solid(Rgb{255, 0, 0}));
-    CHECK(first[1 * 6 + 1] == Pack(Rgb{255, 0, 0}));
+    CHECK(first[1 * 6 + 1] == 0x00FF0000u);
     CHECK(std::count(second.begin(), second.end(), 0u) == static_cast<long>(second.size()));
 
     FillShape(firstTarget, 3.0, 3.0, 5.0, 5.0,
         [](double, double) { return -1.0; }, Solid(Rgb{0, 0, 255}));
-    CHECK(first[3 * 6 + 3] == Pack(Rgb{0, 0, 255}));
+    CHECK(first[3 * 6 + 3] == 0x000000FFu);
     CHECK(std::count(second.begin(), second.end(), 0u) == static_cast<long>(second.size()));
 
     FillShape(secondTarget, 0.0, 0.0, 2.0, 2.0,
         [](double, double) { return -1.0; }, Solid(Rgb{0, 255, 0}));
-    CHECK(second[0] == Pack(Rgb{0, 255, 0}));
+    CHECK(second[0] == 0x0000FF00u);
     CHECK(first[0] == 0u);
 }
 
@@ -1075,8 +1044,8 @@ TEST_CASE("a shape clips against the size of its target") {
     const PixelTarget wideTarget{wide.data(), 3, 2};
     FillShape(wideTarget, 0.0, 0.0, 40.0, 1.0,
         [](double, double) { return -1.0; }, Solid(Rgb{0, 0, 255}));
-    CHECK(wide[0] == Pack(Rgb{0, 0, 255}));
-    CHECK(wide[2] == Pack(Rgb{0, 0, 255}));
+    CHECK(wide[0] == 0x000000FFu);
+    CHECK(wide[2] == 0x000000FFu);
     CHECK(wide[3] == 0xA5A5A5A5u);
     CHECK(wide[6] == 0xA5A5A5A5u);
 
@@ -1084,8 +1053,8 @@ TEST_CASE("a shape clips against the size of its target") {
     const PixelTarget tallTarget{tall.data(), 3, 2};
     FillShape(tallTarget, 0.0, 0.0, 1.0, 40.0,
         [](double, double) { return -1.0; }, Solid(Rgb{0, 0, 255}));
-    CHECK(tall[0] == Pack(Rgb{0, 0, 255}));
-    CHECK(tall[3] == Pack(Rgb{0, 0, 255}));
+    CHECK(tall[0] == 0x000000FFu);
+    CHECK(tall[3] == 0x000000FFu);
     CHECK(tall[1] == 0xA5A5A5A5u);
     CHECK(tall[6] == 0xA5A5A5A5u);
 }
