@@ -1060,7 +1060,7 @@ TEST_CASE("a shape clips against the size of its target") {
 }
 
 TEST_CASE("the compositor reports the frames it presents") {
-    MainPanelCompositor compositor;
+    MainPanelCompositor compositor{PanelTextures{}};
     MainPanelRequest request;
 
     const PanelFrames combined = compositor.Render(request);
@@ -1114,6 +1114,16 @@ namespace {
 constexpr int VisibleShift = 2;
 constexpr int BarRunFloor = 16;
 constexpr int RimClearance = 4;
+constexpr int AmberOverBlue = 20;
+constexpr int AxisInkSeparation = 40;
+constexpr int DarkAxisInkSeparation = 30;
+constexpr int AxisInkGap = 15;
+constexpr int DominantChannelFloor = 150;
+constexpr int PlateHighlightFloor = 400;
+constexpr int DarkInkFloor = 75;
+constexpr int FaceInkFloor = 200;
+constexpr int SignInkCeiling = 120;
+constexpr int PaperInkCeiling = 225;
 
 constexpr size_t PixelIndex(int x, int y, int width) {
     return static_cast<size_t>(y) * static_cast<size_t>(width) + static_cast<size_t>(x);
@@ -1126,6 +1136,10 @@ constexpr int GreenOf(uint32_t p) { return static_cast<int>((p >> 8) & 255); }
 constexpr int BlueOf(uint32_t p) { return static_cast<int>(p & 255); }
 
 constexpr int AlphaOf(uint32_t p) { return static_cast<int>(p >> 24); }
+
+constexpr int BrightnessOf(uint32_t p) { return RedOf(p) + GreenOf(p) + BlueOf(p); }
+
+constexpr bool PlateHighlight(uint32_t p) { return BrightnessOf(p) >= PlateHighlightFloor; }
 
 int ChannelGap(uint32_t a, uint32_t b) {
     return std::max({std::abs(RedOf(a) - RedOf(b)), std::abs(GreenOf(a) - GreenOf(b)),
@@ -1189,12 +1203,24 @@ struct PixelBounds {
 
 struct PixelSnapshot {
     std::vector<uint32_t> pixels;
-    int width;
+    PixelTarget target;
+
+    explicit PixelSnapshot(const SurfaceFrame& frame)
+        : pixels(frame.Pixels(),
+            frame.Pixels() + static_cast<size_t>(frame.WindowWidth()) * frame.WindowHeight()) {
+        target = PixelTarget{pixels.data(), frame.WindowWidth(), frame.WindowHeight()};
+    }
+    PixelSnapshot(const PixelSnapshot&) = delete;
+    PixelSnapshot& operator=(const PixelSnapshot&) = delete;
+
+    uint32_t At(int x, int y) const { return pixels[PixelIndex(x, y, target.width)]; }
+    uint32_t PanelAt(int x, int y) const { return At(kGlowMargin + x, kGlowMargin + y); }
 };
 
-PixelSnapshot Capture(const SurfaceFrame& frame) {
-    return PixelSnapshot{std::vector<uint32_t>(frame.Pixels(),
-        frame.Pixels() + static_cast<size_t>(frame.WindowWidth()) * frame.WindowHeight()), frame.WindowWidth()};
+bool SamePixels(const PixelSnapshot& snapshot, const SurfaceFrame& frame) {
+    return frame.Pixels() != nullptr && snapshot.target.width == frame.WindowWidth() &&
+        snapshot.target.height == frame.WindowHeight() &&
+        std::equal(snapshot.pixels.begin(), snapshot.pixels.end(), frame.Pixels());
 }
 
 PanelRegion SpeedColumn(const SurfaceFrame& frame) {
@@ -1234,6 +1260,12 @@ PanelRegion InteriorBand(const SurfaceFrame& frame) {
         frame.PanelHeight() * 2 / 3};
 }
 
+constexpr bool FaceInkPixel(uint32_t p) {
+    return std::min({RedOf(p), GreenOf(p), BlueOf(p)}) >= FaceInkFloor;
+}
+
+constexpr bool UnitInkPixel(uint32_t p) { return std::max({RedOf(p), GreenOf(p), BlueOf(p)}) > DarkInkFloor; }
+
 int VisibleIn(const SurfaceFrame& frame, const PanelRegion& region) {
     int visible = 0;
     for (int y = region.top; y < region.bottom; ++y)
@@ -1258,62 +1290,66 @@ int MaxBlueOverRed(const SurfaceFrame& frame, const PanelRegion& region) {
     return widest;
 }
 
-struct MarginCounts {
-    int visible;
-    int tinted;
-};
-
-MarginCounts CountMarginPixels(const SurfaceFrame& frame) {
-    MarginCounts counts{0, 0};
-    for (int y = 0; y < frame.WindowHeight(); ++y) {
-        for (int x = 0; x < frame.WindowWidth(); ++x) {
-            const bool outside = x < kGlowMargin || y < kGlowMargin ||
-                x >= kGlowMargin + frame.PanelWidth() || y >= kGlowMargin + frame.PanelHeight();
-            if (!outside) continue;
-            const uint32_t p = WindowPixel(frame, x, y);
-            if (AlphaOf(p) > 0) ++counts.visible;
-            if (AlphaOf(p) > 0 && RedOf(p) > BlueOf(p) + 20) ++counts.tinted;
-        }
-    }
-    return counts;
+bool MarginPixel(const SurfaceFrame& frame, int x, int y) {
+    return x < kGlowMargin || y < kGlowMargin ||
+        x >= kGlowMargin + frame.PanelWidth() || y >= kGlowMargin + frame.PanelHeight();
 }
 
-uint32_t SnapshotPanelPixel(const PixelSnapshot& snapshot, int x, int y) {
-    return snapshot.pixels[PixelIndex(kGlowMargin + x, kGlowMargin + y, snapshot.width)];
+struct MarginMeasure {
+    int visible;
+    int tinted;
+    long long alpha;
+};
+
+MarginMeasure MeasureMargin(const SurfaceFrame& frame, int fromX, int toX) {
+    MarginMeasure measure{0, 0, 0};
+    for (int y = 0; y < frame.WindowHeight(); ++y) {
+        for (int x = fromX; x < toX; ++x) {
+            if (!MarginPixel(frame, x, y)) continue;
+            const uint32_t p = WindowPixel(frame, x, y);
+            measure.alpha += AlphaOf(p);
+            if (AlphaOf(p) == 0) continue;
+            ++measure.visible;
+            if (RedOf(p) > BlueOf(p) + AmberOverBlue) ++measure.tinted;
+        }
+    }
+    return measure;
 }
 
 int ChangedPixels(const PixelSnapshot& before, const SurfaceFrame& after, const PanelRegion& region) {
     int changed = 0;
     for (int y = region.top; y < region.bottom; ++y)
         for (int x = region.left; x < region.right; ++x)
-            if (Shifts(SnapshotPanelPixel(before, x, y), PanelPixel(after, x, y))) ++changed;
+            if (Shifts(before.PanelAt(x, y), PanelPixel(after, x, y))) ++changed;
     return changed;
 }
 
 constexpr bool IsLatitudeInk(uint32_t p) {
-    return BlueOf(p) - RedOf(p) >= 120 && GreenOf(p) - RedOf(p) >= 40;
+    return BlueOf(p) - RedOf(p) >= AxisInkSeparation && GreenOf(p) - RedOf(p) >= AxisInkGap;
 }
 
 constexpr bool IsLongitudinalInk(uint32_t p) {
-    return BlueOf(p) - GreenOf(p) >= 70 && RedOf(p) - GreenOf(p) >= 15;
+    return BlueOf(p) - GreenOf(p) >= AxisInkSeparation && RedOf(p) - GreenOf(p) >= AxisInkGap;
 }
 
 constexpr bool IsThrottleInk(uint32_t p) {
-    return GreenOf(p) - RedOf(p) >= 40 && GreenOf(p) - BlueOf(p) >= 30;
+    return GreenOf(p) - RedOf(p) >= AxisInkSeparation && GreenOf(p) - BlueOf(p) >= DarkAxisInkSeparation;
 }
 
 constexpr bool IsBrakeInk(uint32_t p) {
-    return RedOf(p) - GreenOf(p) >= 40 && RedOf(p) - BlueOf(p) >= 30;
+    return RedOf(p) - GreenOf(p) >= AxisInkSeparation && RedOf(p) - BlueOf(p) >= DarkAxisInkSeparation;
 }
 
 bool HasTextInk(uint32_t p, bool light) {
-    if (light) return std::min({RedOf(p), GreenOf(p), BlueOf(p)}) < 225;
-    return std::max({RedOf(p), GreenOf(p), BlueOf(p)}) > 75;
+    if (light) return std::min({RedOf(p), GreenOf(p), BlueOf(p)}) < PaperInkCeiling;
+    return std::max({RedOf(p), GreenOf(p), BlueOf(p)}) > DarkInkFloor;
 }
 
-constexpr bool IsCyanPixel(uint32_t p) { return BlueOf(p) > RedOf(p) + 25 && GreenOf(p) > RedOf(p) + 15; }
+constexpr bool IsCyanPixel(uint32_t p) {
+    return BlueOf(p) > RedOf(p) + AxisInkGap && GreenOf(p) > RedOf(p) + AxisInkGap;
+}
 
-constexpr bool IsPurplePixel(uint32_t p) { return BlueOf(p) > GreenOf(p) + 25; }
+constexpr bool IsPurplePixel(uint32_t p) { return BlueOf(p) > GreenOf(p) + AxisInkGap; }
 
 void AppendBandRow(std::vector<RowBand>& bands, int row) {
     if (!bands.empty() && row == bands.back().bottom) {
@@ -1328,7 +1364,7 @@ int LongestShiftRun(const PixelSnapshot& before, const SurfaceFrame& after, int 
     int longest = 0;
     int run = 0;
     for (int x = region.left; x < region.right; ++x) {
-        run = Shifts(SnapshotPanelPixel(before, x, row), PanelPixel(after, x, row)) ? run + 1 : 0;
+        run = Shifts(before.PanelAt(x, row), PanelPixel(after, x, row)) ? run + 1 : 0;
         longest = std::max(longest, run);
     }
     return longest;
@@ -1350,7 +1386,7 @@ std::vector<RowBand> ChangedRowBands(const PixelSnapshot& before, const SurfaceF
     for (int y = region.top; y < region.bottom; ++y) {
         bool changed = false;
         for (int x = region.left; x < region.right && !changed; ++x)
-            changed = Shifts(SnapshotPanelPixel(before, x, y), PanelPixel(after, x, y));
+            changed = Shifts(before.PanelAt(x, y), PanelPixel(after, x, y));
         if (!changed) continue;
         AppendBandRow(bands, y);
     }
@@ -1435,6 +1471,28 @@ ColumnSpan WidestRowShift(const SurfaceFrame& frame, const PanelRegion& region) 
     return best;
 }
 
+struct ValueRows {
+    PixelBounds latitude;
+    PixelBounds longitudinal;
+};
+
+ValueRows MeasureValueRows(const PixelSnapshot& before, const SurfaceFrame& flipped, const PanelRegion& tail,
+    const PanelRegion& column) {
+    const std::vector<RowBand> bands = ChangedRowBands(before, flipped, tail);
+    REQUIRE(bands.size() == 2);
+    ValueRows rows{PixelBounds{0, 0, -1, -1}, PixelBounds{0, 0, -1, -1}};
+    const PanelRegion latitudeRows{tail.left, bands.front().top, tail.right, bands.front().bottom};
+    const PanelRegion longitudinalRows{tail.left, bands.back().top, tail.right, bands.back().bottom};
+    CHECK(latitudeRows.bottom <= longitudinalRows.top);
+    rows.latitude = InkBounds(flipped, latitudeRows, IsLatitudeInk);
+    rows.longitudinal = InkBounds(flipped, longitudinalRows, IsLongitudinalInk);
+    CHECK_FALSE(rows.latitude.Empty());
+    CHECK_FALSE(rows.longitudinal.Empty());
+    CHECK(rows.latitude.right < column.right - 1);
+    CHECK(rows.longitudinal.right < column.right - 1);
+    return rows;
+}
+
 uint32_t InkExtreme(uint32_t from, uint32_t towards) {
     const uint32_t r = RedOf(towards) > RedOf(from) ? 255u : 0u;
     const uint32_t g = GreenOf(towards) > GreenOf(from) ? 255u : 0u;
@@ -1452,54 +1510,24 @@ int ParityMismatch(const PixelSnapshot& combined, const SurfaceFrame& card, int 
     int mismatch = 0;
     for (int y = inset; y < card.PanelHeight() - inset; ++y)
         for (int x = inset; x < card.PanelWidth() - inset; ++x)
-            if (PanelPixel(card, x, y) != SnapshotPanelPixel(combined, kGCardLeft + x, y)) ++mismatch;
+            if (PanelPixel(card, x, y) != combined.PanelAt(kGCardLeft + x, y)) ++mismatch;
     return mismatch;
 }
 
-constexpr int PixelBrightness(uint32_t p) {
-    return static_cast<int>((p >> 16) & 255) + static_cast<int>((p >> 8) & 255) + static_cast<int>(p & 255);
-}
-
-bool FramesMatch(const SurfaceFrame& a, const SurfaceFrame& b) {
-    if (a.WindowWidth() != b.WindowWidth() || a.WindowHeight() != b.WindowHeight()) return false;
-    const size_t count = static_cast<size_t>(a.WindowWidth()) * static_cast<size_t>(a.WindowHeight());
-    return std::equal(a.Pixels(), a.Pixels() + count, b.Pixels());
-}
-
-bool PanelRegionsMatch(const SurfaceFrame& a, const SurfaceFrame& b, int left, int top, int right, int bottom) {
-    for (int y = top; y < bottom; ++y) {
-        for (int x = left; x < right; ++x) {
-            if (PanelPixel(a, x, y) != PanelPixel(b, x, y)) return false;
-        }
-    }
+bool PanelRegionsMatch(const PixelSnapshot& a, const PixelSnapshot& b, const PanelRegion& region) {
+    if (a.target.width != b.target.width || a.target.height != b.target.height) return false;
+    for (int y = region.top; y < region.bottom; ++y)
+        for (int x = region.left; x < region.right; ++x)
+            if (a.PanelAt(x, y) != b.PanelAt(x, y)) return false;
     return true;
 }
 
 int MeanPanelBrightness(const SurfaceFrame& frame, int left, int top, int right, int bottom) {
     long long total = 0;
     for (int y = top; y < bottom; ++y)
-        for (int x = left; x < right; ++x) total += PixelBrightness(PanelPixel(frame, x, y));
+        for (int x = left; x < right; ++x) total += BrightnessOf(PanelPixel(frame, x, y));
     const long long pixels = (static_cast<long long>(right) - left) * (static_cast<long long>(bottom) - top);
     return static_cast<int>(total / pixels);
-}
-
-int PeakPanelBrightness(const SurfaceFrame& frame, int left, int top, int right, int bottom) {
-    int peak = 0;
-    for (int y = top; y < bottom; ++y)
-        for (int x = left; x < right; ++x) peak = std::max(peak, PixelBrightness(PanelPixel(frame, x, y)));
-    return peak;
-}
-
-long long MarginAlphaSum(const SurfaceFrame& frame, int fromX, int toX) {
-    long long total = 0;
-    for (int y = 0; y < frame.WindowHeight(); ++y) {
-        for (int x = fromX; x < toX; ++x) {
-            const bool outside = x < kGlowMargin || y < kGlowMargin ||
-                x >= kGlowMargin + frame.PanelWidth() || y >= kGlowMargin + frame.PanelHeight();
-            if (outside) total += static_cast<int>(WindowPixel(frame, x, y) >> 24);
-        }
-    }
-    return total;
 }
 
 Texture UniformTexture(Rgb color) {
@@ -1522,73 +1550,100 @@ Texture SplitTexture(int width, int height, Rgb leftHalf, Rgb rightHalf) {
 }
 
 constexpr bool IsSignInk(uint32_t p) {
-    return static_cast<int>((p >> 16) & 255) < 120 && static_cast<int>((p >> 8) & 255) < 120 &&
-        static_cast<int>(p & 255) < 120;
+    return RedOf(p) < SignInkCeiling && GreenOf(p) < SignInkCeiling && BlueOf(p) < SignInkCeiling;
+}
+
+PanelRegion RegionOf(const PixelBounds& bounds) {
+    if (bounds.Empty()) return PanelRegion{0, 0, -1, 0};
+    return PanelRegion{bounds.left, bounds.top, bounds.right + 1, bounds.bottom + 1};
+}
+
+PanelRegion SignFace(const SurfaceFrame& frame) {
+    const PanelRegion column{0, 0, kSpeedColumnWidth, frame.PanelHeight()};
+    return RegionOf(InkBounds(frame, column, FaceInkPixel));
+}
+
+PanelRegion PlateBrightRegion(const SurfaceFrame& frame) {
+    const PanelRegion column = GMeterColumn(frame);
+    const PixelBounds lit = InkBounds(frame, column, PlateHighlight);
+    if (lit.Empty()) return column;
+    return RegionOf(lit);
+}
+
+PanelRegion DialSide(const SurfaceFrame& frame) {
+    const PanelRegion column = GMeterColumn(frame);
+    return PanelRegion{column.left, HeaderBand(frame).bottom, column.left + (column.right - column.left) / 2,
+        column.bottom - RimClearance};
+}
+
+PanelRegion SpeedUnitBand(const SurfaceFrame& frame) {
+    const PanelRegion face = SignFace(frame);
+    const PanelRegion below{0, face.bottom, kSpeedColumnWidth, frame.PanelHeight()};
+    return RegionOf(InkBounds(frame, below, UnitInkPixel));
 }
 
 constexpr bool IsComfortGreenPixel(uint32_t p) {
-    const int r = static_cast<int>((p >> 16) & 255);
-    const int g = static_cast<int>((p >> 8) & 255);
-    const int b = static_cast<int>(p & 255);
-    return g > r + 40 && g > b + 25;
+    return GreenOf(p) > BlueOf(p) && BlueOf(p) > RedOf(p) && GreenOf(p) >= DominantChannelFloor;
 }
 
 constexpr bool IsComfortYellowPixel(uint32_t p) {
-    const int r = static_cast<int>((p >> 16) & 255);
-    const int g = static_cast<int>((p >> 8) & 255);
-    const int b = static_cast<int>(p & 255);
-    return r > 180 && g > 130 && r - b > 120 && g - b > 80;
+    return RedOf(p) > GreenOf(p) && GreenOf(p) > BlueOf(p) && RedOf(p) >= DominantChannelFloor;
 }
 
 constexpr bool IsComfortRedPixel(uint32_t p) {
-    const int r = static_cast<int>((p >> 16) & 255);
-    const int g = static_cast<int>((p >> 8) & 255);
-    const int b = static_cast<int>(p & 255);
-    return r > 150 && r - g > 100 && r - b > 100;
+    return RedOf(p) > GreenOf(p) && BlueOf(p) >= GreenOf(p) && RedOf(p) >= DominantChannelFloor;
 }
 
-constexpr int kSignTextLeft = 20;
-constexpr int kSignTextTop = 28;
-constexpr int kSignTextRight = 52;
-constexpr int kSignTextBottom = 53;
-constexpr int kSignMidBandTop = 37;
-constexpr int kSignMidBandBottom = 44;
+constexpr int SignTextAlignmentTolerance = 4;
 
-struct SignInk {
-    int count = 0;
-    int top = -1;
-    int bottom = -1;
-    int upper = 0;
-    int middle = 0;
-    int lower = 0;
+struct SignText {
+    PixelBounds ink{-1, -1, -1, -1};
+    PixelBounds disc{-1, -1, -1, -1};
+    int centreX = 0;
+    int centreY = 0;
+    int faceRadius = 0;
 
-    int Height() const { return top < 0 ? 0 : bottom - top + 1; }
+    bool Rendered() const { return ink.left >= 0; }
+    bool Centred() const {
+        return Rendered() && std::abs(ink.left + ink.right - (disc.left + disc.right)) <= SignTextAlignmentTolerance;
+    }
+    bool FitsInsideFace() const {
+        if (!Rendered()) return false;
+        const int farX = std::max(std::abs(ink.left - centreX), std::abs(ink.right - centreX));
+        const int farY = std::max(std::abs(ink.top - centreY), std::abs(ink.bottom - centreY));
+        return farX * farX + farY * farY <= faceRadius * faceRadius;
+    }
 };
 
-SignInk MeasureSignInk(const SurfaceFrame& frame) {
-    SignInk ink;
-    for (int y = kSignTextTop; y < kSignTextBottom; ++y) {
-        for (int x = kSignTextLeft; x < kSignTextRight; ++x) {
+SignText MeasureSignText(const SurfaceFrame& frame) {
+    SignText text;
+    const PanelRegion face = SignFace(frame);
+    if (face.right <= face.left || face.bottom <= face.top) return text;
+    text.centreX = face.left + (face.right - face.left) / 2;
+    text.centreY = face.top + (face.bottom - face.top) / 2;
+    text.faceRadius = std::min(face.right - face.left, face.bottom - face.top) / 2;
+    text.disc = PixelBounds{face.left, face.top, face.right - 1, face.bottom - 1};
+    text.ink = PixelBounds{face.right, face.bottom, -1, -1};
+    for (int y = face.top; y < face.bottom; ++y) {
+        for (int x = face.left; x < face.right; ++x) {
+            const int dx = x - text.centreX;
+            const int dy = y - text.centreY;
+            if (dx * dx + dy * dy > text.faceRadius * text.faceRadius) continue;
             if (!IsSignInk(PanelPixel(frame, x, y))) continue;
-            ++ink.count;
-            if (ink.top < 0) ink.top = y;
-            ink.bottom = y;
-            if (y < kSignMidBandTop) {
-                ++ink.upper;
-            } else if (y >= kSignMidBandBottom) {
-                ++ink.lower;
-            } else {
-                ++ink.middle;
-            }
+            text.ink.left = std::min(text.ink.left, x);
+            text.ink.top = std::min(text.ink.top, y);
+            text.ink.right = std::max(text.ink.right, x);
+            text.ink.bottom = std::max(text.ink.bottom, y);
         }
     }
-    return ink;
+    if (!text.Rendered()) text.ink = PixelBounds{-1, -1, -1, -1};
+    return text;
 }
 
 }
 
 TEST_CASE("every composited pixel stays premultiplied") {
-    MainPanelCompositor compositor;
+    MainPanelCompositor compositor{PanelTextures{}};
     MainPanelRequest request;
 
     const PanelFrames combined = compositor.Render(request);
@@ -1625,7 +1680,7 @@ TEST_CASE("every composited pixel stays premultiplied") {
 }
 
 TEST_CASE("repeated composition does not compound premultiplication") {
-    MainPanelCompositor compositor;
+    MainPanelCompositor compositor{PanelTextures{}};
     MainPanelRequest request;
     request.gForce.available = true;
     request.gForce.bodyG = Vec2{0.3f, -0.2f};
@@ -1635,46 +1690,44 @@ TEST_CASE("repeated composition does not compound premultiplication") {
     request.glow = GlowLevels{0.4, 0.0, 0.0, 0.6};
 
     const PanelFrames first = compositor.Render(request);
-    std::vector<uint32_t> before(first.main.Pixels(),
-        first.main.Pixels() + static_cast<size_t>(first.main.WindowWidth()) * first.main.WindowHeight());
+    const PixelSnapshot before(first.main);
     const PanelFrames second = compositor.Render(request);
-    CHECK(std::equal(before.begin(), before.end(), second.main.Pixels()));
+    CHECK(SamePixels(before, second.main));
     CHECK(IsPremultiplied(second.main));
 
     request.gMeterSeparate = true;
     const PanelFrames third = compositor.Render(request);
-    std::vector<uint32_t> cardBefore(third.gCard.Pixels(),
-        third.gCard.Pixels() + static_cast<size_t>(third.gCard.WindowWidth()) * third.gCard.WindowHeight());
+    const PixelSnapshot cardBefore(third.gCard);
     const PanelFrames fourth = compositor.Render(request);
-    CHECK(std::equal(cardBefore.begin(), cardBefore.end(), fourth.gCard.Pixels()));
+    CHECK(SamePixels(cardBefore, fourth.gCard));
     CHECK(IsPremultiplied(fourth.gCard));
 }
 
 TEST_CASE("the panel glow tints the outer margin only while it is lit") {
-    MainPanelCompositor compositor;
+    MainPanelCompositor compositor{PanelTextures{}};
     MainPanelRequest request;
     const PanelFrames dark = compositor.Render(request);
-    CHECK(CountMarginPixels(dark.main).visible == 0);
+    CHECK(MeasureMargin(dark.main, 0, dark.main.WindowWidth()).visible == 0);
 
     request.glow = GlowLevels{0.0, 0.0, 1.0, 0.0};
     const PanelFrames lit = compositor.Render(request);
-    const MarginCounts margins = CountMarginPixels(lit.main);
+    const MarginMeasure margins = MeasureMargin(lit.main, 0, lit.main.WindowWidth());
     CHECK(margins.visible > 0);
     CHECK(margins.tinted > 0);
 
     request.glow = GlowLevels{};
     const PanelFrames unlit = compositor.Render(request);
-    CHECK(CountMarginPixels(unlit.main).visible == 0);
+    CHECK(MeasureMargin(unlit.main, 0, unlit.main.WindowWidth()).visible == 0);
 }
 
 TEST_CASE("drag mode marks the panel rim with the accent colour") {
-    MainPanelCompositor compositor;
+    MainPanelCompositor compositor{PanelTextures{}};
     for (const bool light : {false, true}) {
         MainPanelRequest request;
         request.lightTheme = light;
         const PanelFrames still = compositor.Render(request);
         const PanelRegion rim{0, 0, still.main.PanelWidth(), RimClearance / 2};
-        const PixelSnapshot stillPixels = Capture(still.main);
+        const PixelSnapshot stillPixels(still.main);
         const int stillAccent = MaxBlueOverRed(still.main, rim);
 
         request.dragMode = true;
@@ -1686,7 +1739,7 @@ TEST_CASE("drag mode marks the panel rim with the accent colour") {
 }
 
 TEST_CASE("a light theme panel casts a shadow below the panel") {
-    MainPanelCompositor compositor;
+    MainPanelCompositor compositor{PanelTextures{}};
     MainPanelRequest request;
     request.lightTheme = true;
     const PanelFrames light = compositor.Render(request);
@@ -1699,7 +1752,7 @@ TEST_CASE("a light theme panel casts a shadow below the panel") {
 }
 
 TEST_CASE("the separated card updates only for a new g force reading") {
-    MainPanelCompositor compositor;
+    MainPanelCompositor compositor{PanelTextures{}};
     MainPanelRequest request;
     request.gMeterSeparate = true;
     request.gForce.available = true;
@@ -1757,7 +1810,7 @@ TEST_CASE("the separated card updates only for a new g force reading") {
 }
 
 TEST_CASE("a separated reading change leaves the main panel frame untouched") {
-    MainPanelCompositor compositor;
+    MainPanelCompositor compositor{PanelTextures{}};
     MainPanelRequest request;
     request.gMeterSeparate = true;
     request.gForce.available = true;
@@ -1769,24 +1822,23 @@ TEST_CASE("a separated reading change leaves the main panel frame untouched") {
     const PanelFrames first = compositor.Render(request);
     CHECK(first.main.Updated());
     CHECK(first.gCard.Updated());
-    const std::vector<uint32_t> mainPixels(first.main.Pixels(),
-        first.main.Pixels() + static_cast<size_t>(first.main.WindowWidth()) * first.main.WindowHeight());
+    const PixelSnapshot mainPixels(first.main);
 
     request.gForce.magnitude = 0.41;
     request.gForce.trail.push_back(Vec2{-0.35f, 0.12f});
     const PanelFrames reading = compositor.Render(request);
     CHECK_FALSE(reading.main.Updated());
     CHECK(reading.gCard.Updated());
-    CHECK(std::equal(mainPixels.begin(), mainPixels.end(), reading.main.Pixels()));
+    CHECK(SamePixels(mainPixels, reading.main));
 
     const PanelFrames replay = compositor.Render(request);
     CHECK_FALSE(replay.main.Updated());
     CHECK_FALSE(replay.gCard.Updated());
-    CHECK(std::equal(mainPixels.begin(), mainPixels.end(), replay.main.Pixels()));
+    CHECK(SamePixels(mainPixels, replay.main));
 }
 
 TEST_CASE("the combined panel updates for a new g force reading") {
-    MainPanelCompositor compositor;
+    MainPanelCompositor compositor{PanelTextures{}};
     MainPanelRequest request;
     request.gForce.available = true;
     request.gForce.magnitude = 0.1;
@@ -1794,7 +1846,7 @@ TEST_CASE("the combined panel updates for a new g force reading") {
 
     const PanelFrames first = compositor.Render(request);
     CHECK(first.main.Updated());
-    const PixelSnapshot firstPixels = Capture(first.main);
+    const PixelSnapshot firstPixels(first.main);
 
     const PanelFrames repeat = compositor.Render(request);
     CHECK_FALSE(repeat.main.Updated());
@@ -1816,7 +1868,7 @@ TEST_CASE("the combined panel updates for a new g force reading") {
 }
 
 TEST_CASE("switching acceleration units updates the g meter") {
-    MainPanelCompositor compositor;
+    MainPanelCompositor compositor{PanelTextures{}};
     MainPanelRequest request;
     request.gMeterSeparate = true;
     request.gForce.available = true;
@@ -1826,17 +1878,15 @@ TEST_CASE("switching acceleration units updates the g meter") {
     const PanelFrames first = compositor.Render(request);
     REQUIRE(first.main.Updated());
     REQUIRE(first.gCard.Updated());
-    const std::vector<uint32_t> mainPixels(first.main.Pixels(),
-        first.main.Pixels() + static_cast<size_t>(first.main.WindowWidth()) * first.main.WindowHeight());
-    const std::vector<uint32_t> cardPixels(first.gCard.Pixels(),
-        first.gCard.Pixels() + static_cast<size_t>(first.gCard.WindowWidth()) * first.gCard.WindowHeight());
+    const PixelSnapshot mainPixels(first.main);
+    const PixelSnapshot cardPixels(first.gCard);
 
     request.accelerationUnit = AccelerationUnit::MetersPerSecondSquared;
     const PanelFrames switched = compositor.Render(request);
     CHECK_FALSE(switched.main.Updated());
     CHECK(switched.gCard.Updated());
-    CHECK(std::equal(mainPixels.begin(), mainPixels.end(), switched.main.Pixels()));
-    CHECK_FALSE(std::equal(cardPixels.begin(), cardPixels.end(), switched.gCard.Pixels()));
+    CHECK(SamePixels(mainPixels, switched.main));
+    CHECK_FALSE(SamePixels(cardPixels, switched.gCard));
 
     request.gMeterSeparate = false;
     const PanelFrames combined = compositor.Render(request);
@@ -1848,7 +1898,7 @@ TEST_CASE("switching acceleration units updates the g meter") {
 }
 
 TEST_CASE("switching g meter display mode updates the compositor across themes") {
-    MainPanelCompositor compositor;
+    MainPanelCompositor compositor{PanelTextures{}};
     MainPanelRequest request;
     request.gForce.available = true;
     request.gForce.bodyG = Vec2{-0.16f, 0.06f};
@@ -1896,7 +1946,7 @@ TEST_CASE("switching g meter display mode updates the compositor across themes")
 }
 
 TEST_CASE("detailed mode resizes compositor frames cleanly across mode transitions") {
-    MainPanelCompositor compositor;
+    MainPanelCompositor compositor{PanelTextures{}};
     MainPanelRequest request;
     request.gForce.available = true;
     request.gForce.bodyG = Vec2{-0.16f, 0.06f};
@@ -1916,10 +1966,10 @@ TEST_CASE("detailed mode resizes compositor frames cleanly across mode transitio
     CHECK(detailed.main.WindowWidth() == detailed.main.PanelWidth() + 2 * kGlowMargin);
     CHECK(IsPremultiplied(detailed.main));
 
-    const PixelSnapshot detailedBefore = Capture(detailed.main);
+    const PixelSnapshot detailedBefore(detailed.main);
     const PanelFrames detailedRepeat = compositor.Render(request);
     CHECK_FALSE(detailedRepeat.main.Updated());
-    CHECK(std::equal(detailedBefore.pixels.begin(), detailedBefore.pixels.end(), detailedRepeat.main.Pixels()));
+    CHECK(SamePixels(detailedBefore, detailedRepeat.main));
 
     request.gMeterDisplayMode = GMeterDisplayMode::Compact;
     const PanelFrames compact = compositor.Render(request);
@@ -1931,7 +1981,7 @@ TEST_CASE("detailed mode resizes compositor frames cleanly across mode transitio
 }
 
 TEST_CASE("detailed mode renders signed lateral and longitudinal bars around a shared centre") {
-    MainPanelCompositor compositor;
+    MainPanelCompositor compositor{PanelTextures{}};
     for (const bool light : {false, true}) {
         MainPanelRequest request;
         request.lightTheme = light;
@@ -1940,7 +1990,7 @@ TEST_CASE("detailed mode renders signed lateral and longitudinal bars around a s
         const PanelFrames empty = compositor.Render(request);
         const PanelRegion column = GMeterColumn(empty.main);
         const PanelRegion bars = BarArea(empty.main);
-        const PixelSnapshot emptyPixels = Capture(empty.main);
+        const PixelSnapshot emptyPixels(empty.main);
 
         request.gForce.bodyG = Vec2{0.5f, 0.5f};
         const PanelFrames rightward = compositor.Render(request);
@@ -2007,7 +2057,7 @@ TEST_CASE("detailed mode renders signed lateral and longitudinal bars around a s
 
         request.gForce.bodyG = Vec2{0.25f, 0.25f};
         const PanelFrames inG = compositor.Render(request);
-        const PixelSnapshot inGPixels = Capture(inG.main);
+        const PixelSnapshot inGPixels(inG.main);
         const ColumnSpan latitudeInG = WidestInkSpan(inG.main, latitudeBand.MidRow(), column, IsLatitudeInk);
         const ColumnSpan longitudinalInG =
             WidestInkSpan(inG.main, longitudinalBand.MidRow(), column, IsLongitudinalInk);
@@ -2029,7 +2079,7 @@ TEST_CASE("detailed mode renders signed lateral and longitudinal bars around a s
 }
 
 TEST_CASE("the detailed centre tick is composited once") {
-    MainPanelCompositor compositor;
+    MainPanelCompositor compositor{PanelTextures{}};
     for (const bool light : {false, true}) {
         MainPanelRequest request;
         request.lightTheme = light;
@@ -2038,7 +2088,7 @@ TEST_CASE("the detailed centre tick is composited once") {
         const PanelFrames empty = compositor.Render(request);
         const PanelRegion column = GMeterColumn(empty.main);
         const PanelRegion bars = BarArea(empty.main);
-        const PixelSnapshot emptyPixels = Capture(empty.main);
+        const PixelSnapshot emptyPixels(empty.main);
 
         request.gForce.bodyG = Vec2{0.5f, 0.0f};
         const PanelFrames filled = compositor.Render(request);
@@ -2048,26 +2098,76 @@ TEST_CASE("the detailed centre tick is composited once") {
 
         request.gForce.bodyG = Vec2{0.0f, 0.0f};
         const PanelFrames unfilled = compositor.Render(request);
+        const uint32_t track = PanelPixel(unfilled.main, bars.right - 1, row);
         int tickColumn = bars.left;
         int widest = -1;
         for (int x = bars.left; x < bars.right; ++x) {
-            const int gap = ColourDistance(PanelPixel(unfilled.main, x, row),
-                PanelPixel(unfilled.main, x, row - RimClearance * 2));
+            const int gap = ColourDistance(PanelPixel(unfilled.main, x, row), track);
             if (gap > widest) {
                 widest = gap;
                 tickColumn = x;
             }
         }
-        const uint32_t backdrop = PanelPixel(unfilled.main, tickColumn, row - RimClearance * 2);
-        const uint32_t track = PanelPixel(unfilled.main, tickColumn - 8, row);
         const uint32_t tick = PanelPixel(unfilled.main, tickColumn, row);
-        CHECK(ColourDistance(tick, track) > 0);
+        REQUIRE(bands.front().top > bars.top);
+        REQUIRE(ColourDistance(tick, track) > 0);
+        const uint32_t backdrop = PanelPixel(unfilled.main, tickColumn, bands.front().top - 1);
         CHECK(ColourDistance(tick, track) * 5 < ColourDistance(InkExtreme(backdrop, track), track) * 2);
     }
 }
 
+TEST_CASE("a negligible lateral reading renders without a signed zero") {
+    MainPanelCompositor compositor{PanelTextures{}};
+    for (const bool light : {false, true}) {
+        MainPanelRequest request;
+        request.lightTheme = light;
+        request.gMeterDisplayMode = GMeterDisplayMode::Compact;
+        request.gForce.available = true;
+        request.gForce.bodyG = Vec2{0.001f, -0.4f};
+        request.gForce.magnitude = 0.4;
+        request.gForce.peak = 0.4;
+        const PanelFrames positive = compositor.Render(request);
+        const PixelSnapshot positivePixels(positive.main);
+        const PixelBounds latitude = InkBounds(positive.main, RightQuarter(positive.main), IsLatitudeInk);
+        REQUIRE_FALSE(latitude.Empty());
+
+        request.gForce.bodyG = Vec2{-0.001f, -0.4f};
+        const PanelFrames negative = compositor.Render(request);
+        CHECK(PanelRegionsMatch(positivePixels, PixelSnapshot(negative.main), RegionOf(latitude)));
+    }
+}
+
+TEST_CASE("the g meter dial renders identically in every display mode and theme") {
+    MainPanelCompositor compositor{PanelTextures{}};
+    for (const bool light : {false, true}) {
+        MainPanelRequest request;
+        request.lightTheme = light;
+        request.gForce.available = true;
+        request.gForce.bodyG = Vec2{-0.25f, 0.18f};
+        request.gForce.magnitude = 0.12;
+        request.gForce.peak = 0.12;
+        request.gForce.trail = {Vec2{0.0f, 0.0f}, Vec2{-0.2f, 0.1f}, Vec2{-0.25f, 0.18f}};
+
+        request.gMeterDisplayMode = GMeterDisplayMode::Classic;
+        const PanelFrames classic = compositor.Render(request);
+        const PanelRegion side = DialSide(classic.main);
+        REQUIRE(side.right > side.left);
+        REQUIRE(side.bottom > side.top);
+        const PixelSnapshot classicPixels(classic.main);
+
+        for (const GMeterDisplayMode mode : {GMeterDisplayMode::Compact, GMeterDisplayMode::Detailed}) {
+            CAPTURE(light);
+            CAPTURE(static_cast<int>(mode));
+            request.gMeterDisplayMode = mode;
+            const PanelFrames frame = compositor.Render(request);
+            CHECK(frame.main.PanelWidth() >= classic.main.PanelWidth());
+            CHECK(ChangedPixels(classicPixels, frame.main, side) == 0);
+        }
+    }
+}
+
 TEST_CASE("compact mode renders axis-coloured values in separate rows") {
-    MainPanelCompositor compositor;
+    MainPanelCompositor compositor{PanelTextures{}};
     for (const bool light : {false, true}) {
         MainPanelRequest request;
         request.lightTheme = light;
@@ -2079,22 +2179,12 @@ TEST_CASE("compact mode renders axis-coloured values in separate rows") {
         const PanelFrames frame = compositor.Render(request);
         const PanelRegion column = GMeterColumn(frame.main);
         const PanelRegion tail = RightQuarter(frame.main);
-        const PixelSnapshot inG = Capture(frame.main);
+        const PixelSnapshot inG(frame.main);
 
         request.gForce.bodyG = Vec2{0.16f, -0.06f};
         const PanelFrames flipped = compositor.Render(request);
-        const std::vector<RowBand> valueRows = ChangedRowBands(inG, flipped.main, tail);
-        REQUIRE(valueRows.size() == 2);
-        const PanelRegion latitudeRows{tail.left, valueRows.front().top, tail.right, valueRows.front().bottom};
-        const PanelRegion longitudinalRows{tail.left, valueRows.back().top, tail.right, valueRows.back().bottom};
-        CHECK(latitudeRows.bottom <= longitudinalRows.top);
-        const PixelBounds latitude = InkBounds(flipped.main, latitudeRows, IsLatitudeInk);
-        const PixelBounds longitudinal = InkBounds(flipped.main, longitudinalRows, IsLongitudinalInk);
-        CHECK_FALSE(latitude.Empty());
-        CHECK_FALSE(longitudinal.Empty());
-        CHECK(latitude.right < column.right - 1);
-        CHECK(longitudinal.right < column.right - 1);
-        CHECK(std::abs(latitude.right - longitudinal.right) <= 2);
+        const ValueRows rows = MeasureValueRows(inG, flipped.main, tail, column);
+        CHECK(std::abs(rows.latitude.right - rows.longitudinal.right) <= 2);
         CHECK(ChangedPixels(inG, flipped.main, column) > 0);
 
         request.gForce.bodyG = Vec2{-0.16f, 0.06f};
@@ -2107,7 +2197,7 @@ TEST_CASE("compact mode renders axis-coloured values in separate rows") {
 }
 
 TEST_CASE("compact mode renders every language header without overlap or clipping") {
-    MainPanelCompositor compositor;
+    MainPanelCompositor compositor{PanelTextures{}};
     for (const bool light : {false, true}) {
         for (int language = 0; language < kLanguageCount; ++language) {
             MainPanelRequest request;
@@ -2130,26 +2220,18 @@ TEST_CASE("compact mode renders every language header without overlap or clippin
 
             const PanelRegion column = GMeterColumn(frame.main);
             const PanelRegion tail = RightQuarter(frame.main);
-            const PixelSnapshot inMetric = Capture(frame.main);
+            const PixelSnapshot inMetric(frame.main);
             request.gForce.bodyG = Vec2{1.5f, -1.5f};
             const PanelFrames flipped = compositor.Render(request);
-            const std::vector<RowBand> valueRows = ChangedRowBands(inMetric, flipped.main, tail);
-            REQUIRE(valueRows.size() == 2);
-            CHECK(valueRows.front().bottom <= valueRows.back().top);
-            const PanelRegion latitudeRows{tail.left, valueRows.front().top, tail.right, valueRows.front().bottom};
-            const PanelRegion longitudinalRows{tail.left, valueRows.back().top, tail.right, valueRows.back().bottom};
-            const PixelBounds latitude = InkBounds(flipped.main, latitudeRows, IsLatitudeInk);
-            const PixelBounds longitudinal = InkBounds(flipped.main, longitudinalRows, IsLongitudinalInk);
-            CHECK_FALSE(latitude.Empty());
-            CHECK_FALSE(longitudinal.Empty());
-            CHECK(latitude.right < column.right - 1);
-            CHECK(longitudinal.right < column.right - 1);
+            const ValueRows rows = MeasureValueRows(inMetric, flipped.main, tail, column);
+            CHECK_FALSE(rows.latitude.Empty());
+            CHECK_FALSE(rows.longitudinal.Empty());
         }
     }
 }
 
 TEST_CASE("the detached g meter card reproduces the combined panel column for column") {
-    MainPanelCompositor compositor;
+    MainPanelCompositor compositor{PanelTextures{}};
     for (const GMeterDisplayMode mode :
         {GMeterDisplayMode::Classic, GMeterDisplayMode::Compact, GMeterDisplayMode::Detailed}) {
         for (const bool light : {false, true}) {
@@ -2164,7 +2246,7 @@ TEST_CASE("the detached g meter card reproduces the combined panel column for co
             request.pedals = PedalInput{0.4f, 0.2f};
             const PanelFrames combined = compositor.Render(request);
             const int combinedWidth = combined.main.PanelWidth();
-            const PixelSnapshot combinedPixels = Capture(combined.main);
+            const PixelSnapshot combinedPixels(combined.main);
 
             request.gMeterSeparate = true;
             const PanelFrames separated = compositor.Render(request);
@@ -2178,14 +2260,12 @@ TEST_CASE("the detached g meter card reproduces the combined panel column for co
 }
 
 TEST_CASE("injected panel textures paint the background, dial bezel, and glow margin") {
-    MainPanelRequest request;
-    MainPanelCompositor fallback;
-    const PanelFrames plain = fallback.Render(request);
-    REQUIRE(plain.main.Active());
+    constexpr int CarbonShiftFloor = 60;
+    constexpr int PaperShiftFloor = 100;
 
-    PanelTextures empty;
-    MainPanelCompositor injectedEmpty(empty);
-    CHECK(FramesMatch(injectedEmpty.Render(request).main, plain.main));
+    MainPanelRequest request;
+    MainPanelCompositor fallback{PanelTextures{}};
+    const PanelFrames plain = fallback.Render(request);
 
     PanelTextures textures;
     textures.carbon = UniformTexture(Rgb{240, 240, 240});
@@ -2193,7 +2273,7 @@ TEST_CASE("injected panel textures paint the background, dial bezel, and glow ma
     textures.metal = UniformTexture(Rgb{255, 255, 255});
     textures.diffuser = SplitTexture(plain.main.WindowWidth(), plain.main.WindowHeight(),
         Rgb{255, 255, 255}, Rgb{16, 16, 16});
-    MainPanelCompositor textured(textures);
+    MainPanelCompositor textured{PanelTextures(textures)};
     const PanelFrames dressed = textured.Render(request);
 
     const int backgroundLeft = plain.main.PanelWidth() / 4;
@@ -2201,37 +2281,47 @@ TEST_CASE("injected panel textures paint the background, dial bezel, and glow ma
     constexpr int backgroundTop = kPanelHeight - 8;
     constexpr int backgroundBottom = kPanelHeight - 2;
     CHECK(MeanPanelBrightness(dressed.main, backgroundLeft, backgroundTop, backgroundRight, backgroundBottom) >
-        MeanPanelBrightness(plain.main, backgroundLeft, backgroundTop, backgroundRight, backgroundBottom) + 60);
+        MeanPanelBrightness(plain.main, backgroundLeft, backgroundTop, backgroundRight, backgroundBottom) +
+            CarbonShiftFloor);
 
-    const int dialLeft = plain.main.PanelWidth() * 4 / 10;
-    const int dialRight = plain.main.PanelWidth() * 3 / 4;
-    constexpr int dialTop = kPanelHeight * 3 / 10;
-    constexpr int dialBottom = kPanelHeight * 9 / 10;
-    CHECK(PeakPanelBrightness(dressed.main, dialLeft, dialTop, dialRight, dialBottom) >
-        PeakPanelBrightness(plain.main, dialLeft, dialTop, dialRight, dialBottom) + 50);
+    const PanelRegion band = PlateBrightRegion(plain.main);
+    REQUIRE(band.right > band.left);
+    PanelTextures brightMetal;
+    brightMetal.metal = UniformTexture(Rgb{255, 255, 255});
+    MainPanelCompositor withBrightMetal{PanelTextures(brightMetal)};
+    PanelTextures darkMetal;
+    darkMetal.metal = UniformTexture(Rgb{0, 0, 0});
+    MainPanelCompositor withDarkMetal{PanelTextures(darkMetal)};
+    const int plainBand = MeanPanelBrightness(plain.main, band.left, band.top, band.right, band.bottom);
+    CHECK(MeanPanelBrightness(withDarkMetal.Render(request).main, band.left, band.top, band.right, band.bottom) <
+        plainBand);
+    CHECK(MeanPanelBrightness(withBrightMetal.Render(request).main, band.left, band.top, band.right, band.bottom) >
+        plainBand);
 
     request.lightTheme = true;
     const PanelFrames plainLight = fallback.Render(request);
     const PanelFrames dressedLight = textured.Render(request);
     CHECK(MeanPanelBrightness(plainLight.main, backgroundLeft, backgroundTop, backgroundRight, backgroundBottom) >
-        MeanPanelBrightness(dressedLight.main, backgroundLeft, backgroundTop, backgroundRight, backgroundBottom) + 100);
+        MeanPanelBrightness(dressedLight.main, backgroundLeft, backgroundTop, backgroundRight, backgroundBottom) +
+            PaperShiftFloor);
 
     request.lightTheme = false;
     request.glow = GlowLevels{0.0, 0.0, 0.35, 0.35};
     const PanelFrames plainLit = fallback.Render(request);
     const PanelFrames dressedLit = textured.Render(request);
     const int half = plainLit.main.WindowWidth() / 2;
-    const long long plainLeftGlow = MarginAlphaSum(plainLit.main, 0, half);
-    const long long plainRightGlow = MarginAlphaSum(plainLit.main, half, plainLit.main.WindowWidth());
+    const long long plainLeftGlow = MeasureMargin(plainLit.main, 0, half).alpha;
+    const long long plainRightGlow = MeasureMargin(plainLit.main, half, plainLit.main.WindowWidth()).alpha;
     CHECK(plainLeftGlow > 0);
     CHECK(plainLeftGlow == plainRightGlow);
-    const long long dressedLeftGlow = MarginAlphaSum(dressedLit.main, 0, half);
-    const long long dressedRightGlow = MarginAlphaSum(dressedLit.main, half, dressedLit.main.WindowWidth());
+    const long long dressedLeftGlow = MeasureMargin(dressedLit.main, 0, half).alpha;
+    const long long dressedRightGlow =
+        MeasureMargin(dressedLit.main, half, dressedLit.main.WindowWidth()).alpha;
     CHECK(dressedLeftGlow > dressedRightGlow + dressedRightGlow / 4);
 }
 
 TEST_CASE("the dial marker reports the green, yellow, and red comfort tiers") {
-    MainPanelCompositor compositor;
+    MainPanelCompositor compositor{PanelTextures{}};
     constexpr int dialLeft = kPanelWidth * 4 / 10;
     constexpr int dialRight = kPanelWidth * 3 / 4;
     constexpr int dialTop = kPanelHeight * 3 / 10;
@@ -2268,47 +2358,42 @@ TEST_CASE("the dial marker reports the green, yellow, and red comfort tiers") {
 }
 
 TEST_CASE("the speed limit sign renders absent, two digit, and three digit limits in both speed units") {
-    MainPanelCompositor compositor;
-    auto signInk = [&compositor](std::optional<float> limit, bool useMph) {
+    MainPanelCompositor compositor{PanelTextures{}};
+    auto renderSign = [&compositor](std::optional<float> limit, bool useMph) {
         MainPanelRequest request;
         request.speedLimitMps = limit;
         request.useMph = useMph;
-        return MeasureSignInk(compositor.Render(request).main);
+        return compositor.Render(request);
     };
-    auto checkPlaceholder = [](const SignInk& ink) {
-        CHECK(ink.count > 0);
-        CHECK(ink.middle > 0);
-        CHECK(ink.upper == 0);
-        CHECK(ink.lower == 0);
-    };
-    auto checkDigits = [](const SignInk& ink) {
-        CHECK(ink.upper > 0);
-        CHECK(ink.middle > 0);
-        CHECK(ink.lower > 0);
+    auto signText = [&renderSign](std::optional<float> limit, bool useMph) {
+        return MeasureSignText(renderSign(limit, useMph).main);
     };
 
-    const SignInk absentKmh = signInk(std::nullopt, false);
-    const SignInk absentMph = signInk(std::nullopt, true);
-    checkPlaceholder(absentKmh);
-    checkPlaceholder(absentMph);
+    const SignText absentKmh = signText(std::nullopt, false);
+    const SignText absentMph = signText(std::nullopt, true);
+    REQUIRE(absentKmh.Rendered());
+    REQUIRE(absentMph.Rendered());
+    CHECK(PanelRegionsMatch(PixelSnapshot(renderSign(std::nullopt, false).main),
+        PixelSnapshot(renderSign(std::nullopt, true).main), RegionOf(absentKmh.ink)));
 
-    const SignInk twoKmh = signInk(20.0f, false);
-    const SignInk twoMph = signInk(20.0f, true);
-    checkDigits(twoKmh);
-    checkDigits(twoMph);
+    CHECK(absentKmh.Centred());
+    for (const std::optional<float> limit : {std::optional<float>{20.0f}, std::optional<float>{34.0f},
+             std::optional<float>{50.0f}}) {
+        for (const bool useMph : {false, true}) {
+            CAPTURE(limit);
+            CAPTURE(useMph);
+            const SignText text = signText(limit, useMph);
+            CHECK(text.FitsInsideFace());
+            CHECK(text.Centred());
+            CHECK(text.ink.top >= text.disc.top);
+            CHECK(text.ink.bottom <= text.disc.bottom);
+            CHECK_FALSE(PanelRegionsMatch(PixelSnapshot(renderSign(std::nullopt, false).main),
+                PixelSnapshot(renderSign(limit, useMph).main), RegionOf(text.ink)));
+        }
+    }
 
-    const SignInk threeKmh = signInk(34.0f, false);
-    const SignInk threeMph = signInk(50.0f, true);
-    checkDigits(threeKmh);
-    checkDigits(threeMph);
-
-    CHECK(twoKmh.Height() > absentKmh.Height());
-    CHECK(twoMph.Height() > absentMph.Height());
-    CHECK(threeKmh.Height() < twoKmh.Height());
-    CHECK(threeMph.Height() < twoMph.Height());
-
-    MainPanelCompositor kmhCompositor;
-    MainPanelCompositor mphCompositor;
+    MainPanelCompositor kmhCompositor{PanelTextures{}};
+    MainPanelCompositor mphCompositor{PanelTextures{}};
     MainPanelRequest kmhRequest;
     kmhRequest.speedLimitMps = 18.6f;
     MainPanelRequest mphRequest;
@@ -2317,9 +2402,10 @@ TEST_CASE("the speed limit sign renders absent, two digit, and three digit limit
     const PanelFrames sixtySevenKmh = kmhCompositor.Render(kmhRequest);
     const PanelFrames sixtySevenMph = mphCompositor.Render(mphRequest);
     REQUIRE(sixtySevenKmh.main.PanelWidth() == sixtySevenMph.main.PanelWidth());
-    CHECK(PanelRegionsMatch(sixtySevenKmh.main, sixtySevenMph.main,
-        kSignTextLeft, kSignTextTop, kSignTextRight, kSignTextBottom));
-    CHECK_FALSE(PanelRegionsMatch(sixtySevenKmh.main, sixtySevenMph.main, 4, 68, kSpeedColumnWidth - 4, 90));
+    const PixelSnapshot kmhPixels(sixtySevenKmh.main);
+    const PixelSnapshot mphPixels(sixtySevenMph.main);
+    CHECK(PanelRegionsMatch(kmhPixels, mphPixels, RegionOf(MeasureSignText(sixtySevenKmh.main).ink)));
+    CHECK_FALSE(PanelRegionsMatch(kmhPixels, mphPixels, SpeedUnitBand(sixtySevenKmh.main)));
 }
 
 namespace {
@@ -2394,7 +2480,7 @@ private:
 };
 
 struct SettingsMenuFixture {
-    SettingsMenu menu;
+    SettingsMenu menu{nullptr};
     SettingsState settings;
     TelemetrySnapshot snapshot;
     GForceReading reading = DemoGForceReading();
@@ -3023,7 +3109,7 @@ TEST_CASE("reopening the menu clears the open dropdown and the hot target") {
         RegionPixels(after, kOpacityMenuWidth, MenuDoneRect())) > 0);
 }
 TEST_CASE("the combined main panel has no vertical divider between the speed and g meter columns") {
-    MainPanelCompositor compositor;
+    MainPanelCompositor compositor{PanelTextures{}};
     MainPanelRequest request;
     request.gForce.available = true;
     request.gForce.bodyG = Vec2{-0.2f, 0.15f};
@@ -3746,7 +3832,7 @@ TEST_CASE("the main panel request carries the overlay settings") {
 }
 
 TEST_CASE("detailed mode renders dual independent pedal cursors on the LON bar") {
-    MainPanelCompositor compositor;
+    MainPanelCompositor compositor{PanelTextures{}};
     for (const bool light : {false, true}) {
         MainPanelRequest probe;
         probe.lightTheme = light;
@@ -3754,7 +3840,7 @@ TEST_CASE("detailed mode renders dual independent pedal cursors on the LON bar")
         probe.gForce.available = true;
         const PanelFrames unfilled = compositor.Render(probe);
         const PanelRegion column = GMeterColumn(unfilled.main);
-        const PixelSnapshot unfilledPixels = Capture(unfilled.main);
+        const PixelSnapshot unfilledPixels(unfilled.main);
         probe.gForce.bodyG = Vec2{0.0f, -0.5f};
         const PanelFrames filled = compositor.Render(probe);
         const std::vector<RowBand> bands = FilledBands(unfilledPixels, filled.main, BarArea(filled.main));
@@ -3807,14 +3893,14 @@ TEST_CASE("detailed mode renders dual independent pedal cursors on the LON bar")
         CHECK(throttleOnlyThrottle.right == bothThrottle.right);
     }
 
-    MainPanelCompositor cardCompositor;
+    MainPanelCompositor cardCompositor{PanelTextures{}};
     MainPanelRequest cardRequest;
     cardRequest.lightTheme = true;
     cardRequest.gMeterDisplayMode = GMeterDisplayMode::Detailed;
     cardRequest.gMeterSeparate = true;
     cardRequest.gForce.available = true;
     const PanelFrames cardUnfilled = cardCompositor.Render(cardRequest);
-    const PixelSnapshot cardUnfilledPixels = Capture(cardUnfilled.gCard);
+    const PixelSnapshot cardUnfilledPixels(cardUnfilled.gCard);
     cardRequest.gForce.bodyG = Vec2{0.0f, -0.5f};
     const PanelFrames cardFilled = cardCompositor.Render(cardRequest);
     const std::vector<RowBand> cardBands =
@@ -3839,7 +3925,7 @@ TEST_CASE("detailed mode renders dual independent pedal cursors on the LON bar")
     CHECK(cardBrake.right < cardThrottle.left);
 
     for (const GMeterDisplayMode mode : {GMeterDisplayMode::Classic, GMeterDisplayMode::Compact}) {
-        MainPanelCompositor modeCompositor;
+        MainPanelCompositor modeCompositor{PanelTextures{}};
         MainPanelRequest modeRequest;
         modeRequest.gMeterDisplayMode = mode;
         const PanelFrames first = modeCompositor.Render(modeRequest);

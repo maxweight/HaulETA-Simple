@@ -74,8 +74,8 @@ struct PanelTextures {
 
 class MainPanelCompositor {
 public:
-    explicit MainPanelCompositor(HINSTANCE module = nullptr);
-    explicit MainPanelCompositor(const PanelTextures& textures);
+    explicit MainPanelCompositor(HINSTANCE module);
+    explicit MainPanelCompositor(PanelTextures&& textures);
     ~MainPanelCompositor();
     MainPanelCompositor(const MainPanelCompositor&) = delete;
     MainPanelCompositor& operator=(const MainPanelCompositor&) = delete;

@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cwchar>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -93,11 +94,11 @@ constexpr Rgb Scale(Rgb c, double factor) {
         std::clamp(static_cast<int>(c.b * factor), 0, 255)};
 }
 
-constexpr double kSpeedUnitMph = 2.2369362921;
-constexpr double kSpeedUnitKmh = 3.6;
+constexpr double kMetresPerSecondToMph = 2.2369362921;
+constexpr double kMetresPerSecondToKmh = 3.6;
 
 constexpr double SpeedInUnits(double metresPerSecond, bool useMph) {
-    return metresPerSecond * (useMph ? kSpeedUnitMph : kSpeedUnitKmh);
+    return metresPerSecond * (useMph ? kMetresPerSecondToMph : kMetresPerSecondToKmh);
 }
 
 const wchar_t* SpeedUnitText(const UiText* text, bool useMph) { return useMph ? text->mph : text->kmh; }
@@ -791,7 +792,7 @@ struct MainPanelCompositor::CompositorState {
         }
     };
 
-    explicit CompositorState(const PanelTextures& panelTextures);
+    explicit CompositorState(PanelTextures&& panelTextures);
     ~CompositorState();
     CompositorState(const CompositorState&) = delete;
     CompositorState& operator=(const CompositorState&) = delete;
@@ -820,8 +821,8 @@ struct MainPanelCompositor::CompositorState {
     std::optional<bool> lastDragMode;
 };
 
-MainPanelCompositor::CompositorState::CompositorState(const PanelTextures& panelTextures)
-    : textures(panelTextures), diffuserMean(DiffuserMean(panelTextures.diffuser)) {
+MainPanelCompositor::CompositorState::CompositorState(PanelTextures&& panelTextures)
+    : textures(std::move(panelTextures)), diffuserMean(DiffuserMean(textures.diffuser)) {
     fonts.label = MakeFont(14, true);
     fonts.gForcePeak = MakeFont(16, false);
     fonts.smallLabel = MakeFont(13, true);
@@ -926,8 +927,8 @@ PanelFrames MainPanelCompositor::CompositorState::Render(const MainPanelRequest&
 MainPanelCompositor::MainPanelCompositor(HINSTANCE module)
     : state(std::make_unique<CompositorState>(LoadPanelTextures(module))) {}
 
-MainPanelCompositor::MainPanelCompositor(const PanelTextures& textures)
-    : state(std::make_unique<CompositorState>(textures)) {}
+MainPanelCompositor::MainPanelCompositor(PanelTextures&& textures)
+    : state(std::make_unique<CompositorState>(std::move(textures))) {}
 
 MainPanelCompositor::~MainPanelCompositor() = default;
 

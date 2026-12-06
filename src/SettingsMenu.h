@@ -109,7 +109,7 @@ private:
 
 class SettingsMenu {
 public:
-    explicit SettingsMenu(HINSTANCE module = nullptr);
+    explicit SettingsMenu(HINSTANCE module);
     ~SettingsMenu() { fonts.Destroy(); }
     SettingsMenu(const SettingsMenu&) = delete;
     SettingsMenu& operator=(const SettingsMenu&) = delete;
