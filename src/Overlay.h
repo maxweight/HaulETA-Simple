@@ -79,6 +79,33 @@ struct MainPanelRequest {
     bool CardShown() const;
 };
 
+MainPanelRequest BaseMainPanelRequest(const SettingsState& settings);
+
+enum class TimerCommand { Unchanged, Start, Stop };
+
+struct OverlayPlacement {
+    bool place = false;
+    bool showMain = false;
+    bool showCard = false;
+    PanelSize main;
+    PanelSize card;
+    int mainX = 0;
+    int mainY = 0;
+    int cardX = 0;
+    int cardY = 0;
+};
+
+struct OverlayActions {
+    std::optional<OverlayPlacement> placement;
+    std::optional<bool> movable;
+    bool persistPositions = false;
+    bool retitle = false;
+    bool raiseMenu = false;
+    TimerCommand glowTimer = TimerCommand::Unchanged;
+    TimerCommand gMeterTimer = TimerCommand::Unchanged;
+    std::optional<MainPanelRequest> render;
+};
+
 struct GameViewport {
     bool hasClient = false;
     bool minimized = false;
@@ -88,31 +115,15 @@ struct GameViewport {
     int height = 0;
 };
 
-enum class PersistPositions { Keep, Save };
 enum class GMeterAdvance { Skipped, Advanced, AdvancedAndShown };
 enum class GlowPresentation { RePresent, Settled };
 
-struct OverlayRefresh {
-    bool throttled = false;
-    bool showMain = false;
-    bool showCard = false;
-    bool place = false;
-    bool startGlow = false;
-    PanelSize main;
-    PanelSize card;
-    int mainX = 0;
-    int mainY = 0;
-    int cardX = 0;
-    int cardY = 0;
-};
-
 class OverlayController {
 public:
-    OverlayRefresh Refresh(const TelemetrySnapshot& snapshot, const SettingsState& settings,
+    OverlayActions Refresh(const TelemetrySnapshot& snapshot, const SettingsState& settings,
         const GameViewport& viewport, bool onFoot, long long nowMs, bool force);
-    bool Throttled(long long nowMs, bool force = false) const;
-    PersistPositions ToggleDragMode();
-    PersistPositions ShouldPersistPositions() const;
+    OverlayActions ToggleDragMode();
+    OverlayActions Shutdown();
     GMeterAdvance StepGMeter(std::optional<Vec2> acceleration, bool showGMeter, long long nowMs);
     bool StartGlow(long long nowMs, std::function<bool()> armTimer);
     GlowPresentation StepGlow(const TelemetrySnapshot& snapshot, long long nowMs);
@@ -123,6 +134,7 @@ public:
     void Reset();
 
 private:
+    bool Throttled(long long nowMs, bool force) const;
     void AdvanceMeter(std::optional<Vec2> bodyAcceleration, double wallSeconds);
     GForceReading ReadMeter() const;
     void ClearMeter();
