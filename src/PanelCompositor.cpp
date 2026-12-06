@@ -5,7 +5,43 @@
 #include <cstdint>
 #include <cstdio>
 #include <cwchar>
+#include <utility>
 #include <vector>
+
+#include "Drawing.h"
+
+namespace {
+
+struct PanelFonts {
+    HFONT label = nullptr;
+    HFONT gForcePeak = nullptr;
+    HFONT smallLabel = nullptr;
+    HFONT unit = nullptr;
+    HFONT limit = nullptr;
+    HFONT limitWide = nullptr;
+    HFONT gForceValue = nullptr;
+    HFONT compactHeader = nullptr;
+    HFONT compactHeaderNarrow = nullptr;
+    HFONT compactLabel = nullptr;
+    HFONT compactValue = nullptr;
+    HFONT detailedValue = nullptr;
+};
+
+struct GlowColumn { double level; double r, g, b; double rimR, rimG, rimB; };
+
+struct Surface {
+    int width = 0, height = 0;
+    int windowWidth = 0, windowHeight = 0;
+    std::vector<uint32_t> panel;
+    std::vector<uint8_t> mask;
+    std::vector<float> inner;
+    std::vector<float> halo;
+    std::vector<float> shadow;
+    std::vector<float> leftSide, rightSide;
+    std::vector<GlowColumn> columns;
+    bool glowActive = false;
+    Canvas frame;
+};
 
 struct PanelPaint {
     Palette palette = kDarkPalette;
@@ -22,8 +58,6 @@ struct PanelPaint {
     const Texture* diffuser = nullptr;
     double diffuserMean = 0.0;
 };
-
-namespace {
 
 constexpr double kPanelRadius = 18.0;
 
@@ -62,26 +96,38 @@ constexpr Rgb Scale(Rgb c, double factor) {
         std::clamp(static_cast<int>(c.b * factor), 0, 255)};
 }
 
+constexpr double kMetresPerSecondToMph = 2.2369362921;
+constexpr double kMetresPerSecondToKmh = 3.6;
+
+constexpr double SpeedInUnits(double metresPerSecond, bool useMph) {
+    return metresPerSecond * (useMph ? kMetresPerSecondToMph : kMetresPerSecondToKmh);
+}
+
+const wchar_t* SpeedUnitText(const UiText* text, bool useMph) { return useMph ? text->mph : text->kmh; }
+
+constexpr double AccelerationInUnits(double g, AccelerationUnit unit) {
+    return unit == AccelerationUnit::MetersPerSecondSquared ? g * kGravity : g;
+}
+
+void FormatAccelerationValue(wchar_t* buffer, std::size_t count, double g, AccelerationUnit unit) {
+    _snwprintf_s(buffer, count, _TRUNCATE, L"%.2f", AccelerationInUnits(g, unit));
+}
+
+void FormatSignedAccelerationValue(wchar_t* buffer, std::size_t count, double g, AccelerationUnit unit) {
+    const double value = AccelerationInUnits(g, unit);
+    wchar_t digits[16]{};
+    _snwprintf_s(digits, _countof(digits), _TRUNCATE, L"%.2f", std::abs(value));
+    if (wcscmp(digits, L"0.00") == 0) {
+        _snwprintf_s(buffer, count, _TRUNCATE, L"0.00");
+        return;
+    }
+    _snwprintf_s(buffer, count, _TRUNCATE, L"%c%ls", value < 0.0 ? L'-' : L'+', digits);
+}
+
 void DrawHeading(HDC dc, HFONT font, Rgb color, const wchar_t* text, RECT rect, UINT format) {
     const int previous = SetTextCharacterExtra(dc, 1);
     DrawTextIn(dc, font, Ref(color), text, rect, format | DT_END_ELLIPSIS);
     SetTextCharacterExtra(dc, previous);
-}
-
-bool FontInstalled(const wchar_t* face) {
-    LOGFONTW query{};
-    query.lfCharSet = DEFAULT_CHARSET;
-    wcsncpy_s(query.lfFaceName, face, _TRUNCATE);
-    bool found = false;
-    HDC screen = GetDC(nullptr);
-    if (!screen) return false;
-    EnumFontFamiliesExW(screen, &query,
-        [](const LOGFONTW*, const TEXTMETRICW*, DWORD, LPARAM found) -> int {
-            *reinterpret_cast<bool*>(found) = true;
-            return 0;
-        }, reinterpret_cast<LPARAM>(&found), 0);
-    ReleaseDC(nullptr, screen);
-    return found;
 }
 
 constexpr Rgb kGlowHalo{255, 166, 34};
@@ -119,6 +165,25 @@ Texture LoadTexture(HINSTANCE module, int resourceId) {
     }
     DeleteObject(bitmap);
     return texture;
+}
+
+double DiffuserMean(const Texture& texture) {
+    if (!texture.Valid()) return 0.0;
+    double total = 0.0;
+    for (const uint32_t p : texture.pixels)
+        total += static_cast<double>((p >> 16) & 255) + static_cast<double>((p >> 8) & 255) +
+            static_cast<double>(p & 255);
+    return total / (3.0 * static_cast<double>(texture.pixels.size()));
+}
+
+PanelTextures LoadPanelTextures(HINSTANCE module) {
+    PanelTextures textures;
+    if (!module) return textures;
+    textures.carbon = LoadTexture(module, kCarbonTextureId);
+    textures.metal = LoadTexture(module, kMetalGMeterTextureId);
+    textures.paper = LoadTexture(module, kPaperTextureId);
+    textures.diffuser = LoadTexture(module, kDiffuserTextureId);
+    return textures;
 }
 
 std::vector<uint32_t> BuildPanelBackground(const PanelPaint& paint, int width) {
@@ -706,88 +771,62 @@ SurfaceFrame MakeSurfaceFrame(const Surface& surface, bool active, bool updated)
 
 }
 
-uint32_t Pack(Rgb c) {
-    return (static_cast<uint32_t>(c.r) << 16) | (static_cast<uint32_t>(c.g) << 8) | static_cast<uint32_t>(c.b);
-}
-
-void BlendPixel(PixelTarget target, int x, int y, Rgb c, double alpha) {
-    if (alpha <= 0.0 || !target.pixels || x < 0 || y < 0 || x >= target.width || y >= target.height) return;
-    uint32_t& p = target.pixels[static_cast<size_t>(y) * target.width + x];
-    const Rgb under{static_cast<int>((p >> 16) & 255), static_cast<int>((p >> 8) & 255), static_cast<int>(p & 255)};
-    p = Pack(Mix(under, c, std::min(alpha, 1.0)));
-}
-
-double SdRoundRect(double px, double py, double left, double top, double right, double bottom, double radius) {
-    const double hx = (right - left) / 2.0 - radius;
-    const double hy = (bottom - top) / 2.0 - radius;
-    const double qx = std::abs(px - (left + right) / 2.0) - hx;
-    const double qy = std::abs(py - (top + bottom) / 2.0) - hy;
-    const double ox = std::max(qx, 0.0);
-    const double oy = std::max(qy, 0.0);
-    return std::sqrt(ox * ox + oy * oy) + std::min(std::max(qx, qy), 0.0) - radius;
-}
-
-double SdCircle(double px, double py, double cx, double cy, double radius) {
-    return std::hypot(px - cx, py - cy) - radius;
-}
-
-double SdSegment(double px, double py, double ax, double ay, double bx, double by, double radius) {
-    const double pax = px - ax, pay = py - ay, bax = bx - ax, bay = by - ay;
-    const double length2 = bax * bax + bay * bay;
-    const double h = length2 > 0.0 ? std::clamp((pax * bax + pay * bay) / length2, 0.0, 1.0) : 0.0;
-    return std::hypot(pax - bax * h, pay - bay * h) - radius;
-}
-
-Rgb Mix(Rgb a, Rgb b, double t) {
-    t = std::clamp(t, 0.0, 1.0);
-    return {static_cast<int>(std::lround(a.r + (static_cast<double>(b.r) - a.r) * t)),
-        static_cast<int>(std::lround(a.g + (static_cast<double>(b.g) - a.g) * t)),
-        static_cast<int>(std::lround(a.b + (static_cast<double>(b.b) - a.b) * t))};
-}
-
-COLORREF Ref(Rgb c) { return RGB(c.r, c.g, c.b); }
-
-void DrawTextIn(HDC dc, HFONT font, COLORREF color, const wchar_t* text, RECT rect, UINT format) {
-    HGDIOBJ oldFont = SelectObject(dc, font);
-    SetTextColor(dc, color);
-    DrawTextW(dc, text, -1, &rect, format | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
-    SelectObject(dc, oldFont);
-}
-
-HFONT MakeFont(int height, bool semibold) {
-    static const bool hasBahnschrift = FontInstalled(L"Bahnschrift");
-    static const bool hasBahnschriftSemiBold = FontInstalled(L"Bahnschrift SemiBold");
-    const wchar_t* face = L"Segoe UI";
-    int weight = semibold ? FW_SEMIBOLD : FW_NORMAL;
-    if (semibold && hasBahnschriftSemiBold) {
-        face = L"Bahnschrift SemiBold";
-        weight = FW_NORMAL;
-    } else if (hasBahnschrift) {
-        face = L"Bahnschrift";
-    }
-    return CreateFontW(height, 0, 0, 0, weight, FALSE, FALSE, FALSE,
-        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
-        DEFAULT_PITCH | FF_SWISS, face);
-}
-
-void PanelFrames::BlitPreview(PixelTarget target, int panelX, int panelY, const std::optional<RECT>& clip) const {
+void PanelFrames::BlitPreview(uint32_t* pixels, int width, int height, int panelX, int panelY,
+    const std::optional<RECT>& clip) const {
+    const PixelTarget target{pixels, width, height};
     BlendPremultiplied(target, main, panelX - kGlowMargin, panelY - kGlowMargin, clip);
     if (!gCard.Active()) return;
     BlendPremultiplied(target, gCard, panelX + main.PanelWidth() + kCardGap - kGlowMargin, panelY - kGlowMargin, clip);
 }
 
-MainPanelCompositor::MainPanelCompositor(HINSTANCE module) {
-    if (module) {
-        carbonTexture = LoadTexture(module, kCarbonTextureId);
-        metalTexture = LoadTexture(module, kMetalGMeterTextureId);
-        paperTexture = LoadTexture(module, kPaperTextureId);
-        diffuserTexture = LoadTexture(module, kDiffuserTextureId);
-        if (diffuserTexture.Valid()) {
-            for (const uint32_t p : diffuserTexture.pixels)
-                diffuserMean += static_cast<double>((p >> 16) & 255) + static_cast<double>((p >> 8) & 255) + static_cast<double>(p & 255);
-            diffuserMean /= 3.0 * diffuserTexture.pixels.size();
+struct MainPanelCompositor::CompositorState {
+    struct PanelBaseKey {
+        bool lightTheme;
+        bool showGMeter;
+        bool gMeterSeparate;
+        bool useMph;
+        GMeterDisplayMode gMeterDisplayMode;
+        int language;
+        std::optional<float> speedLimitMps;
+        bool operator==(const PanelBaseKey& other) const {
+            return lightTheme == other.lightTheme && showGMeter == other.showGMeter &&
+                gMeterSeparate == other.gMeterSeparate && useMph == other.useMph &&
+                gMeterDisplayMode == other.gMeterDisplayMode &&
+                language == other.language && speedLimitMps == other.speedLimitMps;
         }
-    }
+    };
+
+    explicit CompositorState(PanelTextures panelTextures);
+    ~CompositorState();
+    CompositorState(const CompositorState&) = delete;
+    CompositorState& operator=(const CompositorState&) = delete;
+    CompositorState(CompositorState&&) = delete;
+    CompositorState& operator=(CompositorState&&) = delete;
+
+    PanelFrames Render(const MainPanelRequest& request);
+    PanelPaint MakePaint(const MainPanelRequest& request, int compositeWidth) const;
+
+    Canvas canvas;
+    Surface mainSurface;
+    Surface cardSurface;
+    std::vector<uint32_t> background;
+    std::vector<uint32_t> panelBase;
+    PanelFonts fonts;
+    PanelTextures textures;
+    double diffuserMean = 0.0;
+    bool backgroundValid = false;
+    bool backgroundLight = false;
+    int backgroundWidth = 0;
+    std::optional<PanelBaseKey> panelBaseKey;
+    std::optional<GForceReading> lastReading;
+    std::optional<PedalInput> lastPedals;
+    std::optional<AccelerationUnit> lastAccelerationUnit;
+    std::optional<GlowLevels> lastGlow;
+    std::optional<bool> lastDragMode;
+};
+
+MainPanelCompositor::CompositorState::CompositorState(PanelTextures panelTextures)
+    : textures(std::move(panelTextures)), diffuserMean(DiffuserMean(textures.diffuser)) {
     fonts.label = MakeFont(14, true);
     fonts.gForcePeak = MakeFont(16, false);
     fonts.smallLabel = MakeFont(13, true);
@@ -802,7 +841,7 @@ MainPanelCompositor::MainPanelCompositor(HINSTANCE module) {
     fonts.detailedValue = MakeFont(15, true);
 }
 
-MainPanelCompositor::~MainPanelCompositor() {
+MainPanelCompositor::CompositorState::~CompositorState() {
     for (HFONT font : {fonts.label, fonts.gForcePeak, fonts.smallLabel, fonts.unit, fonts.limit,
              fonts.limitWide, fonts.gForceValue, fonts.compactHeader, fonts.compactHeaderNarrow,
              fonts.compactLabel, fonts.compactValue, fonts.detailedValue}) {
@@ -810,7 +849,7 @@ MainPanelCompositor::~MainPanelCompositor() {
     }
 }
 
-PanelPaint MainPanelCompositor::MakePaint(const MainPanelRequest& request, int compositeWidth) const {
+PanelPaint MainPanelCompositor::CompositorState::MakePaint(const MainPanelRequest& request, int compositeWidth) const {
     PanelPaint paint;
     paint.palette = request.lightTheme ? kLightPalette : kDarkPalette;
     paint.text = &kTexts[std::clamp(request.language, 0, kLanguageCount - 1)];
@@ -820,15 +859,15 @@ PanelPaint MainPanelCompositor::MakePaint(const MainPanelRequest& request, int c
     paint.compositeWidth = compositeWidth;
     paint.dragMode = request.dragMode;
     paint.fonts = fonts;
-    paint.carbon = &carbonTexture;
-    paint.metal = &metalTexture;
-    paint.paper = &paperTexture;
-    paint.diffuser = &diffuserTexture;
+    paint.carbon = &textures.carbon;
+    paint.metal = &textures.metal;
+    paint.paper = &textures.paper;
+    paint.diffuser = &textures.diffuser;
     paint.diffuserMean = diffuserMean;
     return paint;
 }
 
-PanelFrames MainPanelCompositor::Render(const MainPanelRequest& request) {
+PanelFrames MainPanelCompositor::CompositorState::Render(const MainPanelRequest& request) {
     const PanelSize mainSize = request.MainSize();
     const PanelSize cardSize = request.CardSize();
     const int compositeWidth = kGCardLeft + cardSize.width;
@@ -888,3 +927,13 @@ PanelFrames MainPanelCompositor::Render(const MainPanelRequest& request) {
     frames.gCard = MakeSurfaceFrame(cardSurface, request.CardShown(), cardUpdated);
     return frames;
 }
+
+MainPanelCompositor::MainPanelCompositor(HINSTANCE module)
+    : state(std::make_unique<CompositorState>(LoadPanelTextures(module))) {}
+
+MainPanelCompositor::MainPanelCompositor(PanelTextures textures)
+    : state(std::make_unique<CompositorState>(std::move(textures))) {}
+
+MainPanelCompositor::~MainPanelCompositor() = default;
+
+PanelFrames MainPanelCompositor::Render(const MainPanelRequest& request) { return state->Render(request); }

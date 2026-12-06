@@ -1,6 +1,5 @@
 #pragma once
 
-#include <cstddef>
 #include <string>
 #include <utility>
 
@@ -128,14 +127,6 @@ constexpr int kGMeterDisplayModeCount = static_cast<int>(sizeof(kGMeterDisplayMo
 enum class AccelerationUnit { G, MetersPerSecondSquared };
 
 constexpr double kGravity = 9.80665;
-
-constexpr double SpeedInUnits(double metresPerSecond, bool useMph) { return metresPerSecond * (useMph ? 2.2369362921 : 3.6); }
-const wchar_t* SpeedUnitText(const UiText* text, bool useMph);
-constexpr double AccelerationInUnits(double g, AccelerationUnit unit) {
-    return unit == AccelerationUnit::MetersPerSecondSquared ? g * kGravity : g;
-}
-void FormatAccelerationValue(wchar_t* buffer, std::size_t count, double g, AccelerationUnit unit);
-void FormatSignedAccelerationValue(wchar_t* buffer, std::size_t count, double g, AccelerationUnit unit);
 
 constexpr int kMaxTransparency = 80;
 constexpr int kDefaultTransparency = 4;
