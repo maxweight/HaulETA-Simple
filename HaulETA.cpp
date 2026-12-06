@@ -274,6 +274,8 @@ void ApplyOverlayActions(HWND window, const OverlayActions& actions, const Setti
     if (actions.persistPositions) SavePositions(g_settings);
     if (actions.glowTimer == TimerCommand::Start) StartGlowAnimation(window);
     else if (actions.glowTimer == TimerCommand::Stop) StopGlowAnimation(window);
+    if (actions.gMeterTimer == TimerCommand::Start) SetTimer(window, kGMeterTimerId, kGMeterIntervalMs, nullptr);
+    else if (actions.gMeterTimer == TimerCommand::Stop) KillTimer(window, kGMeterTimerId);
     if (actions.render) PresentRequest(*actions.render, settings);
 }
 
@@ -426,7 +428,6 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         if (!RegisterHotKey(hwnd, kOpacityHotkeyId, MOD_CONTROL | MOD_NOREPEAT, VK_F12))
             LogWarning("HaulETA: Ctrl+F12 is already used by another program; the transparency slider is unavailable.");
         SetTimer(hwnd, kTimerId, 250, nullptr);
-        SetTimer(hwnd, kGMeterTimerId, kGMeterIntervalMs, nullptr);
         return 0;
     }
     case WM_HOTKEY:
@@ -444,9 +445,7 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             return 0;
         }
         if (wParam == kGMeterTimerId) {
-            if (g_overlay.StepGMeter(g_telemetry.Read().acceleration, g_settings.showGMeter, SteadyMillis()) ==
-                GMeterAdvance::Skipped) return 0;
-            PresentAll(g_settings);
+            ApplyOverlayActions(hwnd, g_overlay.StepGMeter(g_telemetry.Read(), g_settings, SteadyMillis()), g_settings);
             return 0;
         }
         RefreshOverlayState(g_settings);

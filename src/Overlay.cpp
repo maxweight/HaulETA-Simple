@@ -155,6 +155,7 @@ OverlayActions OverlayController::Refresh(const TelemetrySnapshot& snapshot, con
     placement.showCard = placement.showMain && GMeterCardShown(settings);
     placement.place = placement.showMain && !dragMode && viewport.hasClient;
     overlayVisible = placement.showMain;
+    actions.gMeterTimer = SyncGMeterTimer(OverlaysLive());
 
     placement.main = MainSizeFor(settings.showGMeter, settings.gMeterSeparate, settings.gMeterDisplayMode);
     placement.card = CardSizeFor(settings.gMeterDisplayMode);
@@ -182,22 +183,33 @@ OverlayActions OverlayController::ToggleDragMode() {
     OverlayActions actions;
     actions.movable = dragMode;
     actions.persistPositions = dragMode;
+    actions.gMeterTimer = SyncGMeterTimer(OverlaysLive());
     return actions;
 }
 
 OverlayActions OverlayController::Shutdown() {
     OverlayActions actions;
     actions.persistPositions = dragMode;
+    actions.gMeterTimer = SyncGMeterTimer(false);
     Reset();
     return actions;
 }
 
-GMeterAdvance OverlayController::StepGMeter(std::optional<Vec2> acceleration, bool showGMeter, long long nowMs) {
-    if (!OverlaysLive()) return GMeterAdvance::Skipped;
+TimerCommand OverlayController::SyncGMeterTimer(bool live) {
+    if (live == gMeterTimerArmed) return TimerCommand::Unchanged;
+    gMeterTimerArmed = live;
+    return live ? TimerCommand::Start : TimerCommand::Stop;
+}
+
+OverlayActions OverlayController::StepGMeter(const TelemetrySnapshot& snapshot, const SettingsState& settings,
+    long long nowMs) {
+    OverlayActions actions;
+    if (!OverlaysLive()) return actions;
     const double dt = meterMs ? static_cast<double>(nowMs - meterMs) / 1000.0 : 0.0;
     meterMs = nowMs;
-    AdvanceMeter(acceleration, dt);
-    return showGMeter ? GMeterAdvance::AdvancedAndShown : GMeterAdvance::Advanced;
+    AdvanceMeter(snapshot.acceleration, dt);
+    if (settings.showGMeter) actions.render = BuildRequest(snapshot, settings);
+    return actions;
 }
 
 bool OverlayController::StartGlow(long long nowMs, std::function<bool()> armTimer) {
@@ -245,6 +257,7 @@ void OverlayController::Reset() {
     meterWallSeconds = 0.0;
     glowMs = 0;
     glowRunning = false;
+    gMeterTimerArmed = false;
 }
 
 namespace {
