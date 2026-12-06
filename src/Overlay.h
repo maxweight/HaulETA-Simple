@@ -115,7 +115,6 @@ struct GameViewport {
     int height = 0;
 };
 
-enum class GMeterAdvance { Skipped, Advanced, AdvancedAndShown };
 enum class GlowPresentation { RePresent, Settled };
 
 class OverlayController {
@@ -124,7 +123,7 @@ public:
         const GameViewport& viewport, bool onFoot, long long nowMs, bool force);
     OverlayActions ToggleDragMode();
     OverlayActions Shutdown();
-    GMeterAdvance StepGMeter(std::optional<Vec2> acceleration, bool showGMeter, long long nowMs);
+    OverlayActions StepGMeter(const TelemetrySnapshot& snapshot, const SettingsState& settings, long long nowMs);
     bool StartGlow(long long nowMs, std::function<bool()> armTimer);
     GlowPresentation StepGlow(const TelemetrySnapshot& snapshot, long long nowMs);
     MainPanelRequest BuildRequest(const TelemetrySnapshot& snapshot, const SettingsState& settings) const;
@@ -135,6 +134,7 @@ public:
 
 private:
     bool Throttled(long long nowMs, bool force) const;
+    TimerCommand SyncGMeterTimer(bool live);
     void AdvanceMeter(std::optional<Vec2> bodyAcceleration, double wallSeconds);
     GForceReading ReadMeter() const;
     void ClearMeter();
@@ -146,6 +146,7 @@ private:
     long long meterMs = 0;
     long long glowMs = 0;
     bool glowRunning = false;
+    bool gMeterTimerArmed = false;
     bool meterAvailable = false;
     double meterBodyGx = 0.0;
     double meterBodyGz = 0.0;

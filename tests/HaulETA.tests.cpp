@@ -3634,6 +3634,12 @@ constexpr GameViewport MinimizedViewport() {
     return viewport;
 }
 
+constexpr TelemetrySnapshot AcceleratedSnapshot(std::optional<Vec2> acceleration) {
+    TelemetrySnapshot snapshot = DrivingSnapshot();
+    snapshot.acceleration = acceleration;
+    return snapshot;
+}
+
 OverlayController LiveController(const SettingsState& settings = SettingsState{}) {
     OverlayController controller;
     controller.Refresh(DrivingSnapshot(), settings, ClientViewport(), false, 0, true);
@@ -3850,7 +3856,7 @@ TEST_CASE("shutdown persists positions only while drag mode is active and resets
     const GameViewport viewport = ClientViewport();
     OverlayController controller;
     controller.Refresh(DrivingSnapshot(), settings, viewport, false, 0, true);
-    REQUIRE(controller.StepGMeter(Vec2{0.0f, 9.80665f}, true, 1000) == GMeterAdvance::AdvancedAndShown);
+    REQUIRE(controller.StepGMeter(AcceleratedSnapshot(Vec2{0.0f, 9.80665f}), settings, 1000).render.has_value());
 
     const OverlayActions idle = controller.Shutdown();
     CHECK_FALSE(idle.persistPositions);
@@ -3870,26 +3876,103 @@ TEST_CASE("shutdown persists positions only while drag mode is active and resets
 }
 
 TEST_CASE("the g meter advances only while an overlay is live") {
+    const SettingsState settings;
     OverlayController hidden;
-    CHECK(hidden.StepGMeter(Vec2{0.0f, 9.80665f}, true, 1000) == GMeterAdvance::Skipped);
+    CHECK_FALSE(hidden.StepGMeter(AcceleratedSnapshot(Vec2{0.0f, 9.80665f}), settings, 1000).render.has_value());
     CHECK_FALSE(hidden.CurrentGForce().available);
 
     OverlayController visible = LiveController();
-    CHECK(visible.StepGMeter(Vec2{0.0f, 9.80665f}, true, 1000) == GMeterAdvance::AdvancedAndShown);
+    const OverlayActions shown =
+        visible.StepGMeter(AcceleratedSnapshot(Vec2{0.0f, 9.80665f}), settings, 1000);
+    REQUIRE(shown.render.has_value());
+    CHECK(shown.render->gForce.available);
     CHECK(visible.CurrentGForce().available);
-    CHECK(visible.StepGMeter(Vec2{0.0f, 9.80665f}, false, 1050) == GMeterAdvance::Advanced);
 
     OverlayController dragging;
     dragging.ToggleDragMode();
-    CHECK(dragging.StepGMeter(Vec2{0.0f, 9.80665f}, true, 1000) == GMeterAdvance::AdvancedAndShown);
+    const OverlayActions dragged =
+        dragging.StepGMeter(AcceleratedSnapshot(Vec2{0.0f, 9.80665f}), settings, 1000);
+    CHECK(dragged.render.has_value());
     CHECK(dragging.CurrentGForce().available);
 }
 
+TEST_CASE("the g meter keeps smoothing while hidden without requesting a render") {
+    SettingsState settings;
+    settings.showGMeter = false;
+    OverlayController controller;
+    controller.Refresh(DrivingSnapshot(), settings, ClientViewport(), false, 0, true);
+
+    const OverlayActions first =
+        controller.StepGMeter(AcceleratedSnapshot(Vec2{0.0f, 9.80665f}), settings, 1000);
+    CHECK_FALSE(first.render.has_value());
+    const GForceReading applied = controller.CurrentGForce();
+    REQUIRE(applied.available);
+    CHECK(applied.bodyG.z == doctest::Approx(1.0f));
+
+    long long now = 1000;
+    double previous = applied.magnitude;
+    for (int step = 0; step < 4; ++step) {
+        now += 50;
+        const OverlayActions hidden =
+            controller.StepGMeter(AcceleratedSnapshot(Vec2{0.0f, 4.903325f}), settings, now);
+        CHECK_FALSE(hidden.render.has_value());
+        const double magnitude = controller.CurrentGForce().magnitude;
+        CHECK(magnitude < previous);
+        CHECK(magnitude > 0.5);
+        previous = magnitude;
+    }
+}
+
+TEST_CASE("the g meter timer follows the live overlay state") {
+    const SettingsState settings;
+    const GameViewport viewport = ClientViewport();
+    OverlayController controller;
+
+    CHECK(controller.Refresh(TelemetrySnapshot{}, settings, viewport, false, 0, true).gMeterTimer ==
+        TimerCommand::Unchanged);
+    CHECK(controller.Refresh(DrivingSnapshot(), settings, viewport, false, 250, true).gMeterTimer ==
+        TimerCommand::Start);
+    CHECK(controller.Refresh(DrivingSnapshot(), settings, viewport, false, 500, true).gMeterTimer ==
+        TimerCommand::Unchanged);
+    CHECK(controller.Refresh(TelemetrySnapshot{}, settings, viewport, false, 750, true).gMeterTimer ==
+        TimerCommand::Stop);
+
+    OverlayController dragging;
+    CHECK(dragging.ToggleDragMode().gMeterTimer == TimerCommand::Start);
+    CHECK(dragging.ToggleDragMode().gMeterTimer == TimerCommand::Stop);
+
+    OverlayController visible;
+    CHECK(visible.Refresh(DrivingSnapshot(), settings, viewport, false, 0, true).gMeterTimer == TimerCommand::Start);
+    CHECK(visible.ToggleDragMode().gMeterTimer == TimerCommand::Unchanged);
+    CHECK(visible.ToggleDragMode().gMeterTimer == TimerCommand::Unchanged);
+
+    CHECK(visible.Shutdown().gMeterTimer == TimerCommand::Stop);
+    CHECK(visible.Refresh(DrivingSnapshot(), settings, viewport, false, 1000, true).gMeterTimer == TimerCommand::Start);
+    CHECK(visible.Shutdown().gMeterTimer == TimerCommand::Stop);
+    CHECK(visible.Refresh(TelemetrySnapshot{}, settings, viewport, false, 2000, true).gMeterTimer ==
+        TimerCommand::Unchanged);
+}
+
+TEST_CASE("a throttled refresh leaves the g meter timer unchanged") {
+    const SettingsState settings;
+    const GameViewport viewport = ClientViewport();
+    OverlayController controller;
+
+    CHECK(controller.Refresh(DrivingSnapshot(), settings, viewport, false, 1000, false).gMeterTimer ==
+        TimerCommand::Start);
+    const OverlayActions throttled = controller.Refresh(TelemetrySnapshot{}, settings, viewport, false, 1100, false);
+    CHECK_FALSE(throttled.placement.has_value());
+    CHECK(throttled.gMeterTimer == TimerCommand::Unchanged);
+    CHECK(controller.Refresh(TelemetrySnapshot{}, settings, viewport, false, 1250, false).gMeterTimer ==
+        TimerCommand::Stop);
+}
+
 TEST_CASE("the g meter reading converges on the applied acceleration") {
+    const SettingsState settings;
     OverlayController controller = LiveController();
     CHECK_FALSE(controller.CurrentGForce().available);
 
-    REQUIRE(controller.StepGMeter(Vec2{0.0f, 9.80665f}, true, 1000) == GMeterAdvance::AdvancedAndShown);
+    REQUIRE(controller.StepGMeter(AcceleratedSnapshot(Vec2{0.0f, 9.80665f}), settings, 1000).render.has_value());
     const GForceReading applied = controller.CurrentGForce();
     REQUIRE(applied.available);
     CHECK(applied.bodyG.z == doctest::Approx(1.0f));
@@ -3899,7 +3982,7 @@ TEST_CASE("the g meter reading converges on the applied acceleration") {
     double previous = applied.magnitude;
     for (int step = 0; step < 8; ++step) {
         now += 50;
-        controller.StepGMeter(Vec2{0.0f, 4.903325f}, true, now);
+        controller.StepGMeter(AcceleratedSnapshot(Vec2{0.0f, 4.903325f}), settings, now);
         const double magnitude = controller.CurrentGForce().magnitude;
         CHECK(magnitude < previous);
         CHECK(magnitude > 0.5);
@@ -3909,34 +3992,37 @@ TEST_CASE("the g meter reading converges on the applied acceleration") {
 }
 
 TEST_CASE("the g meter holds its peak and then decays it across the wall clock") {
+    const SettingsState settings;
     OverlayController controller = LiveController();
     long long now = 1000;
-    REQUIRE(controller.StepGMeter(Vec2{0.0f, 9.80665f}, true, now) == GMeterAdvance::AdvancedAndShown);
+    REQUIRE(controller.StepGMeter(AcceleratedSnapshot(Vec2{0.0f, 9.80665f}), settings, now).render.has_value());
     REQUIRE(controller.CurrentGForce().peak == doctest::Approx(1.0));
 
     now += 600;
-    controller.StepGMeter(Vec2{0.0f, 0.0f}, true, now);
+    controller.StepGMeter(AcceleratedSnapshot(Vec2{0.0f, 0.0f}), settings, now);
     CHECK(controller.CurrentGForce().peak == doctest::Approx(1.0));
     CHECK(controller.CurrentGForce().magnitude < 1.0);
 
     now += 4500;
-    controller.StepGMeter(Vec2{0.0f, 0.0f}, true, now);
+    controller.StepGMeter(AcceleratedSnapshot(Vec2{0.0f, 0.0f}), settings, now);
     const GForceReading afterHold = controller.CurrentGForce();
     CHECK(afterHold.peak < 1.0);
     CHECK(afterHold.peak > afterHold.magnitude);
 
     now += 500;
-    controller.StepGMeter(Vec2{0.0f, 0.0f}, true, now);
+    controller.StepGMeter(AcceleratedSnapshot(Vec2{0.0f, 0.0f}), settings, now);
     const GForceReading decaying = controller.CurrentGForce();
     CHECK(decaying.peak < afterHold.peak);
     CHECK(decaying.peak >= decaying.magnitude);
 }
 
 TEST_CASE("the g meter trail keeps its newest samples and drops the oldest") {
+    const SettingsState settings;
     OverlayController controller = LiveController();
     for (int sample = 1; sample <= 40; ++sample) {
         CAPTURE(sample);
-        REQUIRE(controller.StepGMeter(Vec2{sample * 9.80665f, 0.0f}, true, 1000) == GMeterAdvance::AdvancedAndShown);
+        REQUIRE(controller.StepGMeter(AcceleratedSnapshot(Vec2{sample * 9.80665f, 0.0f}), settings, 1000)
+            .render.has_value());
     }
 
     const GForceReading reading = controller.CurrentGForce();
@@ -3951,12 +4037,13 @@ TEST_CASE("the g meter trail keeps its newest samples and drops the oldest") {
 }
 
 TEST_CASE("the g meter clears its reading when acceleration is absent") {
+    const SettingsState settings;
     OverlayController controller = LiveController();
-    REQUIRE(controller.StepGMeter(Vec2{9.80665f, 0.0f}, true, 1000) == GMeterAdvance::AdvancedAndShown);
+    REQUIRE(controller.StepGMeter(AcceleratedSnapshot(Vec2{9.80665f, 0.0f}), settings, 1000).render.has_value());
     REQUIRE(controller.CurrentGForce().available);
     REQUIRE_FALSE(controller.CurrentGForce().trail.empty());
 
-    controller.StepGMeter(std::nullopt, true, 1050);
+    controller.StepGMeter(AcceleratedSnapshot(std::nullopt), settings, 1050);
 
     const GForceReading cleared = controller.CurrentGForce();
     CHECK_FALSE(cleared.available);
@@ -4079,7 +4166,7 @@ TEST_CASE("overlay controller reset clears drag mode, the g meter and the glow")
     OverlayController controller;
     controller.ToggleDragMode();
     controller.Refresh(DrivingSnapshot(), settings, ClientViewport(), false, 0, true);
-    REQUIRE(controller.StepGMeter(Vec2{0.0f, 9.80665f}, true, 1000) == GMeterAdvance::AdvancedAndShown);
+    REQUIRE(controller.StepGMeter(AcceleratedSnapshot(Vec2{0.0f, 9.80665f}), settings, 1000).render.has_value());
     REQUIRE(controller.StartGlow(1000, Armed));
     REQUIRE(controller.StepGlow(LowBeamSnapshot(), 1016) == GlowPresentation::RePresent);
 
@@ -4088,7 +4175,7 @@ TEST_CASE("overlay controller reset clears drag mode, the g meter and the glow")
     CHECK_FALSE(controller.DragMode());
     CHECK_FALSE(controller.CurrentGForce().available);
     CHECK_FALSE(controller.BuildRequest(DrivingSnapshot(), settings).gForce.available);
-    CHECK(controller.StepGMeter(Vec2{0.0f, 9.80665f}, true, 2000) == GMeterAdvance::Skipped);
+    CHECK_FALSE(controller.StepGMeter(AcceleratedSnapshot(Vec2{0.0f, 9.80665f}), settings, 2000).render.has_value());
     CHECK(controller.Refresh(LowBeamSnapshot(), settings, ClientViewport(), false, 0, true).glowTimer == TimerCommand::Start);
 }
 
@@ -4103,7 +4190,7 @@ TEST_CASE("overlay controller builds the main panel request from its own state")
     OverlayController controller;
     controller.ToggleDragMode();
     controller.Refresh(DrivingSnapshot(), settings, ClientViewport(), false, 0, true);
-    REQUIRE(controller.StepGMeter(Vec2{0.0f, 4.903325f}, true, 1000) == GMeterAdvance::AdvancedAndShown);
+    REQUIRE(controller.StepGMeter(AcceleratedSnapshot(Vec2{0.0f, 4.903325f}), settings, 1000).render.has_value());
 
     TelemetrySnapshot snapshot = DrivingSnapshot();
     snapshot.speedLimitMps = 30.0f;
