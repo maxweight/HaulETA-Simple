@@ -144,22 +144,6 @@ void ApplyWindowTransparency(const SettingsState& settings) {
         PresentLayered(g_gWindow, g_retainedCard.source, g_retainedCard.width, g_retainedCard.height, settings);
 }
 
-void StartGlowAnimation(HWND window) {
-    if (!window) return;
-    g_overlay.StartGlow(SteadyMillis(), [window] { return SetTimer(window, kGlowTimerId, 16, nullptr) != 0; });
-}
-
-void StopGlowAnimation(HWND window) {
-    if (!window) return;
-    KillTimer(window, kGlowTimerId);
-}
-
-void OnGlowTimer(HWND window, const SettingsState& settings) {
-    const GlowPresentation presentation = g_overlay.StepGlow(g_telemetry.Read(), SteadyMillis());
-    if (g_overlay.OverlaysLive()) PresentAll(settings);
-    if (presentation == GlowPresentation::Settled) KillTimer(window, kGlowTimerId);
-}
-
 struct GameWindowSearch {
     HWND window = nullptr;
     long long area = 0;
@@ -272,8 +256,11 @@ void ApplyOverlayActions(HWND window, const OverlayActions& actions, const Setti
     }
     if (actions.movable) SetWindowMovable(*actions.movable, settings);
     if (actions.persistPositions) SavePositions(g_settings);
-    if (actions.glowTimer == TimerCommand::Start) StartGlowAnimation(window);
-    else if (actions.glowTimer == TimerCommand::Stop) StopGlowAnimation(window);
+    if (actions.glowTimer == TimerCommand::Start) {
+        if (window) SetTimer(window, kGlowTimerId, 16, nullptr);
+    } else if (actions.glowTimer == TimerCommand::Stop) {
+        if (window) KillTimer(window, kGlowTimerId);
+    }
     if (actions.render) PresentRequest(*actions.render, settings);
 }
 
@@ -440,7 +427,7 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         return g_overlay.DragMode() ? HTCAPTION : HTTRANSPARENT;
     case WM_TIMER:
         if (wParam == kGlowTimerId) {
-            OnGlowTimer(hwnd, g_settings);
+            ApplyOverlayActions(hwnd, g_overlay.StepGlow(g_telemetry.Read(), g_settings, SteadyMillis()), g_settings);
             return 0;
         }
         if (wParam == kGMeterTimerId) {
@@ -457,7 +444,7 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         }
         return 0;
     case kGlowMessage:
-        StartGlowAnimation(hwnd);
+        ApplyOverlayActions(hwnd, g_overlay.WakeGlow(g_telemetry.Read(), SteadyMillis()), g_settings);
         return 0;
     case WM_ERASEBKGND:
         return 1;

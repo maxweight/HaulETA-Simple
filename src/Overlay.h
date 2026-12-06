@@ -116,7 +116,6 @@ struct GameViewport {
 };
 
 enum class GMeterAdvance { Skipped, Advanced, AdvancedAndShown };
-enum class GlowPresentation { RePresent, Settled };
 
 class OverlayController {
 public:
@@ -125,8 +124,8 @@ public:
     OverlayActions ToggleDragMode();
     OverlayActions Shutdown();
     GMeterAdvance StepGMeter(std::optional<Vec2> acceleration, bool showGMeter, long long nowMs);
-    bool StartGlow(long long nowMs, std::function<bool()> armTimer);
-    GlowPresentation StepGlow(const TelemetrySnapshot& snapshot, long long nowMs);
+    OverlayActions WakeGlow(const TelemetrySnapshot& snapshot, long long nowMs);
+    OverlayActions StepGlow(const TelemetrySnapshot& snapshot, const SettingsState& settings, long long nowMs);
     MainPanelRequest BuildRequest(const TelemetrySnapshot& snapshot, const SettingsState& settings) const;
     GForceReading CurrentGForce() const;
     bool DragMode() const { return dragMode; }

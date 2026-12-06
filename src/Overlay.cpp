@@ -144,8 +144,7 @@ bool OverlayController::Throttled(long long nowMs, bool force) const {
 
 OverlayActions OverlayController::Refresh(const TelemetrySnapshot& snapshot, const SettingsState& settings,
     const GameViewport& viewport, bool onFoot, long long nowMs, bool force) {
-    OverlayActions actions;
-    if (!glowRunning && !(glow == GlowTargets(snapshot))) actions.glowTimer = TimerCommand::Start;
+    OverlayActions actions = WakeGlow(snapshot, nowMs);
     if (Throttled(nowMs, force)) return actions;
     refreshMs = nowMs;
     refreshed = true;
@@ -200,14 +199,19 @@ GMeterAdvance OverlayController::StepGMeter(std::optional<Vec2> acceleration, bo
     return showGMeter ? GMeterAdvance::AdvancedAndShown : GMeterAdvance::Advanced;
 }
 
-bool OverlayController::StartGlow(long long nowMs, std::function<bool()> armTimer) {
-    if (glowRunning) return false;
+OverlayActions OverlayController::WakeGlow(const TelemetrySnapshot& snapshot, long long nowMs) {
+    OverlayActions actions;
+    if (glowRunning || glow == GlowTargets(snapshot)) return actions;
+    glowRunning = true;
     glowMs = nowMs;
-    glowRunning = armTimer();
-    return glowRunning;
+    actions.glowTimer = TimerCommand::Start;
+    return actions;
 }
 
-GlowPresentation OverlayController::StepGlow(const TelemetrySnapshot& snapshot, long long nowMs) {
+OverlayActions OverlayController::StepGlow(const TelemetrySnapshot& snapshot, const SettingsState& settings,
+    long long nowMs) {
+    OverlayActions actions;
+    if (!glowRunning) return actions;
     const double dt = std::clamp(static_cast<double>(nowMs - glowMs) / 1000.0, 0.0, kGlowMaxStepSeconds);
     glowMs = nowMs;
     const GlowLevels target = GlowTargets(snapshot);
@@ -215,9 +219,12 @@ GlowPresentation OverlayController::StepGlow(const TelemetrySnapshot& snapshot, 
     StepGlowLevel(glow.blue, target.blue, kLightRiseSeconds, kLightFallSeconds, dt);
     StepGlowLevel(glow.left, target.left, kBlinkerRiseSeconds, kBlinkerFallSeconds, dt);
     StepGlowLevel(glow.right, target.right, kBlinkerRiseSeconds, kBlinkerFallSeconds, dt);
-    if (!(glow == target)) return GlowPresentation::RePresent;
-    glowRunning = false;
-    return GlowPresentation::Settled;
+    if (glow == target) {
+        glowRunning = false;
+        actions.glowTimer = TimerCommand::Stop;
+    }
+    if (OverlaysLive()) actions.render = BuildRequest(snapshot, settings);
+    return actions;
 }
 
 MainPanelRequest OverlayController::BuildRequest(const TelemetrySnapshot& snapshot, const SettingsState& settings) const {

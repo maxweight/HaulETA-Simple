@@ -3596,9 +3596,6 @@ TEST_CASE("game log watcher polling a moved-from watcher is a no-op") {
 
 namespace {
 
-bool Armed() { return true; }
-bool Disarmed() { return false; }
-
 constexpr TelemetrySnapshot DrivingSnapshot() {
     TelemetrySnapshot snapshot;
     snapshot.driverActive = true;
@@ -3645,12 +3642,22 @@ OverlayPlacement Placement(const OverlayActions& actions) {
     return *actions.placement;
 }
 
-void SettleGlow(OverlayController& controller, const TelemetrySnapshot& snapshot, long long& nowMs) {
+GlowLevels RenderedGlow(const OverlayActions& actions) {
+    REQUIRE(actions.render.has_value());
+    return actions.render->glow;
+}
+
+GlowLevels SettleGlow(OverlayController& controller, const TelemetrySnapshot& snapshot,
+    const SettingsState& settings, long long& nowMs) {
     for (int step = 0; step < 200; ++step) {
         nowMs += 16;
-        if (controller.StepGlow(snapshot, nowMs) == GlowPresentation::Settled) return;
+        const OverlayActions actions = controller.StepGlow(snapshot, settings, nowMs);
+        if (actions.glowTimer != TimerCommand::Stop) continue;
+        REQUIRE(actions.render.has_value());
+        return actions.render->glow;
     }
     FAIL_CHECK("the panel glow did not reach its target within 200 frames");
+    return GlowLevels{};
 }
 
 }
@@ -3966,37 +3973,45 @@ TEST_CASE("the g meter clears its reading when acceleration is absent") {
     CHECK_FALSE(controller.BuildRequest(DrivingSnapshot(), SettingsState{}).gForce.available);
 }
 
-TEST_CASE("the overlay controller arms the glow timer and re-arms it for a new light state") {
+TEST_CASE("the glow timer starts when the target light state differs and stops once settled") {
     const SettingsState settings;
     const GameViewport viewport = ClientViewport();
     OverlayController controller;
 
     CHECK(controller.Refresh(TelemetrySnapshot{}, settings, viewport, false, 0, true).glowTimer != TimerCommand::Start);
     CHECK(controller.Refresh(LowBeamSnapshot(), settings, viewport, false, 1000, true).glowTimer == TimerCommand::Start);
-    CHECK_FALSE(controller.StartGlow(1000, Disarmed));
-    CHECK(controller.Refresh(LowBeamSnapshot(), settings, viewport, false, 1016, true).glowTimer == TimerCommand::Start);
-    REQUIRE(controller.StartGlow(1016, Armed));
-    CHECK(controller.Refresh(LowBeamSnapshot(), settings, viewport, false, 1032, true).glowTimer != TimerCommand::Start);
-    CHECK_FALSE(controller.StartGlow(1048, Armed));
+    CHECK(controller.Refresh(LowBeamSnapshot(), settings, viewport, false, 1016, true).glowTimer != TimerCommand::Start);
+    CHECK(controller.WakeGlow(LowBeamSnapshot(), 1016).glowTimer != TimerCommand::Start);
 
     long long settled = 1016;
-    SettleGlow(controller, LowBeamSnapshot(), settled);
-    CHECK(controller.StepGlow(LowBeamSnapshot(), settled) == GlowPresentation::Settled);
+    SettleGlow(controller, LowBeamSnapshot(), settings, settled);
     CHECK(controller.Refresh(LowBeamSnapshot(), settings, viewport, false, settled, true).glowTimer != TimerCommand::Start);
     CHECK(controller.Refresh(HighBeamSnapshot(), settings, viewport, false, settled, true).glowTimer == TimerCommand::Start);
-    CHECK(controller.StartGlow(settled, Armed));
+}
+
+TEST_CASE("waking the glow starts the timer only while it is idle and the target differs") {
+    const SettingsState settings;
+    OverlayController controller = LiveController();
+
+    CHECK(controller.WakeGlow(TelemetrySnapshot{}, 0).glowTimer != TimerCommand::Start);
+    CHECK(controller.WakeGlow(HighBeamSnapshot(), 0).glowTimer == TimerCommand::Start);
+    CHECK(controller.WakeGlow(HighBeamSnapshot(), 16).glowTimer != TimerCommand::Start);
+
+    long long settled = 0;
+    SettleGlow(controller, HighBeamSnapshot(), settings, settled);
+    CHECK(controller.WakeGlow(HighBeamSnapshot(), settled).glowTimer != TimerCommand::Start);
+    CHECK(controller.WakeGlow(LowBeamSnapshot(), settled).glowTimer == TimerCommand::Start);
 }
 
 TEST_CASE("the panel glow lights only the strongest lamp") {
     const SettingsState settings;
-    OverlayController controller;
+    OverlayController controller = LiveController();
 
     TelemetrySnapshot parking;
     parking.parkingLights = true;
-    REQUIRE(controller.StartGlow(0, Armed));
+    REQUIRE(controller.WakeGlow(parking, 0).glowTimer == TimerCommand::Start);
     long long now = 0;
-    SettleGlow(controller, parking, now);
-    const GlowLevels parkingLevels = controller.BuildRequest(parking, settings).glow;
+    const GlowLevels parkingLevels = SettleGlow(controller, parking, settings, now);
     CHECK(parkingLevels.Active());
     CHECK(parkingLevels.white > 0.0);
     CHECK(parkingLevels.white < 1.0);
@@ -4004,17 +4019,15 @@ TEST_CASE("the panel glow lights only the strongest lamp") {
 
     TelemetrySnapshot lowBeam = parking;
     lowBeam.lowBeam = true;
-    REQUIRE(controller.StartGlow(now, Armed));
-    SettleGlow(controller, lowBeam, now);
-    const GlowLevels lowBeamLevels = controller.BuildRequest(lowBeam, settings).glow;
+    REQUIRE(controller.WakeGlow(lowBeam, now).glowTimer == TimerCommand::Start);
+    const GlowLevels lowBeamLevels = SettleGlow(controller, lowBeam, settings, now);
     CHECK(lowBeamLevels.white > parkingLevels.white);
     CHECK(lowBeamLevels.blue == doctest::Approx(0.0));
 
     TelemetrySnapshot highBeam = lowBeam;
     highBeam.highBeam = true;
-    REQUIRE(controller.StartGlow(now, Armed));
-    SettleGlow(controller, highBeam, now);
-    const GlowLevels highBeamLevels = controller.BuildRequest(highBeam, settings).glow;
+    REQUIRE(controller.WakeGlow(highBeam, now).glowTimer == TimerCommand::Start);
+    const GlowLevels highBeamLevels = SettleGlow(controller, highBeam, settings, now);
     CHECK(highBeamLevels.Active());
     CHECK(highBeamLevels.white == doctest::Approx(0.0));
     CHECK(highBeamLevels.blue > 0.0);
@@ -4022,56 +4035,64 @@ TEST_CASE("the panel glow lights only the strongest lamp") {
 
 TEST_CASE("the panel glow follows each blinker edge independently") {
     const SettingsState settings;
-    OverlayController controller;
+    OverlayController controller = LiveController();
 
     TelemetrySnapshot left;
     left.leftBlinker = true;
-    REQUIRE(controller.StartGlow(0, Armed));
+    REQUIRE(controller.WakeGlow(left, 0).glowTimer == TimerCommand::Start);
     long long leftSettled = 0;
-    SettleGlow(controller, left, leftSettled);
-    const GlowLevels leftLevels = controller.BuildRequest(left, settings).glow;
+    const GlowLevels leftLevels = SettleGlow(controller, left, settings, leftSettled);
     CHECK(leftLevels.left == doctest::Approx(1.0));
     CHECK(leftLevels.right == doctest::Approx(0.0));
 
     TelemetrySnapshot right;
     right.rightBlinker = true;
-    REQUIRE(controller.StartGlow(leftSettled, Armed));
     long long rightSettled = leftSettled + 16;
-    controller.StepGlow(right, rightSettled);
-    const GlowLevels switching = controller.BuildRequest(right, settings).glow;
+    REQUIRE(controller.WakeGlow(right, leftSettled).glowTimer == TimerCommand::Start);
+    const GlowLevels switching = RenderedGlow(controller.StepGlow(right, settings, rightSettled));
     CHECK(switching.left > 0.0);
     CHECK(switching.left < 1.0);
     CHECK(switching.right > 0.0);
     CHECK(switching.right < 1.0);
 
-    SettleGlow(controller, right, rightSettled);
+    const GlowLevels rightLevels = SettleGlow(controller, right, settings, rightSettled);
     CHECK(rightSettled > leftSettled);
-    const GlowLevels rightLevels = controller.BuildRequest(right, settings).glow;
     CHECK(rightLevels.right == doctest::Approx(1.0));
     CHECK(rightLevels.left == doctest::Approx(0.0));
 }
 
 TEST_CASE("the panel glow advances at most one frame per step") {
-    TelemetrySnapshot lowBeam = DrivingSnapshot();
-    lowBeam.lowBeam = true;
     const SettingsState settings;
-
-    OverlayController settled;
-    REQUIRE(settled.StartGlow(0, Armed));
+    OverlayController settled = LiveController();
+    REQUIRE(settled.WakeGlow(LowBeamSnapshot(), 0).glowTimer == TimerCommand::Start);
     long long settledAt = 0;
-    SettleGlow(settled, lowBeam, settledAt);
-    const double target = settled.BuildRequest(lowBeam, settings).glow.white;
-    REQUIRE(target > 0.0);
+    const GlowLevels targetLevels = SettleGlow(settled, LowBeamSnapshot(), settings, settledAt);
+    REQUIRE(targetLevels.white > 0.0);
 
-    OverlayController controller;
-    REQUIRE(controller.StartGlow(0, Armed));
-    CHECK(controller.StepGlow(lowBeam, 5000) == GlowPresentation::RePresent);
-    const double partial = controller.BuildRequest(lowBeam, settings).glow.white;
+    OverlayController controller = LiveController();
+    REQUIRE(controller.WakeGlow(LowBeamSnapshot(), 0).glowTimer == TimerCommand::Start);
+    const OverlayActions jumped = controller.StepGlow(LowBeamSnapshot(), settings, 5000);
+    CHECK(jumped.glowTimer != TimerCommand::Stop);
+    const double partial = RenderedGlow(jumped).white;
     CHECK(partial > 0.0);
-    CHECK(partial < target);
+    CHECK(partial < targetLevels.white);
 
-    controller.StepGlow(lowBeam, 3000);
-    CHECK(controller.BuildRequest(lowBeam, settings).glow.white == doctest::Approx(partial));
+    CHECK(RenderedGlow(controller.StepGlow(LowBeamSnapshot(), settings, 3000)).white == doctest::Approx(partial));
+}
+
+TEST_CASE("glow steps render only while the overlays are live and report the stop when settled") {
+    const SettingsState settings;
+    OverlayController controller;
+    REQUIRE(controller.WakeGlow(LowBeamSnapshot(), 0).glowTimer == TimerCommand::Start);
+
+    bool stopped = false;
+    for (long long step = 0; step < 200 && !stopped; ++step) {
+        const OverlayActions actions = controller.StepGlow(LowBeamSnapshot(), settings, (step + 1) * 16);
+        CAPTURE(step);
+        CHECK_FALSE(actions.render.has_value());
+        stopped = actions.glowTimer == TimerCommand::Stop;
+    }
+    CHECK(stopped);
 }
 
 TEST_CASE("overlay controller reset clears drag mode, the g meter and the glow") {
@@ -4080,8 +4101,8 @@ TEST_CASE("overlay controller reset clears drag mode, the g meter and the glow")
     controller.ToggleDragMode();
     controller.Refresh(DrivingSnapshot(), settings, ClientViewport(), false, 0, true);
     REQUIRE(controller.StepGMeter(Vec2{0.0f, 9.80665f}, true, 1000) == GMeterAdvance::AdvancedAndShown);
-    REQUIRE(controller.StartGlow(1000, Armed));
-    REQUIRE(controller.StepGlow(LowBeamSnapshot(), 1016) == GlowPresentation::RePresent);
+    REQUIRE(controller.WakeGlow(LowBeamSnapshot(), 1000).glowTimer == TimerCommand::Start);
+    REQUIRE(controller.StepGlow(LowBeamSnapshot(), settings, 1016).glowTimer != TimerCommand::Stop);
 
     controller.Reset();
 
@@ -4089,6 +4110,9 @@ TEST_CASE("overlay controller reset clears drag mode, the g meter and the glow")
     CHECK_FALSE(controller.CurrentGForce().available);
     CHECK_FALSE(controller.BuildRequest(DrivingSnapshot(), settings).gForce.available);
     CHECK(controller.StepGMeter(Vec2{0.0f, 9.80665f}, true, 2000) == GMeterAdvance::Skipped);
+    const OverlayActions afterReset = controller.StepGlow(LowBeamSnapshot(), settings, 2000);
+    CHECK_FALSE(afterReset.render.has_value());
+    CHECK(afterReset.glowTimer != TimerCommand::Stop);
     CHECK(controller.Refresh(LowBeamSnapshot(), settings, ClientViewport(), false, 0, true).glowTimer == TimerCommand::Start);
 }
 
