@@ -15,9 +15,13 @@
 #include <common/scssdk_telemetry_truck_common_channels.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cstdint>
+#include <future>
 #include <optional>
 #include <string>
+#include <thread>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -207,16 +211,32 @@ const std::vector<LampGroupExpectation> kLampGroups = {
     {{"truck.light.parking", "truck.light.beam.low", "truck.light.beam.high"}},
 };
 
+constexpr std::chrono::milliseconds kSnapshotReadBound{5000};
+
+bool ReadSnapshotWithinBound(const Telemetry& telemetry, TelemetrySnapshot& observed) {
+    std::packaged_task<TelemetrySnapshot()> read{[&telemetry] { return telemetry.Read(); }};
+    std::future<TelemetrySnapshot> pending = read.get_future();
+    std::thread worker{std::move(read)};
+    if (pending.wait_for(kSnapshotReadBound) == std::future_status::timeout) {
+        worker.detach();
+        return false;
+    }
+    observed = pending.get();
+    worker.join();
+    return true;
+}
+
 struct LampObserver {
     int calls = 0;
     bool readInsideCallback = false;
+    bool readTimedOut = false;
     TelemetrySnapshot observedInsideCallback;
     Telemetry* telemetry = nullptr;
 
     void operator()() {
         ++calls;
         if (!telemetry) return;
-        observedInsideCallback = telemetry->Read();
+        readTimedOut = !ReadSnapshotWithinBound(*telemetry, observedInsideCallback);
         readInsideCallback = true;
     }
 };
@@ -649,6 +669,7 @@ TEST_CASE("the lamp callback can read the snapshot without deadlocking") {
     const scs_value_t on = BoolValue(true);
     Publish(*channel, &on);
 
+    REQUIRE_FALSE(observer.readTimedOut);
     REQUIRE(observer.readInsideCallback);
     CHECK(observer.observedInsideCallback.leftBlinker);
 }
