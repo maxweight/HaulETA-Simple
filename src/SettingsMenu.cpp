@@ -429,7 +429,7 @@ MenuView SettingsMenu::Render(const SettingsState& settings, const TelemetrySnap
     MenuFill(target, done, 10, hotTarget == kHitDone ? kMenuYellowHot : kMenuYellow);
     GdiFlush();
 
-    MainPanelRequest previewReq = OverlayController{}.BuildRequest(snapshot, settings);
+    MainPanelRequest previewReq = BaseMainPanelRequest(snapshot, settings);
     previewReq.gForce = gForce;
     if (!snapshot.effectiveThrottle.has_value() && !snapshot.effectiveBrake.has_value())
         previewReq.pedals = DemoPedalInput();

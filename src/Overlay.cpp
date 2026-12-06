@@ -77,6 +77,20 @@ bool MainPanelRequest::CardShown() const {
     return showGMeter && gMeterSeparate;
 }
 
+MainPanelRequest BaseMainPanelRequest(const TelemetrySnapshot& snapshot, const SettingsState& settings) {
+    MainPanelRequest request;
+    request.lightTheme = settings.lightTheme;
+    request.showGMeter = settings.showGMeter;
+    request.gMeterSeparate = settings.gMeterSeparate;
+    request.useMph = settings.useMph;
+    request.accelerationUnit = settings.accelerationUnit;
+    request.gMeterDisplayMode = settings.gMeterDisplayMode;
+    request.language = LanguageIndex(settings);
+    request.speedLimitMps = snapshot.speedLimitMps;
+    request.pedals = PedalInput{snapshot.effectiveThrottle, snapshot.effectiveBrake};
+    return request;
+}
+
 void OverlayController::AdvanceMeter(std::optional<Vec2> bodyAcceleration, double wallSeconds) {
     const double wallStep = std::max(wallSeconds, 0.0);
     meterWallSeconds += wallStep;
@@ -130,66 +144,125 @@ bool OverlayController::Throttled(long long nowMs, bool force) const {
     return nowMs - refreshMs < kOverlayRefreshMs;
 }
 
-OverlayRefresh OverlayController::Refresh(const TelemetrySnapshot& snapshot, const SettingsState& settings,
+OverlayActions OverlayController::Refresh(const TelemetrySnapshot& snapshot, const SettingsState& settings,
     const GameViewport& viewport, bool onFoot, long long nowMs, bool force) {
-    OverlayRefresh refresh;
-    refresh.startGlow = !glowRunning && !(glow == GlowTargets(snapshot));
-    if (Throttled(nowMs, force)) {
-        refresh.throttled = true;
-        return refresh;
-    }
+    OverlayActions actions = WakeGlow(snapshot, nowMs);
+    if (Throttled(nowMs, force)) return actions;
     refreshMs = nowMs;
     refreshed = true;
-    refresh.showMain = snapshot.driverActive && (!onFoot || dragMode) && !viewport.minimized;
-    refresh.showCard = refresh.showMain && GMeterCardShown(settings);
-    refresh.place = refresh.showMain && !dragMode && viewport.hasClient;
-    overlayVisible = refresh.showMain;
 
-    refresh.main = MainSizeFor(settings.showGMeter, settings.gMeterSeparate, settings.gMeterDisplayMode);
-    refresh.card = CardSizeFor(settings.gMeterDisplayMode);
-    refresh.mainX = settings.position.saved ? settings.position.x
+    OverlayPlacement placement;
+    placement.showMain = snapshot.driverActive && (!onFoot || dragMode) && !viewport.minimized;
+    placement.showCard = placement.showMain && GMeterCardShown(settings);
+    placement.place = placement.showMain && !dragMode && viewport.hasClient;
+    overlayVisible = placement.showMain;
+    actions.gMeterTimer = SyncGMeterTimer(Live());
+
+    placement.main = MainSizeFor(settings.showGMeter, settings.gMeterSeparate, settings.gMeterDisplayMode);
+    placement.card = CardSizeFor(settings.gMeterDisplayMode);
+    placement.mainX = settings.position.saved ? settings.position.x
         : viewport.left + static_cast<int>(viewport.width * 0.3125f);
-    refresh.mainY = settings.position.saved ? settings.position.y
+    placement.mainY = settings.position.saved ? settings.position.y
         : viewport.top + static_cast<int>(viewport.height * 0.56f);
-    if (refresh.place) {
-        refresh.mainX = ClampPanelAxis(refresh.mainX, viewport.left, viewport.width, refresh.main.width);
-        refresh.mainY = ClampPanelAxis(refresh.mainY, viewport.top, viewport.height, refresh.main.height);
+    if (placement.place) {
+        placement.mainX = ClampPanelAxis(placement.mainX, viewport.left, viewport.width, placement.main.width);
+        placement.mainY = ClampPanelAxis(placement.mainY, viewport.top, viewport.height, placement.main.height);
     }
-    refresh.cardX = settings.gMeterPosition.saved ? settings.gMeterPosition.x : refresh.mainX + kGCardLeft;
-    refresh.cardY = settings.gMeterPosition.saved ? settings.gMeterPosition.y
-        : refresh.mainY - refresh.main.height - kCardGap;
-    if (refresh.place) {
-        refresh.cardX = ClampPanelAxis(refresh.cardX, viewport.left, viewport.width, refresh.card.width);
-        refresh.cardY = ClampPanelAxis(refresh.cardY, viewport.top, viewport.height, refresh.card.height);
+    placement.cardX = settings.gMeterPosition.saved ? settings.gMeterPosition.x : placement.mainX + kGCardLeft;
+    placement.cardY = settings.gMeterPosition.saved ? settings.gMeterPosition.y
+        : placement.mainY - placement.main.height - kCardGap;
+    if (placement.place) {
+        placement.cardX = ClampPanelAxis(placement.cardX, viewport.left, viewport.width, placement.card.width);
+        placement.cardY = ClampPanelAxis(placement.cardY, viewport.top, viewport.height, placement.card.height);
     }
-    return refresh;
+    actions.placement = placement;
+    if (Live()) actions.render = BuildRequest(snapshot, settings);
+    return actions;
 }
 
-PersistPositions OverlayController::ToggleDragMode() {
+OverlayActions OverlayController::ToggleDragMode(const TelemetrySnapshot& snapshot, const SettingsState& settings,
+    const GameViewport& viewport, bool onFoot, long long nowMs) {
     dragMode = !dragMode;
-    return ShouldPersistPositions();
+    OverlayActions actions = Refresh(snapshot, settings, viewport, onFoot, nowMs, true);
+    actions.movable = dragMode;
+    actions.persistPositions = dragMode;
+    return actions;
 }
 
-PersistPositions OverlayController::ShouldPersistPositions() const {
-    return dragMode ? PersistPositions::Save : PersistPositions::Keep;
+OverlayActions OverlayController::Shutdown() {
+    OverlayActions actions;
+    actions.persistPositions = dragMode;
+    actions.gMeterTimer = SyncGMeterTimer(false);
+    if (glowRunning) actions.glowTimer = TimerCommand::Stop;
+    ResetAll();
+    return actions;
 }
 
-GMeterAdvance OverlayController::StepGMeter(std::optional<Vec2> acceleration, bool showGMeter, long long nowMs) {
-    if (!OverlaysLive()) return GMeterAdvance::Skipped;
+OverlayActions OverlayController::ApplyMenuEffect(OverlayEffect effect, const TelemetrySnapshot& snapshot,
+    const SettingsState& settings, const GameViewport& viewport, bool onFoot, long long nowMs) {
+    OverlayActions actions;
+    switch (effect) {
+    case OverlayEffect::Repaint:
+        if (Live()) actions.render = BuildRequest(snapshot, settings);
+        break;
+    case OverlayEffect::Relayout:
+        actions = Refresh(snapshot, settings, viewport, onFoot, nowMs, true);
+        break;
+    case OverlayEffect::RelayoutAndRaise:
+        actions = Refresh(snapshot, settings, viewport, onFoot, nowMs, true);
+        actions.raiseMenu = true;
+        break;
+    case OverlayEffect::RetitleAndRepaint:
+        actions.retitle = true;
+        if (Live()) actions.render = BuildRequest(snapshot, settings);
+        break;
+    case OverlayEffect::None:
+        break;
+    }
+    return actions;
+}
+
+TimerCommand OverlayController::SyncGMeterTimer(bool live) {
+    if (live != gMeterTimerArmed) {
+        gMeterTimerArmed = live;
+        gMeterStartPending = live;
+        return live ? TimerCommand::Start : TimerCommand::Stop;
+    }
+    if (gMeterStartPending) return TimerCommand::Start;
+    return TimerCommand::Unchanged;
+}
+
+OverlayActions OverlayController::StepGMeter(const TelemetrySnapshot& snapshot, const SettingsState& settings,
+    long long nowMs) {
+    OverlayActions actions;
+    if (!Live()) return actions;
+    gMeterStartPending = false;
     const double dt = meterMs ? static_cast<double>(nowMs - meterMs) / 1000.0 : 0.0;
     meterMs = nowMs;
-    AdvanceMeter(acceleration, dt);
-    return showGMeter ? GMeterAdvance::AdvancedAndShown : GMeterAdvance::Advanced;
+    AdvanceMeter(snapshot.acceleration, dt);
+    if (settings.showGMeter) actions.render = BuildRequest(snapshot, settings);
+    return actions;
 }
 
-bool OverlayController::StartGlow(long long nowMs, std::function<bool()> armTimer) {
-    if (glowRunning) return false;
+OverlayActions OverlayController::WakeGlow(const TelemetrySnapshot& snapshot, long long nowMs) {
+    OverlayActions actions;
+    if (glowRunning) {
+        if (glowStartPending) actions.glowTimer = TimerCommand::Start;
+        return actions;
+    }
+    if (glow == GlowTargets(snapshot)) return actions;
+    glowRunning = true;
+    glowStartPending = true;
     glowMs = nowMs;
-    glowRunning = armTimer();
-    return glowRunning;
+    actions.glowTimer = TimerCommand::Start;
+    return actions;
 }
 
-GlowPresentation OverlayController::StepGlow(const TelemetrySnapshot& snapshot, long long nowMs) {
+OverlayActions OverlayController::StepGlow(const TelemetrySnapshot& snapshot, const SettingsState& settings,
+    long long nowMs) {
+    OverlayActions actions;
+    if (!glowRunning) return actions;
+    glowStartPending = false;
     const double dt = std::clamp(static_cast<double>(nowMs - glowMs) / 1000.0, 0.0, kGlowMaxStepSeconds);
     glowMs = nowMs;
     const GlowLevels target = GlowTargets(snapshot);
@@ -197,24 +270,18 @@ GlowPresentation OverlayController::StepGlow(const TelemetrySnapshot& snapshot, 
     StepGlowLevel(glow.blue, target.blue, kLightRiseSeconds, kLightFallSeconds, dt);
     StepGlowLevel(glow.left, target.left, kBlinkerRiseSeconds, kBlinkerFallSeconds, dt);
     StepGlowLevel(glow.right, target.right, kBlinkerRiseSeconds, kBlinkerFallSeconds, dt);
-    if (!(glow == target)) return GlowPresentation::RePresent;
-    glowRunning = false;
-    return GlowPresentation::Settled;
+    if (glow == target) {
+        glowRunning = false;
+        actions.glowTimer = TimerCommand::Stop;
+    }
+    if (Live()) actions.render = BuildRequest(snapshot, settings);
+    return actions;
 }
 
 MainPanelRequest OverlayController::BuildRequest(const TelemetrySnapshot& snapshot, const SettingsState& settings) const {
-    MainPanelRequest request;
-    request.lightTheme = settings.lightTheme;
-    request.showGMeter = settings.showGMeter;
-    request.gMeterSeparate = settings.gMeterSeparate;
-    request.useMph = settings.useMph;
-    request.accelerationUnit = settings.accelerationUnit;
-    request.gMeterDisplayMode = settings.gMeterDisplayMode;
-    request.language = LanguageIndex(settings);
+    MainPanelRequest request = BaseMainPanelRequest(snapshot, settings);
     request.dragMode = dragMode;
-    request.speedLimitMps = snapshot.speedLimitMps;
     request.gForce = ReadMeter();
-    request.pedals = PedalInput{snapshot.effectiveThrottle, snapshot.effectiveBrake};
     request.glow = glow;
     return request;
 }
@@ -223,7 +290,7 @@ GForceReading OverlayController::CurrentGForce() const {
     return ReadMeter();
 }
 
-void OverlayController::Reset() {
+void OverlayController::ResetAll() {
     ClearMeter();
     glow = GlowLevels{};
     dragMode = false;
@@ -234,6 +301,9 @@ void OverlayController::Reset() {
     meterWallSeconds = 0.0;
     glowMs = 0;
     glowRunning = false;
+    glowStartPending = false;
+    gMeterTimerArmed = false;
+    gMeterStartPending = false;
 }
 
 namespace {

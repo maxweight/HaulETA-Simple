@@ -79,6 +79,33 @@ struct MainPanelRequest {
     bool CardShown() const;
 };
 
+MainPanelRequest BaseMainPanelRequest(const TelemetrySnapshot& snapshot, const SettingsState& settings);
+
+enum class TimerCommand { Unchanged, Start, Stop };
+
+struct OverlayPlacement {
+    bool place = false;
+    bool showMain = false;
+    bool showCard = false;
+    PanelSize main;
+    PanelSize card;
+    int mainX = 0;
+    int mainY = 0;
+    int cardX = 0;
+    int cardY = 0;
+};
+
+struct OverlayActions {
+    std::optional<OverlayPlacement> placement;
+    std::optional<bool> movable;
+    bool persistPositions = false;
+    bool retitle = false;
+    bool raiseMenu = false;
+    TimerCommand glowTimer = TimerCommand::Unchanged;
+    TimerCommand gMeterTimer = TimerCommand::Unchanged;
+    std::optional<MainPanelRequest> render;
+};
+
 struct GameViewport {
     bool hasClient = false;
     bool minimized = false;
@@ -88,41 +115,29 @@ struct GameViewport {
     int height = 0;
 };
 
-enum class PersistPositions { Keep, Save };
-enum class GMeterAdvance { Skipped, Advanced, AdvancedAndShown };
-enum class GlowPresentation { RePresent, Settled };
-
-struct OverlayRefresh {
-    bool throttled = false;
-    bool showMain = false;
-    bool showCard = false;
-    bool place = false;
-    bool startGlow = false;
-    PanelSize main;
-    PanelSize card;
-    int mainX = 0;
-    int mainY = 0;
-    int cardX = 0;
-    int cardY = 0;
-};
+enum class OverlayEffect { None, Repaint, Relayout, RelayoutAndRaise, RetitleAndRepaint };
 
 class OverlayController {
 public:
-    OverlayRefresh Refresh(const TelemetrySnapshot& snapshot, const SettingsState& settings,
+    OverlayActions Refresh(const TelemetrySnapshot& snapshot, const SettingsState& settings,
         const GameViewport& viewport, bool onFoot, long long nowMs, bool force);
-    bool Throttled(long long nowMs, bool force = false) const;
-    PersistPositions ToggleDragMode();
-    PersistPositions ShouldPersistPositions() const;
-    GMeterAdvance StepGMeter(std::optional<Vec2> acceleration, bool showGMeter, long long nowMs);
-    bool StartGlow(long long nowMs, std::function<bool()> armTimer);
-    GlowPresentation StepGlow(const TelemetrySnapshot& snapshot, long long nowMs);
-    MainPanelRequest BuildRequest(const TelemetrySnapshot& snapshot, const SettingsState& settings) const;
+    OverlayActions ToggleDragMode(const TelemetrySnapshot& snapshot, const SettingsState& settings,
+        const GameViewport& viewport, bool onFoot, long long nowMs);
+    OverlayActions Shutdown();
+    OverlayActions StepGMeter(const TelemetrySnapshot& snapshot, const SettingsState& settings, long long nowMs);
+    OverlayActions WakeGlow(const TelemetrySnapshot& snapshot, long long nowMs);
+    OverlayActions StepGlow(const TelemetrySnapshot& snapshot, const SettingsState& settings, long long nowMs);
+    OverlayActions ApplyMenuEffect(OverlayEffect effect, const TelemetrySnapshot& snapshot,
+        const SettingsState& settings, const GameViewport& viewport, bool onFoot, long long nowMs);
     GForceReading CurrentGForce() const;
     bool DragMode() const { return dragMode; }
-    bool OverlaysLive() const { return overlayVisible || dragMode; }
-    void Reset();
 
 private:
+    bool Throttled(long long nowMs, bool force) const;
+    bool Live() const { return overlayVisible || dragMode; }
+    MainPanelRequest BuildRequest(const TelemetrySnapshot& snapshot, const SettingsState& settings) const;
+    void ResetAll();
+    TimerCommand SyncGMeterTimer(bool live);
     void AdvanceMeter(std::optional<Vec2> bodyAcceleration, double wallSeconds);
     GForceReading ReadMeter() const;
     void ClearMeter();
@@ -134,6 +149,9 @@ private:
     long long meterMs = 0;
     long long glowMs = 0;
     bool glowRunning = false;
+    bool glowStartPending = false;
+    bool gMeterTimerArmed = false;
+    bool gMeterStartPending = false;
     bool meterAvailable = false;
     double meterBodyGx = 0.0;
     double meterBodyGz = 0.0;
@@ -177,4 +195,3 @@ private:
     bool onFoot = false;
 };
 
-enum class OverlayEffect { None, Repaint, Relayout, RelayoutAndRaise, RetitleAndRepaint };
