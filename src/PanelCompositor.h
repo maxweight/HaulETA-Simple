@@ -10,7 +10,6 @@
 #include <optional>
 #include <vector>
 
-#include "Drawing.h"
 #include "Overlay.h"
 #include "Settings.h"
 
@@ -62,7 +61,8 @@ struct PanelFrames {
 
     int PanelHeight() const { return main.PanelHeight(); }
 
-    void BlitPreview(PixelTarget target, int panelX, int panelY, const std::optional<RECT>& clip) const;
+    void BlitPreview(uint32_t* pixels, int width, int height, int panelX, int panelY,
+        const std::optional<RECT>& clip) const;
 };
 
 struct PanelTextures {
@@ -75,7 +75,7 @@ struct PanelTextures {
 class MainPanelCompositor {
 public:
     explicit MainPanelCompositor(HINSTANCE module);
-    explicit MainPanelCompositor(PanelTextures&& textures);
+    explicit MainPanelCompositor(PanelTextures textures);
     ~MainPanelCompositor();
     MainPanelCompositor(const MainPanelCompositor&) = delete;
     MainPanelCompositor& operator=(const MainPanelCompositor&) = delete;

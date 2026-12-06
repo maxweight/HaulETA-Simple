@@ -437,7 +437,7 @@ MenuView SettingsMenu::Render(const SettingsState& settings, const TelemetrySnap
     const int panelX = previewBox.left + (kMenuColumnWidth - previewFrames.PanelWidth()) / 2;
     const int panelY = previewBox.top + ((kMenuTileBottom - kMenuTileTop) - previewFrames.PanelHeight()) / 2;
     const RECT previewClip{previewBox.left + 2, previewBox.top + 2, previewBox.right - 2, previewBox.bottom - 2};
-    previewFrames.BlitPreview(target, panelX, panelY, previewClip);
+    previewFrames.BlitPreview(target.pixels, target.width, target.height, panelX, panelY, previewClip);
 
     DrawTextIn(dc, fonts.menuTitle, Ref(kMenuText), MenuUpper(locale, text->settingsTitle).c_str(),
         RECT{kMenuPad + 22, 14, badge.left - 12, 38}, DT_LEFT | DT_END_ELLIPSIS);

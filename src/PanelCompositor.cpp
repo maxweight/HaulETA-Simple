@@ -8,6 +8,8 @@
 #include <utility>
 #include <vector>
 
+#include "Drawing.h"
+
 namespace {
 
 struct PanelFonts {
@@ -769,7 +771,9 @@ SurfaceFrame MakeSurfaceFrame(const Surface& surface, bool active, bool updated)
 
 }
 
-void PanelFrames::BlitPreview(PixelTarget target, int panelX, int panelY, const std::optional<RECT>& clip) const {
+void PanelFrames::BlitPreview(uint32_t* pixels, int width, int height, int panelX, int panelY,
+    const std::optional<RECT>& clip) const {
+    const PixelTarget target{pixels, width, height};
     BlendPremultiplied(target, main, panelX - kGlowMargin, panelY - kGlowMargin, clip);
     if (!gCard.Active()) return;
     BlendPremultiplied(target, gCard, panelX + main.PanelWidth() + kCardGap - kGlowMargin, panelY - kGlowMargin, clip);
@@ -792,7 +796,7 @@ struct MainPanelCompositor::CompositorState {
         }
     };
 
-    explicit CompositorState(PanelTextures&& panelTextures);
+    explicit CompositorState(PanelTextures panelTextures);
     ~CompositorState();
     CompositorState(const CompositorState&) = delete;
     CompositorState& operator=(const CompositorState&) = delete;
@@ -821,7 +825,7 @@ struct MainPanelCompositor::CompositorState {
     std::optional<bool> lastDragMode;
 };
 
-MainPanelCompositor::CompositorState::CompositorState(PanelTextures&& panelTextures)
+MainPanelCompositor::CompositorState::CompositorState(PanelTextures panelTextures)
     : textures(std::move(panelTextures)), diffuserMean(DiffuserMean(textures.diffuser)) {
     fonts.label = MakeFont(14, true);
     fonts.gForcePeak = MakeFont(16, false);
@@ -927,7 +931,7 @@ PanelFrames MainPanelCompositor::CompositorState::Render(const MainPanelRequest&
 MainPanelCompositor::MainPanelCompositor(HINSTANCE module)
     : state(std::make_unique<CompositorState>(LoadPanelTextures(module))) {}
 
-MainPanelCompositor::MainPanelCompositor(PanelTextures&& textures)
+MainPanelCompositor::MainPanelCompositor(PanelTextures textures)
     : state(std::make_unique<CompositorState>(std::move(textures))) {}
 
 MainPanelCompositor::~MainPanelCompositor() = default;
