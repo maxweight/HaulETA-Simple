@@ -18,7 +18,10 @@ struct Texture {
     int width = 0;
     int height = 0;
     std::vector<uint32_t> pixels;
-    bool Valid() const { return width > 0 && height > 0; }
+    bool Valid() const {
+        return width > 0 && height > 0 &&
+            pixels.size() == static_cast<size_t>(width) * static_cast<size_t>(height);
+    }
     Rgb At(int x, int y) const {
         const uint32_t p = pixels[static_cast<size_t>(std::clamp(y, 0, height - 1)) * width +
             std::clamp(x, 0, width - 1)];
@@ -62,9 +65,17 @@ struct PanelFrames {
     void BlitPreview(PixelTarget target, int panelX, int panelY, const std::optional<RECT>& clip) const;
 };
 
+struct PanelTextures {
+    Texture carbon;
+    Texture metal;
+    Texture paper;
+    Texture diffuser;
+};
+
 class MainPanelCompositor {
 public:
     explicit MainPanelCompositor(HINSTANCE module = nullptr);
+    explicit MainPanelCompositor(const PanelTextures& textures);
     ~MainPanelCompositor();
     MainPanelCompositor(const MainPanelCompositor&) = delete;
     MainPanelCompositor& operator=(const MainPanelCompositor&) = delete;
