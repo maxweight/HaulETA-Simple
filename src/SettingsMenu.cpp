@@ -229,6 +229,10 @@ GForceReading DemoGForceReading() {
     return demo;
 }
 
+PedalInput DemoPedalInput() {
+    return PedalInput{std::nullopt, 0.28f};
+}
+
 SettingsMenu::SettingsMenu(HINSTANCE module) : previewCompositor(module), openField(kHitNone), hotTarget(kHitNone) {
     fonts.Create();
 }
@@ -428,6 +432,9 @@ MenuView SettingsMenu::Render(const SettingsState& settings, const TelemetrySnap
     MainPanelRequest previewReq = MainPanelRequestFor(settings);
     previewReq.speedLimitMps = snapshot.speedLimitMps;
     previewReq.gForce = gForce;
+    previewReq.pedals = (snapshot.effectiveThrottle.has_value() || snapshot.effectiveBrake.has_value())
+        ? PedalInput{snapshot.effectiveThrottle, snapshot.effectiveBrake}
+        : DemoPedalInput();
     const PanelFrames previewFrames = previewCompositor.Render(previewReq);
     const int panelX = previewBox.left + (kMenuColumnWidth - previewFrames.PanelWidth()) / 2;
     const int panelY = previewBox.top + ((kMenuTileBottom - kMenuTileTop) - previewFrames.PanelHeight()) / 2;

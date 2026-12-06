@@ -262,6 +262,7 @@ private:
     int backgroundWidth = 0;
     std::optional<PanelBaseKey> panelBaseKey;
     std::optional<GForceReading> lastReading;
+    std::optional<PedalInput> lastPedals;
     std::optional<AccelerationUnit> lastAccelerationUnit;
     std::optional<GlowLevels> lastGlow;
     std::optional<bool> lastDragMode;

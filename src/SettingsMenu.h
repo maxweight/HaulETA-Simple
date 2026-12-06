@@ -76,6 +76,7 @@ struct Fonts {
 };
 
 GForceReading DemoGForceReading();
+PedalInput DemoPedalInput();
 
 struct MenuAction {
     bool repaint = false;

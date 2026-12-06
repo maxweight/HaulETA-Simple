@@ -93,6 +93,7 @@ bool RenderSurfaceSample(const TelemetrySnapshot& snapshot, const GMeter& meter,
     request.gMeterSeparate = separate;
     request.speedLimitMps = snapshot.speedLimitMps;
     request.gForce = meter.Read();
+    request.pedals = PedalInput{snapshot.effectiveThrottle, snapshot.effectiveBrake};
     request.glow = glow;
 
     const PanelFrames frames = compositor.Render(request);
@@ -114,6 +115,9 @@ int wmain(int argc, const wchar_t* const* argv) {
 
     TelemetrySnapshot snapshot;
     snapshot.speedLimitMps = 25.0f;
+    const PedalInput demoPedals = DemoPedalInput();
+    snapshot.effectiveThrottle = demoPedals.throttle;
+    snapshot.effectiveBrake = demoPedals.brake;
 
     GMeter demoMeter;
     SeedDemoGMeter(demoMeter);
