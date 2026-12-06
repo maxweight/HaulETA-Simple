@@ -14,7 +14,6 @@ function Invoke-BoundedTestRun {
 
     $startInfo = New-Object System.Diagnostics.ProcessStartInfo
     $startInfo.FileName = $Executable
-    $startInfo.WorkingDirectory = (Split-Path -Parent $Executable)
     $startInfo.UseShellExecute = $false
     $startInfo.RedirectStandardOutput = $true
     $startInfo.RedirectStandardError = $true
@@ -23,20 +22,14 @@ function Invoke-BoundedTestRun {
     [void]$process.Start()
     $stdout = $process.StandardOutput.ReadToEndAsync()
     $stderr = $process.StandardError.ReadToEndAsync()
-    $finished = $process.WaitForExit($TimeoutSeconds * 1000)
-    if (-not $finished) {
-        if (-not $process.HasExited) { $process.Kill() }
-        [void]$process.WaitForExit()
-        Write-Host ($stdout.Result)
-        Write-Host ($stderr.Result)
-        Write-Host "Tests timed out: $Executable exceeded the $TimeoutSeconds second suite timeout and was terminated."
-        $process.Dispose()
-        return $null
-    }
+    $completed = $process.WaitForExit($TimeoutSeconds * 1000)
+    if (-not $completed -and -not $process.HasExited) { $process.Kill() }
     [void]$process.WaitForExit()
     Write-Host ($stdout.Result)
     Write-Host ($stderr.Result)
-    $exitCode = $process.ExitCode
+    $exitCode = $null
+    if ($completed) { $exitCode = $process.ExitCode }
+    else { Write-Host "Tests timed out: $Executable exceeded the $TimeoutSeconds second suite timeout and was terminated." }
     $process.Dispose()
     return $exitCode
 }
