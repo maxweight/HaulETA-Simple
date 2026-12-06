@@ -829,10 +829,9 @@ PanelPaint MainPanelCompositor::MakePaint(const MainPanelRequest& request, int c
 }
 
 PanelFrames MainPanelCompositor::Render(const MainPanelRequest& request) {
-    const MainPanelLayout layout(request.showGMeter, request.gMeterSeparate, request.gMeterDisplayMode);
-    const PanelSize mainSize = layout.Main();
-    const PanelSize cardSize = layout.Card();
-    const int compositeWidth = layout.CardOffset() + cardSize.width;
+    const PanelSize mainSize = request.MainSize();
+    const PanelSize cardSize = request.CardSize();
+    const int compositeWidth = kGCardLeft + cardSize.width;
     const PanelPaint paint = MakePaint(request, compositeWidth);
     if (!canvas.Create(compositeWidth, kPanelHeight)) return PanelFrames{};
 
@@ -864,7 +863,7 @@ PanelFrames MainPanelCompositor::Render(const MainPanelRequest& request) {
     const bool panelDirty = baseDirty || surfacesDirty || cardSurfacesDirty;
     const bool mainUpdated = panelDirty || glowChanged || dragChanged ||
         (dynamicDirty && !request.gMeterSeparate);
-    const bool cardUpdated = layout.CardShown() && (panelDirty || glowChanged || dragChanged || dynamicDirty);
+    const bool cardUpdated = request.CardShown() && (panelDirty || glowChanged || dragChanged || dynamicDirty);
     if (mainUpdated || cardUpdated) {
         std::copy(panelBase.begin(), panelBase.end(), canvas.Pixels());
         if (request.showGMeter) {
@@ -876,7 +875,7 @@ PanelFrames MainPanelCompositor::Render(const MainPanelRequest& request) {
     if (mainUpdated)
         UpdateSurfaceFrame(mainSurface, canvas.Pixels(), compositeWidth, paint, request.glow, 0, mainSize.width);
     if (cardUpdated)
-        UpdateSurfaceFrame(cardSurface, canvas.Pixels(), compositeWidth, paint, request.glow, layout.CardOffset(), compositeWidth);
+        UpdateSurfaceFrame(cardSurface, canvas.Pixels(), compositeWidth, paint, request.glow, kGCardLeft, compositeWidth);
 
     lastReading = request.gForce;
     lastPedals = request.pedals;
@@ -886,6 +885,6 @@ PanelFrames MainPanelCompositor::Render(const MainPanelRequest& request) {
 
     PanelFrames frames;
     frames.main = MakeSurfaceFrame(mainSurface, true, mainUpdated);
-    frames.gCard = MakeSurfaceFrame(cardSurface, layout.CardShown(), cardUpdated);
+    frames.gCard = MakeSurfaceFrame(cardSurface, request.CardShown(), cardUpdated);
     return frames;
 }

@@ -8,7 +8,10 @@
 #include "../src/SettingsMenu.h"
 #include "../src/Telemetry.h"
 
+#include <algorithm>
+#include <cmath>
 #include <cstring>
+#include <iterator>
 #include <optional>
 #include <vector>
 #include <wincodec.h>
@@ -65,26 +68,35 @@ bool SavePng(const wchar_t* path, int width, int height, const std::vector<uint3
     return ok;
 }
 
-void SeedDemoGMeter(GMeter& meter) {
-    const Vec2 samples[] = {
+constexpr GlowLevels kDemoLowBeamGlow{0.78, 0.0, 0.0, 0.0};
+constexpr GlowLevels kDemoHighBeamIndicatorGlow{0.0, 0.90, 0.0, 0.85};
+
+GForceReading DemoSurfaceGForce() {
+    const Vec2 trail[] = {
         {0.0f, 0.0f},
-        {-0.4f, 0.2f},
-        {-0.9f, 0.4f},
-        {-1.4f, 0.5f},
-        {-1.8f, 0.5f},
-        {-2.1f, 0.4f},
-        {-2.3f, 0.3f},
-        {-2.2f, 0.2f},
-        {-1.9f, 0.2f},
-        {-1.6f, 0.2f},
-        {-1.5f, 0.3f}
+        {-0.014f, 0.007f},
+        {-0.040f, 0.018f},
+        {-0.075f, 0.030f},
+        {-0.112f, 0.037f},
+        {-0.147f, 0.038f},
+        {-0.177f, 0.036f},
+        {-0.193f, 0.030f},
+        {-0.193f, 0.027f},
+        {-0.183f, 0.025f},
+        {-0.173f, 0.027f}
     };
-    for (const Vec2& s : samples) {
-        meter.Advance(s, 0.05);
+    GForceReading reading;
+    reading.available = true;
+    reading.bodyG = trail[std::size(trail) - 1];
+    reading.magnitude = std::hypot(static_cast<double>(reading.bodyG.x), static_cast<double>(reading.bodyG.z));
+    for (const Vec2& point : trail) {
+        reading.trail.push_back(point);
+        reading.peak = std::max(reading.peak, std::hypot(static_cast<double>(point.x), static_cast<double>(point.z)));
     }
+    return reading;
 }
 
-bool RenderSurfaceSample(const TelemetrySnapshot& snapshot, const GMeter& meter, bool light,
+bool RenderSurfaceSample(const TelemetrySnapshot& snapshot, const GForceReading& gForce, bool light,
     bool separate, const GlowLevels& glow, MainPanelCompositor& compositor,
     std::vector<uint32_t>& out, int outW, int outH, int x, int y) {
     MainPanelRequest request;
@@ -92,7 +104,7 @@ bool RenderSurfaceSample(const TelemetrySnapshot& snapshot, const GMeter& meter,
     request.showGMeter = true;
     request.gMeterSeparate = separate;
     request.speedLimitMps = snapshot.speedLimitMps;
-    request.gForce = meter.Read();
+    request.gForce = gForce;
     request.pedals = PedalInput{snapshot.effectiveThrottle, snapshot.effectiveBrake};
     request.glow = glow;
 
@@ -119,23 +131,20 @@ int wmain(int argc, const wchar_t* const* argv) {
     snapshot.effectiveThrottle = demoPedals.throttle;
     snapshot.effectiveBrake = demoPedals.brake;
 
-    GMeter demoMeter;
-    SeedDemoGMeter(demoMeter);
-
     constexpr int kPreviewW = 492;
     constexpr int kPreviewH = 292;
     std::vector<uint32_t> preview;
     FillCheckerboard(preview, kPreviewW, kPreviewH);
 
+    const GForceReading demoGForce = DemoSurfaceGForce();
     bool samplesRendered =
-        RenderSurfaceSample(snapshot, demoMeter, false, false, GlowLevels{kLowBeamGlow, 0.0, 0.0, 0.0},
+        RenderSurfaceSample(snapshot, demoGForce, false, false, kDemoLowBeamGlow,
             compositor, preview, kPreviewW, kPreviewH, 18, 12);
-    samplesRendered = RenderSurfaceSample(snapshot, demoMeter, true, false, GlowLevels{},
+    samplesRendered = RenderSurfaceSample(snapshot, demoGForce, true, false, GlowLevels{},
         compositor, preview, kPreviewW, kPreviewH, 18, 148) && samplesRendered;
-    samplesRendered = RenderSurfaceSample(snapshot, demoMeter, false, true,
-        GlowLevels{0.0, kHighBeamGlow, 0.0, 0.85}, compositor, preview, kPreviewW, kPreviewH, 250, 12) &&
-        samplesRendered;
-    samplesRendered = RenderSurfaceSample(snapshot, demoMeter, true, true, GlowLevels{},
+    samplesRendered = RenderSurfaceSample(snapshot, demoGForce, false, true,
+        kDemoHighBeamIndicatorGlow, compositor, preview, kPreviewW, kPreviewH, 250, 12) && samplesRendered;
+    samplesRendered = RenderSurfaceSample(snapshot, demoGForce, true, true, GlowLevels{},
         compositor, preview, kPreviewW, kPreviewH, 250, 148) && samplesRendered;
 
     const bool previewOk = SavePng(argv[1], kPreviewW, kPreviewH, preview);
