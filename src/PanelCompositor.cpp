@@ -164,6 +164,25 @@ Texture LoadTexture(HINSTANCE module, int resourceId) {
     return texture;
 }
 
+double DiffuserMean(const Texture& texture) {
+    if (!texture.Valid()) return 0.0;
+    double total = 0.0;
+    for (const uint32_t p : texture.pixels)
+        total += static_cast<double>((p >> 16) & 255) + static_cast<double>((p >> 8) & 255) +
+            static_cast<double>(p & 255);
+    return total / (3.0 * static_cast<double>(texture.pixels.size()));
+}
+
+PanelTextures LoadPanelTextures(HINSTANCE module) {
+    PanelTextures textures;
+    if (!module) return textures;
+    textures.carbon = LoadTexture(module, kCarbonTextureId);
+    textures.metal = LoadTexture(module, kMetalGMeterTextureId);
+    textures.paper = LoadTexture(module, kPaperTextureId);
+    textures.diffuser = LoadTexture(module, kDiffuserTextureId);
+    return textures;
+}
+
 std::vector<uint32_t> BuildPanelBackground(const PanelPaint& paint, int width) {
     std::vector<uint32_t> background(static_cast<size_t>(width) * kPanelHeight, 0);
     for (int y = 0; y < kPanelHeight; ++y) {
@@ -772,7 +791,7 @@ struct MainPanelCompositor::CompositorState {
         }
     };
 
-    explicit CompositorState(HINSTANCE module);
+    explicit CompositorState(const PanelTextures& panelTextures);
     ~CompositorState();
     CompositorState(const CompositorState&) = delete;
     CompositorState& operator=(const CompositorState&) = delete;
@@ -788,10 +807,7 @@ struct MainPanelCompositor::CompositorState {
     std::vector<uint32_t> background;
     std::vector<uint32_t> panelBase;
     PanelFonts fonts;
-    Texture carbonTexture;
-    Texture metalTexture;
-    Texture paperTexture;
-    Texture diffuserTexture;
+    PanelTextures textures;
     double diffuserMean = 0.0;
     bool backgroundValid = false;
     bool backgroundLight = false;
@@ -804,18 +820,8 @@ struct MainPanelCompositor::CompositorState {
     std::optional<bool> lastDragMode;
 };
 
-MainPanelCompositor::CompositorState::CompositorState(HINSTANCE module) {
-    if (module) {
-        carbonTexture = LoadTexture(module, kCarbonTextureId);
-        metalTexture = LoadTexture(module, kMetalGMeterTextureId);
-        paperTexture = LoadTexture(module, kPaperTextureId);
-        diffuserTexture = LoadTexture(module, kDiffuserTextureId);
-        if (diffuserTexture.Valid()) {
-            for (const uint32_t p : diffuserTexture.pixels)
-                diffuserMean += static_cast<double>((p >> 16) & 255) + static_cast<double>((p >> 8) & 255) + static_cast<double>(p & 255);
-            diffuserMean /= 3.0 * diffuserTexture.pixels.size();
-        }
-    }
+MainPanelCompositor::CompositorState::CompositorState(const PanelTextures& panelTextures)
+    : textures(panelTextures), diffuserMean(DiffuserMean(panelTextures.diffuser)) {
     fonts.label = MakeFont(14, true);
     fonts.gForcePeak = MakeFont(16, false);
     fonts.smallLabel = MakeFont(13, true);
@@ -848,10 +854,10 @@ PanelPaint MainPanelCompositor::CompositorState::MakePaint(const MainPanelReques
     paint.compositeWidth = compositeWidth;
     paint.dragMode = request.dragMode;
     paint.fonts = fonts;
-    paint.carbon = &carbonTexture;
-    paint.metal = &metalTexture;
-    paint.paper = &paperTexture;
-    paint.diffuser = &diffuserTexture;
+    paint.carbon = &textures.carbon;
+    paint.metal = &textures.metal;
+    paint.paper = &textures.paper;
+    paint.diffuser = &textures.diffuser;
     paint.diffuserMean = diffuserMean;
     return paint;
 }
@@ -917,7 +923,11 @@ PanelFrames MainPanelCompositor::CompositorState::Render(const MainPanelRequest&
     return frames;
 }
 
-MainPanelCompositor::MainPanelCompositor(HINSTANCE module) : state(std::make_unique<CompositorState>(module)) {}
+MainPanelCompositor::MainPanelCompositor(HINSTANCE module)
+    : state(std::make_unique<CompositorState>(LoadPanelTextures(module))) {}
+
+MainPanelCompositor::MainPanelCompositor(const PanelTextures& textures)
+    : state(std::make_unique<CompositorState>(textures)) {}
 
 MainPanelCompositor::~MainPanelCompositor() = default;
 
