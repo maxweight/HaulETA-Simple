@@ -133,10 +133,6 @@ void PresentRequest(const MainPanelRequest& request, const SettingsState& settin
     if (frames.gCard.Active() && frames.gCard.Updated()) PresentFrame(g_gWindow, frames.gCard, settings);
 }
 
-void PresentAll(const SettingsState& settings) {
-    PresentRequest(g_overlay.BuildRequest(g_telemetry.Read(), settings), settings);
-}
-
 void ApplyWindowTransparency(const SettingsState& settings) {
     if (g_retainedMain.active)
         PresentLayered(g_window.load(), g_retainedMain.source, g_retainedMain.width, g_retainedMain.height, settings);
@@ -234,7 +230,7 @@ GameViewport CaptureGameViewport() {
     return viewport;
 }
 
-void SetWindowMovable(bool movable, const SettingsState& settings) {
+void SetWindowMovable(bool movable) {
     for (HWND window : {g_window.load(), g_gWindow}) {
         if (!window) continue;
         LONG_PTR ex = GetWindowLongPtrW(window, GWL_EXSTYLE);
@@ -244,7 +240,10 @@ void SetWindowMovable(bool movable, const SettingsState& settings) {
         SetWindowPos(window, nullptr, 0, 0, 0, 0,
             SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
     }
-    PresentAll(settings);
+}
+
+std::wstring WindowTitle(const wchar_t* caption) {
+    return std::wstring(kVersionTitle) + L" - " + caption;
 }
 
 void ApplyOverlayActions(HWND window, const OverlayActions& actions, const SettingsState& settings) {
@@ -254,8 +253,15 @@ void ApplyOverlayActions(HWND window, const OverlayActions& actions, const Setti
         if (main) PlaceWindow(main, placement.main, placement.mainX, placement.mainY, placement.place, placement.showMain);
         PlaceWindow(g_gWindow, placement.card, placement.cardX, placement.cardY, placement.place, placement.showCard);
     }
-    if (actions.movable) SetWindowMovable(*actions.movable, settings);
+    if (actions.movable) SetWindowMovable(*actions.movable);
     if (actions.persistPositions) SavePositions(g_settings);
+    if (actions.retitle) {
+        const UiText* text = TextFor(settings);
+        if (g_opacityMenu) SetWindowTextW(g_opacityMenu, WindowTitle(text->settingsTitle).c_str());
+        if (g_gWindow) SetWindowTextW(g_gWindow, WindowTitle(text->showGMeter).c_str());
+    }
+    if (actions.raiseMenu && g_opacityMenu)
+        SetWindowPos(g_opacityMenu, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
     if (actions.glowTimer == TimerCommand::Start) {
         if (window) SetTimer(window, kGlowTimerId, 16, nullptr);
     } else if (actions.glowTimer == TimerCommand::Stop) {
@@ -278,32 +284,17 @@ void RefreshOverlayState(const SettingsState& settings, bool force = false) {
     ApplyOverlayActions(g_window.load(), actions, settings);
 }
 
-std::wstring WindowTitle(const wchar_t* caption) {
-    return std::wstring(kVersionTitle) + L" - " + caption;
-}
-
-void ApplyMenuOverlay(OverlayEffect effect, const SettingsState& settings, HWND hwnd) {
-    if (effect == OverlayEffect::RetitleAndRepaint) {
-        const UiText* text = TextFor(settings);
-        if (g_opacityMenu) SetWindowTextW(g_opacityMenu, WindowTitle(text->settingsTitle).c_str());
-        if (g_gWindow) SetWindowTextW(g_gWindow, WindowTitle(text->showGMeter).c_str());
-        PresentAll(settings);
-    } else if (effect == OverlayEffect::Relayout || effect == OverlayEffect::RelayoutAndRaise) {
-        RefreshOverlayState(settings, true);
-        PresentAll(settings);
-    } else if (effect == OverlayEffect::Repaint) {
-        PresentAll(settings);
-    }
-    if (effect == OverlayEffect::RelayoutAndRaise) {
-        SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-    }
-}
-
 void ApplyMenuAction(HWND hwnd, const MenuAction& action, const SettingsState& settings) {
     if (action.releaseMouse) ReleaseCapture();
     if (action.captureMouse) SetCapture(hwnd);
-    if (action.overlay != OverlayEffect::None) ApplyMenuOverlay(action.overlay, settings, hwnd);
-    else if (action.applyLiveTransparency) ApplyWindowTransparency(settings);
+    if (action.overlay != OverlayEffect::None) {
+        g_gameLog.Poll();
+        g_gameWindow = FindGameWindow();
+        ApplyOverlayActions(hwnd, g_overlay.ApplyMenuEffect(action.overlay, g_telemetry.Read(), settings,
+            CaptureGameViewport(), g_gameLog.OnFoot(), SteadyMillis()), settings);
+    } else if (action.applyLiveTransparency) {
+        ApplyWindowTransparency(settings);
+    }
     if (action.commitSettings) HostSettingsStore().Save(settings);
     if (action.closeRequested) ShowWindow(hwnd, SW_HIDE);
     if (action.repaint) InvalidateRect(hwnd, nullptr, FALSE);
@@ -423,6 +414,7 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     case WM_HOTKEY:
         if (wParam == kMoveHotkeyId) {
             ApplyOverlayActions(hwnd, g_overlay.ToggleDragMode(), g_settings);
+            RefreshOverlayState(g_settings, true);
         } else if (wParam == kOpacityHotkeyId) {
             ToggleOpacityMenu();
         }
@@ -439,7 +431,6 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             return 0;
         }
         RefreshOverlayState(g_settings);
-        PresentAll(g_settings);
         if (g_opacityMenu && IsWindowVisible(g_opacityMenu)) {
             SetWindowPos(g_opacityMenu, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
             InvalidateRect(g_opacityMenu, nullptr, FALSE);
@@ -542,7 +533,6 @@ void WindowMain() {
         nullptr, nullptr, g_module, nullptr);
     if (window) {
         g_window = window;
-        PresentAll(g_settings);
         ShowWindow(window, SW_HIDE);
         RefreshOverlayState(g_settings, true);
         MSG msg{};
@@ -567,7 +557,6 @@ void WindowMain() {
     UnregisterClassW(wc.lpszClassName, g_module);
     g_gameLog = GameLogWatcher{};
     g_menu.reset();
-    g_overlay.Reset();
 }
 
 void StopWindow() {
