@@ -15,9 +15,13 @@
 #include <common/scssdk_telemetry_truck_common_channels.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cstdint>
+#include <future>
 #include <optional>
 #include <string>
+#include <thread>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -123,7 +127,8 @@ void Publish(const ChannelCall& channel, const scs_value_t* value) {
 
 void PublishEvent(const FakeScsApi& fake, scs_event_t event) {
     const EventCall* entry = fake.FindEvent(event);
-    if (!entry || !entry->callback) return;
+    REQUIRE(entry != nullptr);
+    REQUIRE(entry->callback != nullptr);
     entry->callback(entry->event, nullptr, entry->context);
 }
 
@@ -207,16 +212,32 @@ const std::vector<LampGroupExpectation> kLampGroups = {
     {{"truck.light.parking", "truck.light.beam.low", "truck.light.beam.high"}},
 };
 
+constexpr std::chrono::milliseconds kSnapshotReadBound{5000};
+
+bool ReadSnapshotWithinBound(const Telemetry& telemetry, TelemetrySnapshot& observed) {
+    std::packaged_task<TelemetrySnapshot()> read{[&telemetry] { return telemetry.Read(); }};
+    std::future<TelemetrySnapshot> pending = read.get_future();
+    std::thread worker{std::move(read)};
+    if (pending.wait_for(kSnapshotReadBound) == std::future_status::timeout) {
+        worker.detach();
+        return false;
+    }
+    observed = pending.get();
+    worker.join();
+    return true;
+}
+
 struct LampObserver {
     int calls = 0;
     bool readInsideCallback = false;
+    bool readTimedOut = false;
     TelemetrySnapshot observedInsideCallback;
     Telemetry* telemetry = nullptr;
 
     void operator()() {
         ++calls;
         if (!telemetry) return;
-        observedInsideCallback = telemetry->Read();
+        readTimedOut = !ReadSnapshotWithinBound(*telemetry, observedInsideCallback);
         readInsideCallback = true;
     }
 };
@@ -302,7 +323,8 @@ constexpr scs_value_t DPlacementValue(float heading, float pitch, float roll) {
 
 void PublishEvent(const FakeScsApi& fake, scs_event_t event, const void* eventInfo) {
     const EventCall* entry = fake.FindEvent(event);
-    if (!entry || !entry->callback) return;
+    REQUIRE(entry != nullptr);
+    REQUIRE(entry->callback != nullptr);
     entry->callback(entry->event, eventInfo, entry->context);
 }
 
@@ -313,15 +335,13 @@ void DriveFrame(const FakeScsApi& fake, const MotionStep& step) {
     PublishEvent(fake, SCS_TELEMETRY_EVENT_frame_start, &start);
     const ChannelCall* velocity = fake.FindChannel("truck.local.velocity.linear");
     const ChannelCall* placement = fake.FindChannel("truck.world.placement");
-    if (velocity) {
-        const scs_value_t value = step.mistypedVelocity ? U32Value(70)
-            : FVectorValue(step.velocityX, step.velocityY, step.velocityZ);
-        Publish(*velocity, step.hasVelocity ? &value : nullptr);
-    }
-    if (placement) {
-        const scs_value_t value = DPlacementValue(step.heading, step.pitch, step.roll);
-        Publish(*placement, step.hasOrientation ? &value : nullptr);
-    }
+    REQUIRE(velocity != nullptr);
+    REQUIRE(placement != nullptr);
+    const scs_value_t velocityValue = step.mistypedVelocity ? U32Value(70)
+        : FVectorValue(step.velocityX, step.velocityY, step.velocityZ);
+    Publish(*velocity, step.hasVelocity ? &velocityValue : nullptr);
+    const scs_value_t placementValue = DPlacementValue(step.heading, step.pitch, step.roll);
+    Publish(*placement, step.hasOrientation ? &placementValue : nullptr);
     PublishEvent(fake, SCS_TELEMETRY_EVENT_frame_end);
 }
 
@@ -651,6 +671,7 @@ TEST_CASE("the lamp callback can read the snapshot without deadlocking") {
     const scs_value_t on = BoolValue(true);
     Publish(*channel, &on);
 
+    REQUIRE_FALSE(observer.readTimedOut);
     REQUIRE(observer.readInsideCallback);
     CHECK(observer.observedInsideCallback.leftBlinker);
 }
@@ -2590,7 +2611,9 @@ int CenterY(const RECT& r) { return (r.top + r.bottom) / 2; }
 
 std::wstring TemporaryFilePath(const wchar_t* name) {
     wchar_t tempDir[MAX_PATH]{};
-    if (GetTempPathW(MAX_PATH, tempDir) == 0) return std::wstring();
+    const DWORD length = GetTempPathW(MAX_PATH, tempDir);
+    REQUIRE(length != 0);
+    REQUIRE(length < MAX_PATH);
     return std::wstring(tempDir) + name;
 }
 
@@ -2622,7 +2645,7 @@ public:
     const wchar_t* Text() const { return file.Text(); }
 
     void Write(const wchar_t* section, const wchar_t* key, const wchar_t* value) const {
-        WritePrivateProfileStringW(section, key, value, Text());
+        REQUIRE(WritePrivateProfileStringW(section, key, value, Text()) != FALSE);
     }
 
     SettingsStore Store() const { return SettingsStore(Path()); }
@@ -2637,22 +2660,47 @@ public:
 
     const std::wstring& Path() const { return file.Path(); }
 
-    void Append(const char* text) const { Write(text, OPEN_ALWAYS, FILE_APPEND_DATA); }
-    void Replace(const char* text) const { Write(text, CREATE_ALWAYS, GENERIC_WRITE); }
+    void Append(const std::string& text) const { Append(std::vector<std::string>{text}); }
+    void Replace(const std::string& text) const { Replace(std::vector<std::string>{text}); }
+    void Append(const std::vector<std::string>& segments) const { Write(segments, OPEN_ALWAYS, FILE_APPEND_DATA); }
+    void Replace(const std::vector<std::string>& segments) const { Write(segments, CREATE_ALWAYS, GENERIC_WRITE); }
 
 private:
-    void Write(const char* text, DWORD disposition, DWORD access) const {
+    void Write(const std::vector<std::string>& segments, DWORD disposition, DWORD access) const {
         HANDLE handle = CreateFileW(Path().c_str(), access, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
             nullptr, disposition, FILE_ATTRIBUTE_NORMAL, nullptr);
-        if (handle == INVALID_HANDLE_VALUE) return;
-        const std::string content(text);
-        DWORD written = 0;
-        WriteFile(handle, content.data(), static_cast<DWORD>(content.size()), &written, nullptr);
-        CloseHandle(handle);
+        REQUIRE(handle != INVALID_HANDLE_VALUE);
+        for (const std::string& segment : segments) {
+            REQUIRE(segment.size() <= static_cast<size_t>(MAXDWORD));
+            const DWORD expected = static_cast<DWORD>(segment.size());
+            DWORD written = 0;
+            const BOOL wrote = WriteFile(handle, segment.data(), expected, &written, nullptr);
+            REQUIRE(wrote != FALSE);
+            REQUIRE(written == expected);
+        }
+        const BOOL closed = CloseHandle(handle);
+        REQUIRE(closed != FALSE);
     }
 
     TemporaryFile file;
 };
+
+constexpr size_t kSpecLogReadSizeBytes = 1024u * 1024u;
+
+const char* const kFillerLogText = "ambient walker traffic sample";
+
+std::string FillerLog(size_t bytes) {
+    const std::string sample(kFillerLogText);
+    std::string out;
+    out.reserve(bytes);
+    while (out.size() < bytes) {
+        const size_t remaining = bytes - out.size();
+        const size_t content = remaining > 1 ? std::min(remaining - 1, sample.size()) : 0;
+        out.append(sample.data(), content);
+        out.push_back('\n');
+    }
+    return out;
+}
 
 struct SettingsMenuFixture {
     SettingsMenu menu{nullptr};
@@ -2742,9 +2790,11 @@ TEST_CASE("settings store falls back to defaults for unknown values") {
     ini.Write(L"appearance", L"units", L"knots");
     ini.Write(L"appearance", L"acceleration_units", L"ms3");
     ini.Write(L"layout", L"gmeter_display", L"unknown");
+    ini.Write(L"layout", L"show_gmeter", L"0");
 
     const SettingsState settings = ini.Store().Load();
 
+    CHECK_FALSE(settings.showGMeter);
     CHECK_FALSE(settings.lightTheme);
     CHECK(settings.language == 0);
     CHECK_FALSE(settings.useMph);
@@ -3474,6 +3524,74 @@ TEST_CASE("game log watcher moves its file handle and never copies it") {
     CHECK_FALSE(std::is_copy_assignable_v<GameLogWatcher>);
     CHECK(std::is_move_constructible_v<GameLogWatcher>);
     CHECK(std::is_move_assignable_v<GameLogWatcher>);
+}
+
+TEST_CASE("game log watcher reassembles a walker line split across the read chunk boundary") {
+    const TemporaryLogFile log(L"HaulETA_test_gamelog_chunk.log");
+    const std::string enterLine = "[TMRealWalk] [walker] enter at world 21.75\n";
+    const std::string exitLine = "[TMRealWalk] [walker] exit at world 21.75\n";
+    const size_t enterSplit = enterLine.size() / 2;
+    const size_t exitSplit = exitLine.size() / 2;
+
+    log.Replace({FillerLog(kSpecLogReadSizeBytes - enterSplit), enterLine.substr(0, enterSplit),
+        enterLine.substr(enterSplit)});
+    GameLogWatcher watcher(AtPath(log.Path()));
+    REQUIRE_FALSE(watcher.OnFoot());
+
+    watcher.Poll();
+    CHECK(watcher.OnFoot());
+
+    log.Append({FillerLog(kSpecLogReadSizeBytes - exitSplit), exitLine.substr(0, exitSplit),
+        exitLine.substr(exitSplit)});
+    watcher.Poll();
+    CHECK_FALSE(watcher.OnFoot());
+}
+
+TEST_CASE("game log watcher discards an oversized partial line and keeps later walker lines") {
+    const TemporaryLogFile log(L"HaulETA_test_gamelog_overflow.log");
+    const std::string enterLine = "[TMRealWalk] [walker] enter at world 16.5\n";
+    const std::string exitLine = "[TMRealWalk] [walker] exit at world 16.5\n";
+    const std::string oversizedExitLine = std::string("[TMRealWalk] [walker] exit at world 16.5")
+        + std::string(2 * kSpecLogReadSizeBytes, 'x') + "\n";
+    const std::string walkerTraffic = "[TMRealWalk] [walker] crossing world 16.5\n";
+
+    log.Replace(enterLine);
+    GameLogWatcher watcher(AtPath(log.Path()));
+    watcher.Poll();
+    REQUIRE(watcher.OnFoot());
+
+    log.Append({oversizedExitLine, walkerTraffic});
+    watcher.Poll();
+    CHECK(watcher.OnFoot());
+
+    log.Append(exitLine);
+    watcher.Poll();
+    CHECK_FALSE(watcher.OnFoot());
+}
+
+TEST_CASE("game log watcher polling a moved-from watcher is a no-op") {
+    const TemporaryLogFile log(L"HaulETA_test_gamelog_moved_from.log");
+    const std::string enterLine = "[TMRealWalk] [walker] enter at world 6.5\n";
+    const std::string exitLine = "[TMRealWalk] [walker] exit at world 6.5\n";
+    log.Replace(enterLine);
+    GameLogWatcher watcher(AtPath(log.Path()));
+    watcher.Poll();
+    REQUIRE(watcher.OnFoot());
+
+    GameLogWatcher moved(std::move(watcher));
+    REQUIRE(moved.OnFoot());
+
+    log.Append(enterLine);
+    watcher.Poll();
+    const bool onFootBeforeMovedPoll = watcher.OnFoot();
+    CHECK_FALSE(onFootBeforeMovedPoll);
+    watcher.Poll();
+    CHECK(watcher.OnFoot() == onFootBeforeMovedPoll);
+    CHECK(moved.OnFoot());
+
+    log.Append(exitLine);
+    moved.Poll();
+    CHECK_FALSE(moved.OnFoot());
 }
 
 namespace {
