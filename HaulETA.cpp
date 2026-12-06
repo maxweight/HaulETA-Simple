@@ -263,12 +263,14 @@ void ApplyOverlayActions(HWND window, const OverlayActions& actions, const Setti
     if (actions.raiseMenu && g_opacityMenu)
         SetWindowPos(g_opacityMenu, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
     if (actions.glowTimer == TimerCommand::Start) {
-        if (window) SetTimer(window, kGlowTimerId, 16, nullptr);
+        if (window && !SetTimer(window, kGlowTimerId, 16, nullptr))
+            LogWarning("HaulETA: the panel glow timer could not be armed.");
     } else if (actions.glowTimer == TimerCommand::Stop) {
         if (window) KillTimer(window, kGlowTimerId);
     }
     if (actions.gMeterTimer == TimerCommand::Start) {
-        if (window) SetTimer(window, kGMeterTimerId, kGMeterIntervalMs, nullptr);
+        if (window && !SetTimer(window, kGMeterTimerId, kGMeterIntervalMs, nullptr))
+            LogWarning("HaulETA: the G-meter timer could not be armed.");
     } else if (actions.gMeterTimer == TimerCommand::Stop) {
         if (window) KillTimer(window, kGMeterTimerId);
     }
@@ -413,8 +415,10 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     }
     case WM_HOTKEY:
         if (wParam == kMoveHotkeyId) {
-            ApplyOverlayActions(hwnd, g_overlay.ToggleDragMode(), g_settings);
-            RefreshOverlayState(g_settings, true);
+            g_gameLog.Poll();
+            g_gameWindow = FindGameWindow();
+            ApplyOverlayActions(hwnd, g_overlay.ToggleDragMode(g_telemetry.Read(), g_settings,
+                CaptureGameViewport(), g_gameLog.OnFoot(), SteadyMillis()), g_settings);
         } else if (wParam == kOpacityHotkeyId) {
             ToggleOpacityMenu();
         }

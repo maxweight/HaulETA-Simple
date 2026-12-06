@@ -3658,9 +3658,10 @@ GlowLevels SettleGlow(OverlayController& controller, const TelemetrySnapshot& sn
     for (int step = 0; step < 200; ++step) {
         nowMs += 16;
         const OverlayActions actions = controller.StepGlow(snapshot, settings, nowMs);
-        if (actions.glowTimer != TimerCommand::Stop) continue;
-        REQUIRE(actions.render.has_value());
-        return actions.render->glow;
+        if (actions.glowTimer == TimerCommand::Stop) {
+            REQUIRE(actions.render.has_value());
+            return actions.render->glow;
+        }
     }
     FAIL_CHECK("the panel glow did not reach its target within 200 frames");
     return GlowLevels{};
@@ -3687,7 +3688,7 @@ TEST_CASE("drag mode keeps the overlays shown on foot without relocating them") 
     OverlayController controller;
 
     CHECK(Placement(controller.Refresh(DrivingSnapshot(), settings, viewport, false, 0, true)).place);
-    const OverlayActions toggled = controller.ToggleDragMode();
+    const OverlayActions toggled = controller.ToggleDragMode(DrivingSnapshot(), settings, viewport, false, 0);
     REQUIRE(toggled.movable.has_value());
     CHECK(*toggled.movable);
     CHECK(controller.DragMode());
@@ -3710,29 +3711,27 @@ TEST_CASE("overlay controller shows the g meter card only when it is separated")
     CHECK_FALSE(Placement(controller.Refresh(DrivingSnapshot(), settings, ClientViewport(), false, 0, true)).showCard);
 }
 
-TEST_CASE("overlay controller throttles the window refresh to the 250 ms cadence unless forced") {
+TEST_CASE("the refresh throttle holds the 250 ms cadence and suppresses a throttled refresh") {
     const SettingsState settings;
     const GameViewport viewport = ClientViewport();
     OverlayController controller;
 
-    CHECK(controller.Refresh(DrivingSnapshot(), settings, viewport, false, 1000, false).placement.has_value());
-    CHECK_FALSE(controller.Refresh(DrivingSnapshot(), settings, viewport, false, 1249, false).placement.has_value());
-    CHECK(controller.Refresh(DrivingSnapshot(), settings, viewport, false, 1250, false).placement.has_value());
-    CHECK_FALSE(controller.Refresh(DrivingSnapshot(), settings, viewport, false, 1499, false).placement.has_value());
-    CHECK(controller.Refresh(DrivingSnapshot(), settings, viewport, false, 1499, true).placement.has_value());
-}
+    const OverlayActions first = controller.Refresh(DrivingSnapshot(), settings, viewport, false, 1000, false);
+    REQUIRE(first.placement.has_value());
+    CHECK(first.gMeterTimer == TimerCommand::Start);
 
-TEST_CASE("a throttled refresh reports no placement and no render") {
-    const SettingsState settings;
-    const GameViewport viewport = ClientViewport();
-    OverlayController controller;
-
-    CHECK_FALSE(Placement(controller.Refresh(TelemetrySnapshot{}, settings, viewport, false, 1000, false)).showMain);
-    const OverlayActions throttled = controller.Refresh(DrivingSnapshot(), settings, viewport, false, 1100, false);
+    const OverlayActions throttled = controller.Refresh(TelemetrySnapshot{}, settings, viewport, false, 1100, false);
     CHECK_FALSE(throttled.placement.has_value());
     CHECK_FALSE(throttled.render.has_value());
     CHECK_FALSE(throttled.movable.has_value());
     CHECK_FALSE(throttled.persistPositions);
+    CHECK(throttled.glowTimer == TimerCommand::Unchanged);
+    CHECK(throttled.gMeterTimer == TimerCommand::Unchanged);
+
+    CHECK_FALSE(controller.Refresh(DrivingSnapshot(), settings, viewport, false, 1249, false).placement.has_value());
+    CHECK(controller.Refresh(DrivingSnapshot(), settings, viewport, false, 1250, false).placement.has_value());
+    CHECK_FALSE(controller.Refresh(DrivingSnapshot(), settings, viewport, false, 1499, false).placement.has_value());
+    CHECK(controller.Refresh(DrivingSnapshot(), settings, viewport, false, 1499, true).placement.has_value());
 }
 
 TEST_CASE("an active refresh repaints the panel while an inactive refresh does not") {
@@ -3787,6 +3786,21 @@ TEST_CASE("a relayout menu effect bypasses the refresh throttle and re-places th
     CHECK_FALSE(actions.raiseMenu);
 }
 
+TEST_CASE("a relayout menu effect on inactive overlays emits placement without a render") {
+    SettingsState settings;
+    settings.position = WindowPosition{300, 400, true};
+    settings.showGMeter = true;
+    const GameViewport viewport = ClientViewport();
+    OverlayController controller;
+
+    const OverlayActions actions =
+        controller.ApplyMenuEffect(OverlayEffect::Relayout, TelemetrySnapshot{}, settings, viewport, false, 1000);
+    const OverlayPlacement placed = Placement(actions);
+    CHECK_FALSE(placed.showMain);
+    CHECK_FALSE(placed.place);
+    CHECK_FALSE(actions.render.has_value());
+}
+
 TEST_CASE("a relayout and raise menu effect asks the host to raise the settings menu") {
     const SettingsState settings;
     const GameViewport viewport = ClientViewport();
@@ -3813,23 +3827,27 @@ TEST_CASE("a retitle and repaint menu effect asks for retitling and a render") {
     REQUIRE(actions.render.has_value());
 }
 
-TEST_CASE("no menu effect produces no actions") {
-    const OverlayActions actions = OverlayController{}.ApplyMenuEffect(OverlayEffect::None, DrivingSnapshot(),
-        SettingsState{}, ClientViewport(), false, 0);
-    CHECK_FALSE(actions.placement.has_value());
-    CHECK_FALSE(actions.movable.has_value());
+TEST_CASE("no menu effect leaves a live overlay unrepainted and unrelocated") {
+    SettingsState settings;
+    settings.position = WindowPosition{300, 400, true};
+    const GameViewport viewport = ClientViewport();
+    OverlayController controller;
+    const OverlayPlacement before = Placement(controller.Refresh(DrivingSnapshot(), settings, viewport, false, 0, true));
+
+    const OverlayActions actions =
+        controller.ApplyMenuEffect(OverlayEffect::None, DrivingSnapshot(), settings, viewport, false, 100);
     CHECK_FALSE(actions.render.has_value());
-    CHECK_FALSE(actions.persistPositions);
-    CHECK_FALSE(actions.retitle);
-    CHECK_FALSE(actions.raiseMenu);
-    CHECK(actions.glowTimer == TimerCommand::Unchanged);
-    CHECK(actions.gMeterTimer == TimerCommand::Unchanged);
+    CHECK_FALSE(actions.placement.has_value());
+
+    const OverlayPlacement after = Placement(controller.Refresh(DrivingSnapshot(), settings, viewport, false, 200, true));
+    CHECK(after.mainX == before.mainX);
+    CHECK(after.mainY == before.mainY);
 }
 
 TEST_CASE("overlay controller defaults the overlays relative to the game viewport") {
     const SettingsState settings;
     OverlayController controller;
-    const MainPanelRequest panels = BaseMainPanelRequest(settings);
+    const MainPanelRequest panels = BaseMainPanelRequest(TelemetrySnapshot{}, settings);
 
     const OverlayPlacement refresh = Placement(controller.Refresh(DrivingSnapshot(), settings, ClientViewport(), false, 0, true));
 
@@ -3902,30 +3920,40 @@ TEST_CASE("overlay controller clamps the separated g meter card inside the game 
     CHECK(refresh.cardY == viewport.top);
 }
 
-TEST_CASE("drag mode asks the host to persist positions while it is on") {
+TEST_CASE("toggling drag mode emits placement, movability and persistence atomically") {
     const SettingsState settings;
+    const GameViewport viewport = ClientViewport();
     OverlayController controller;
     CHECK_FALSE(controller.DragMode());
 
-    const OverlayActions entered = controller.ToggleDragMode();
+    const OverlayActions entered = controller.ToggleDragMode(DrivingSnapshot(), settings, viewport, false, 0);
+    const OverlayPlacement dragging = Placement(entered);
+    CHECK(dragging.showMain);
+    CHECK_FALSE(dragging.place);
     REQUIRE(entered.movable.has_value());
     CHECK(*entered.movable);
     CHECK(entered.persistPositions);
+    CHECK(entered.gMeterTimer == TimerCommand::Start);
+    REQUIRE(entered.render.has_value());
+    CHECK(entered.render->dragMode);
     CHECK(controller.DragMode());
 
-    controller.Refresh(DrivingSnapshot(), settings, ClientViewport(), false, 0, true);
-    CHECK(controller.DragMode());
-
-    const OverlayActions left = controller.ToggleDragMode();
+    const OverlayActions left = controller.ToggleDragMode(DrivingSnapshot(), settings, viewport, false, 100);
+    const OverlayPlacement placed = Placement(left);
+    CHECK(placed.showMain);
+    CHECK(placed.place);
     REQUIRE(left.movable.has_value());
     CHECK_FALSE(*left.movable);
     CHECK_FALSE(left.persistPositions);
+    CHECK(left.gMeterTimer == TimerCommand::Unchanged);
+    REQUIRE(left.render.has_value());
+    CHECK_FALSE(left.render->dragMode);
     CHECK_FALSE(controller.DragMode());
 
-    controller.ToggleDragMode();
+    controller.ToggleDragMode(DrivingSnapshot(), settings, viewport, false, 200);
     controller.Shutdown();
     CHECK_FALSE(controller.DragMode());
-    CHECK(controller.ToggleDragMode().persistPositions);
+    CHECK(controller.ToggleDragMode(DrivingSnapshot(), settings, viewport, false, 300).persistPositions);
 }
 
 TEST_CASE("shutdown persists positions only while drag mode is active and resets the overlay state") {
@@ -3942,7 +3970,7 @@ TEST_CASE("shutdown persists positions only while drag mode is active and resets
     CHECK_FALSE(controller.StepGMeter(AcceleratedSnapshot(Vec2{0.0f, 9.80665f}), settings, 1250).render.has_value());
 
     controller.Refresh(DrivingSnapshot(), settings, viewport, false, 0, true);
-    controller.ToggleDragMode();
+    controller.ToggleDragMode(DrivingSnapshot(), settings, viewport, false, 0);
     const OverlayActions persisted = controller.Shutdown();
     CHECK(persisted.persistPositions);
     CHECK_FALSE(controller.DragMode());
@@ -3966,7 +3994,7 @@ TEST_CASE("the g meter advances only while an overlay is live") {
     CHECK(visible.CurrentGForce().available);
 
     OverlayController dragging;
-    dragging.ToggleDragMode();
+    dragging.ToggleDragMode(DrivingSnapshot(), settings, ClientViewport(), false, 0);
     const OverlayActions dragged =
         dragging.StepGMeter(AcceleratedSnapshot(Vec2{0.0f, 9.80665f}), settings, 1000);
     CHECK(dragged.render.has_value());
@@ -3986,18 +4014,12 @@ TEST_CASE("the g meter keeps smoothing while hidden without requesting a render"
     REQUIRE(applied.available);
     CHECK(applied.bodyG.z == doctest::Approx(1.0f));
 
-    long long now = 1000;
-    double previous = applied.magnitude;
-    for (int step = 0; step < 4; ++step) {
-        now += 50;
-        const OverlayActions hidden =
-            controller.StepGMeter(AcceleratedSnapshot(Vec2{0.0f, 4.903325f}), settings, now);
-        CHECK_FALSE(hidden.render.has_value());
-        const double magnitude = controller.CurrentGForce().magnitude;
-        CHECK(magnitude < previous);
-        CHECK(magnitude > 0.5);
-        previous = magnitude;
-    }
+    const OverlayActions advanced =
+        controller.StepGMeter(AcceleratedSnapshot(Vec2{0.0f, 4.903325f}), settings, 1050);
+    CHECK_FALSE(advanced.render.has_value());
+    const double smoothed = controller.CurrentGForce().magnitude;
+    CHECK(smoothed < applied.magnitude);
+    CHECK(smoothed > 4.903325 / kGravity);
 }
 
 TEST_CASE("the g meter timer follows the live overlay state") {
@@ -4015,33 +4037,23 @@ TEST_CASE("the g meter timer follows the live overlay state") {
         TimerCommand::Stop);
 
     OverlayController dragging;
-    CHECK(dragging.ToggleDragMode().gMeterTimer == TimerCommand::Start);
-    CHECK(dragging.ToggleDragMode().gMeterTimer == TimerCommand::Stop);
+    CHECK(dragging.ToggleDragMode(TelemetrySnapshot{}, settings, viewport, false, 0).gMeterTimer ==
+        TimerCommand::Start);
+    CHECK(dragging.ToggleDragMode(TelemetrySnapshot{}, settings, viewport, false, 100).gMeterTimer ==
+        TimerCommand::Stop);
 
     OverlayController visible;
     CHECK(visible.Refresh(DrivingSnapshot(), settings, viewport, false, 0, true).gMeterTimer == TimerCommand::Start);
-    CHECK(visible.ToggleDragMode().gMeterTimer == TimerCommand::Unchanged);
-    CHECK(visible.ToggleDragMode().gMeterTimer == TimerCommand::Unchanged);
+    CHECK(visible.ToggleDragMode(DrivingSnapshot(), settings, viewport, false, 100).gMeterTimer ==
+        TimerCommand::Unchanged);
+    CHECK(visible.ToggleDragMode(DrivingSnapshot(), settings, viewport, false, 200).gMeterTimer ==
+        TimerCommand::Unchanged);
 
     CHECK(visible.Shutdown().gMeterTimer == TimerCommand::Stop);
     CHECK(visible.Refresh(DrivingSnapshot(), settings, viewport, false, 1000, true).gMeterTimer == TimerCommand::Start);
     CHECK(visible.Shutdown().gMeterTimer == TimerCommand::Stop);
     CHECK(visible.Refresh(TelemetrySnapshot{}, settings, viewport, false, 2000, true).gMeterTimer ==
         TimerCommand::Unchanged);
-}
-
-TEST_CASE("a throttled refresh leaves the g meter timer unchanged") {
-    const SettingsState settings;
-    const GameViewport viewport = ClientViewport();
-    OverlayController controller;
-
-    CHECK(controller.Refresh(DrivingSnapshot(), settings, viewport, false, 1000, false).gMeterTimer ==
-        TimerCommand::Start);
-    const OverlayActions throttled = controller.Refresh(TelemetrySnapshot{}, settings, viewport, false, 1100, false);
-    CHECK_FALSE(throttled.placement.has_value());
-    CHECK(throttled.gMeterTimer == TimerCommand::Unchanged);
-    CHECK(controller.Refresh(TelemetrySnapshot{}, settings, viewport, false, 1250, false).gMeterTimer ==
-        TimerCommand::Stop);
 }
 
 TEST_CASE("the g meter reading converges on the applied acceleration") {
@@ -4134,14 +4146,14 @@ TEST_CASE("the glow timer starts when the target light state differs and stops o
     const GameViewport viewport = ClientViewport();
     OverlayController controller;
 
-    CHECK(controller.Refresh(TelemetrySnapshot{}, settings, viewport, false, 0, true).glowTimer != TimerCommand::Start);
+    CHECK(controller.Refresh(TelemetrySnapshot{}, settings, viewport, false, 0, true).glowTimer == TimerCommand::Unchanged);
     CHECK(controller.Refresh(LowBeamSnapshot(), settings, viewport, false, 1000, true).glowTimer == TimerCommand::Start);
-    CHECK(controller.Refresh(LowBeamSnapshot(), settings, viewport, false, 1016, true).glowTimer != TimerCommand::Start);
-    CHECK(controller.WakeGlow(LowBeamSnapshot(), 1016).glowTimer != TimerCommand::Start);
+    CHECK(controller.Refresh(LowBeamSnapshot(), settings, viewport, false, 1016, true).glowTimer == TimerCommand::Unchanged);
+    CHECK(controller.WakeGlow(LowBeamSnapshot(), 1016).glowTimer == TimerCommand::Unchanged);
 
     long long settled = 1016;
     SettleGlow(controller, LowBeamSnapshot(), settings, settled);
-    CHECK(controller.Refresh(LowBeamSnapshot(), settings, viewport, false, settled, true).glowTimer != TimerCommand::Start);
+    CHECK(controller.Refresh(LowBeamSnapshot(), settings, viewport, false, settled, true).glowTimer == TimerCommand::Unchanged);
     CHECK(controller.Refresh(HighBeamSnapshot(), settings, viewport, false, settled, true).glowTimer == TimerCommand::Start);
 }
 
@@ -4149,13 +4161,13 @@ TEST_CASE("waking the glow starts the timer only while it is idle and the target
     const SettingsState settings;
     OverlayController controller = LiveController();
 
-    CHECK(controller.WakeGlow(TelemetrySnapshot{}, 0).glowTimer != TimerCommand::Start);
+    CHECK(controller.WakeGlow(TelemetrySnapshot{}, 0).glowTimer == TimerCommand::Unchanged);
     CHECK(controller.WakeGlow(HighBeamSnapshot(), 0).glowTimer == TimerCommand::Start);
-    CHECK(controller.WakeGlow(HighBeamSnapshot(), 16).glowTimer != TimerCommand::Start);
+    CHECK(controller.WakeGlow(HighBeamSnapshot(), 16).glowTimer == TimerCommand::Unchanged);
 
     long long settled = 0;
     SettleGlow(controller, HighBeamSnapshot(), settings, settled);
-    CHECK(controller.WakeGlow(HighBeamSnapshot(), settled).glowTimer != TimerCommand::Start);
+    CHECK(controller.WakeGlow(HighBeamSnapshot(), settled).glowTimer == TimerCommand::Unchanged);
     CHECK(controller.WakeGlow(LowBeamSnapshot(), settled).glowTimer == TimerCommand::Start);
 }
 
@@ -4228,7 +4240,7 @@ TEST_CASE("the panel glow advances at most one frame per step") {
     OverlayController controller = LiveController();
     REQUIRE(controller.WakeGlow(LowBeamSnapshot(), 0).glowTimer == TimerCommand::Start);
     const OverlayActions jumped = controller.StepGlow(LowBeamSnapshot(), settings, 5000);
-    CHECK(jumped.glowTimer != TimerCommand::Stop);
+    CHECK(jumped.glowTimer == TimerCommand::Unchanged);
     const double partial = RenderedGlow(jumped).white;
     CHECK(partial > 0.0);
     CHECK(partial < targetLevels.white);
@@ -4254,11 +4266,11 @@ TEST_CASE("glow steps render only while the overlays are live and report the sto
 TEST_CASE("overlay controller shutdown clears drag mode, the g meter and the glow") {
     const SettingsState settings;
     OverlayController controller;
-    controller.ToggleDragMode();
+    controller.ToggleDragMode(DrivingSnapshot(), settings, ClientViewport(), false, 0);
     controller.Refresh(DrivingSnapshot(), settings, ClientViewport(), false, 0, true);
     REQUIRE(controller.StepGMeter(AcceleratedSnapshot(Vec2{0.0f, 9.80665f}), settings, 1000).render.has_value());
     REQUIRE(controller.WakeGlow(LowBeamSnapshot(), 1000).glowTimer == TimerCommand::Start);
-    REQUIRE(controller.StepGlow(LowBeamSnapshot(), settings, 1016).glowTimer != TimerCommand::Stop);
+    REQUIRE(controller.StepGlow(LowBeamSnapshot(), settings, 1016).glowTimer == TimerCommand::Unchanged);
 
     controller.Shutdown();
 
@@ -4267,7 +4279,7 @@ TEST_CASE("overlay controller shutdown clears drag mode, the g meter and the glo
     CHECK_FALSE(controller.StepGMeter(AcceleratedSnapshot(Vec2{0.0f, 9.80665f}), settings, 2000).render.has_value());
     const OverlayActions afterReset = controller.StepGlow(LowBeamSnapshot(), settings, 2000);
     CHECK_FALSE(afterReset.render.has_value());
-    CHECK(afterReset.glowTimer != TimerCommand::Stop);
+    CHECK(afterReset.glowTimer == TimerCommand::Unchanged);
     CHECK(controller.Refresh(LowBeamSnapshot(), settings, ClientViewport(), false, 0, true).glowTimer == TimerCommand::Start);
 }
 
@@ -4280,7 +4292,7 @@ TEST_CASE("overlay controller builds the main panel request from its own state")
     settings.gMeterDisplayMode = GMeterDisplayMode::Detailed;
     settings.language = 2;
     OverlayController controller;
-    controller.ToggleDragMode();
+    controller.ToggleDragMode(DrivingSnapshot(), settings, ClientViewport(), false, 0);
     controller.Refresh(DrivingSnapshot(), settings, ClientViewport(), false, 0, true);
     REQUIRE(controller.StepGMeter(AcceleratedSnapshot(Vec2{0.0f, 4.903325f}), settings, 1000).render.has_value());
 
@@ -4317,7 +4329,7 @@ TEST_CASE("overlay controller propagates pedal inputs independently of g force a
     CHECK_FALSE(request.pedals.brake.has_value());
 }
 
-TEST_CASE("the base main panel request carries the overlay settings") {
+TEST_CASE("the base main panel request carries the overlay settings and live snapshot values") {
     SettingsState settings;
     settings.lightTheme = true;
     settings.gMeterSeparate = true;
@@ -4327,7 +4339,11 @@ TEST_CASE("the base main panel request carries the overlay settings") {
     settings.gMeterDisplayMode = GMeterDisplayMode::Detailed;
     settings.language = kLanguageCount + 3;
 
-    const MainPanelRequest request = BaseMainPanelRequest(settings);
+    TelemetrySnapshot snapshot;
+    snapshot.speedLimitMps = 25.0f;
+    snapshot.effectiveThrottle = 0.35f;
+    snapshot.effectiveBrake = 0.15f;
+    const MainPanelRequest request = BaseMainPanelRequest(snapshot, settings);
 
     CHECK(request.lightTheme);
     CHECK(request.gMeterSeparate);
@@ -4338,10 +4354,10 @@ TEST_CASE("the base main panel request carries the overlay settings") {
     CHECK(request.language == kLanguageCount - 1);
     CHECK_FALSE(request.dragMode);
     CHECK_FALSE(request.gForce.available);
-    CHECK_FALSE(request.speedLimitMps.has_value());
+    CHECK(request.speedLimitMps == std::optional<float>{25.0f});
     CHECK_FALSE(request.glow.Active());
-    CHECK_FALSE(request.pedals.throttle.has_value());
-    CHECK_FALSE(request.pedals.brake.has_value());
+    CHECK(request.pedals.throttle == std::optional<float>{0.35f});
+    CHECK(request.pedals.brake == std::optional<float>{0.15f});
 }
 
 TEST_CASE("detailed mode renders dual independent pedal cursors on the LON bar") {

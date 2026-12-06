@@ -77,7 +77,7 @@ bool MainPanelRequest::CardShown() const {
     return showGMeter && gMeterSeparate;
 }
 
-MainPanelRequest BaseMainPanelRequest(const SettingsState& settings) {
+MainPanelRequest BaseMainPanelRequest(const TelemetrySnapshot& snapshot, const SettingsState& settings) {
     MainPanelRequest request;
     request.lightTheme = settings.lightTheme;
     request.showGMeter = settings.showGMeter;
@@ -86,6 +86,8 @@ MainPanelRequest BaseMainPanelRequest(const SettingsState& settings) {
     request.accelerationUnit = settings.accelerationUnit;
     request.gMeterDisplayMode = settings.gMeterDisplayMode;
     request.language = LanguageIndex(settings);
+    request.speedLimitMps = snapshot.speedLimitMps;
+    request.pedals = PedalInput{snapshot.effectiveThrottle, snapshot.effectiveBrake};
     return request;
 }
 
@@ -178,12 +180,12 @@ OverlayActions OverlayController::Refresh(const TelemetrySnapshot& snapshot, con
     return actions;
 }
 
-OverlayActions OverlayController::ToggleDragMode() {
+OverlayActions OverlayController::ToggleDragMode(const TelemetrySnapshot& snapshot, const SettingsState& settings,
+    const GameViewport& viewport, bool onFoot, long long nowMs) {
     dragMode = !dragMode;
-    OverlayActions actions;
+    OverlayActions actions = Refresh(snapshot, settings, viewport, onFoot, nowMs, true);
     actions.movable = dragMode;
     actions.persistPositions = dragMode;
-    actions.gMeterTimer = SyncGMeterTimer(Live());
     return actions;
 }
 
@@ -204,11 +206,9 @@ OverlayActions OverlayController::ApplyMenuEffect(OverlayEffect effect, const Te
         break;
     case OverlayEffect::Relayout:
         actions = Refresh(snapshot, settings, viewport, onFoot, nowMs, true);
-        actions.render = BuildRequest(snapshot, settings);
         break;
     case OverlayEffect::RelayoutAndRaise:
         actions = Refresh(snapshot, settings, viewport, onFoot, nowMs, true);
-        actions.render = BuildRequest(snapshot, settings);
         actions.raiseMenu = true;
         break;
     case OverlayEffect::RetitleAndRepaint:
@@ -267,11 +267,9 @@ OverlayActions OverlayController::StepGlow(const TelemetrySnapshot& snapshot, co
 }
 
 MainPanelRequest OverlayController::BuildRequest(const TelemetrySnapshot& snapshot, const SettingsState& settings) const {
-    MainPanelRequest request = BaseMainPanelRequest(settings);
+    MainPanelRequest request = BaseMainPanelRequest(snapshot, settings);
     request.dragMode = dragMode;
-    request.speedLimitMps = snapshot.speedLimitMps;
     request.gForce = ReadMeter();
-    request.pedals = PedalInput{snapshot.effectiveThrottle, snapshot.effectiveBrake};
     request.glow = glow;
     return request;
 }

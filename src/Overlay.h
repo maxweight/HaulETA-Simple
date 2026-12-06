@@ -79,7 +79,7 @@ struct MainPanelRequest {
     bool CardShown() const;
 };
 
-MainPanelRequest BaseMainPanelRequest(const SettingsState& settings);
+MainPanelRequest BaseMainPanelRequest(const TelemetrySnapshot& snapshot, const SettingsState& settings);
 
 enum class TimerCommand { Unchanged, Start, Stop };
 
@@ -121,7 +121,8 @@ class OverlayController {
 public:
     OverlayActions Refresh(const TelemetrySnapshot& snapshot, const SettingsState& settings,
         const GameViewport& viewport, bool onFoot, long long nowMs, bool force);
-    OverlayActions ToggleDragMode();
+    OverlayActions ToggleDragMode(const TelemetrySnapshot& snapshot, const SettingsState& settings,
+        const GameViewport& viewport, bool onFoot, long long nowMs);
     OverlayActions Shutdown();
     OverlayActions StepGMeter(const TelemetrySnapshot& snapshot, const SettingsState& settings, long long nowMs);
     OverlayActions WakeGlow(const TelemetrySnapshot& snapshot, long long nowMs);
