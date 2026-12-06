@@ -124,13 +124,17 @@ RetainedFrame Retain(const SurfaceFrame& frame) {
     return RetainedFrame{frame.Dc(), frame.WindowWidth(), frame.WindowHeight(), frame.Active()};
 }
 
-void PresentAll(const SettingsState& settings) {
+void PresentRequest(const MainPanelRequest& request, const SettingsState& settings) {
     if (!g_compositor) return;
-    const PanelFrames frames = g_compositor->Render(g_overlay.BuildRequest(g_telemetry.Read(), settings));
+    const PanelFrames frames = g_compositor->Render(request);
     g_retainedMain = Retain(frames.main);
     g_retainedCard = Retain(frames.gCard);
     if (frames.main.Active() && frames.main.Updated()) PresentFrame(g_window.load(), frames.main, settings);
     if (frames.gCard.Active() && frames.gCard.Updated()) PresentFrame(g_gWindow, frames.gCard, settings);
+}
+
+void PresentAll(const SettingsState& settings) {
+    PresentRequest(g_overlay.BuildRequest(g_telemetry.Read(), settings), settings);
 }
 
 void ApplyWindowTransparency(const SettingsState& settings) {
@@ -143,6 +147,11 @@ void ApplyWindowTransparency(const SettingsState& settings) {
 void StartGlowAnimation(HWND window) {
     if (!window) return;
     g_overlay.StartGlow(SteadyMillis(), [window] { return SetTimer(window, kGlowTimerId, 16, nullptr) != 0; });
+}
+
+void StopGlowAnimation(HWND window) {
+    if (!window) return;
+    KillTimer(window, kGlowTimerId);
 }
 
 void OnGlowTimer(HWND window, const SettingsState& settings) {
@@ -241,20 +250,6 @@ GameViewport CaptureGameViewport() {
     return viewport;
 }
 
-OverlayRefresh RefreshOverlayState(const SettingsState& settings, bool force = false) {
-    HWND window = g_window.load();
-    if (g_overlay.Throttled(SteadyMillis(), force)) return OverlayRefresh{};
-    g_gameLog.Poll();
-    g_gameWindow = FindGameWindow();
-    const GameViewport viewport = CaptureGameViewport();
-    const OverlayRefresh refresh = g_overlay.Refresh(g_telemetry.Read(), settings, viewport,
-        g_gameLog.OnFoot(), SteadyMillis(), force);
-    if (refresh.throttled || !window) return refresh;
-    PlaceWindow(window, refresh.main, refresh.mainX, refresh.mainY, refresh.place, refresh.showMain);
-    PlaceWindow(g_gWindow, refresh.card, refresh.cardX, refresh.cardY, refresh.place, refresh.showCard);
-    return refresh;
-}
-
 void SetWindowMovable(bool movable, const SettingsState& settings) {
     for (HWND window : {g_window.load(), g_gWindow}) {
         if (!window) continue;
@@ -268,35 +263,55 @@ void SetWindowMovable(bool movable, const SettingsState& settings) {
     PresentAll(settings);
 }
 
-void ApplyLayout(const SettingsState& settings) {
-    RefreshOverlayState(settings, true);
-    PresentAll(settings);
+void ApplyOverlayActions(HWND window, const OverlayActions& actions, const SettingsState& settings) {
+    if (actions.placement) {
+        const OverlayPlacement& placement = *actions.placement;
+        HWND main = g_window.load();
+        if (main) PlaceWindow(main, placement.main, placement.mainX, placement.mainY, placement.place, placement.showMain);
+        PlaceWindow(g_gWindow, placement.card, placement.cardX, placement.cardY, placement.place, placement.showCard);
+    }
+    if (actions.movable) SetWindowMovable(*actions.movable, settings);
+    if (actions.persistPositions) SavePositions(g_settings);
+    if (actions.glowTimer == TimerCommand::Start) StartGlowAnimation(window);
+    else if (actions.glowTimer == TimerCommand::Stop) StopGlowAnimation(window);
+    if (actions.render) PresentRequest(*actions.render, settings);
+}
+
+void RefreshOverlayState(const SettingsState& settings, bool force = false) {
+    g_gameLog.Poll();
+    g_gameWindow = FindGameWindow();
+    const GameViewport viewport = CaptureGameViewport();
+    const OverlayActions actions = g_overlay.Refresh(g_telemetry.Read(), settings, viewport,
+        g_gameLog.OnFoot(), SteadyMillis(), force);
+    ApplyOverlayActions(g_window.load(), actions, settings);
 }
 
 std::wstring WindowTitle(const wchar_t* caption) {
     return std::wstring(kVersionTitle) + L" - " + caption;
 }
 
-void ApplyMenuOverlay(OverlayEffect effect, const SettingsState& settings) {
+void ApplyMenuOverlay(OverlayEffect effect, const SettingsState& settings, HWND hwnd) {
     if (effect == OverlayEffect::RetitleAndRepaint) {
         const UiText* text = TextFor(settings);
         if (g_opacityMenu) SetWindowTextW(g_opacityMenu, WindowTitle(text->settingsTitle).c_str());
         if (g_gWindow) SetWindowTextW(g_gWindow, WindowTitle(text->showGMeter).c_str());
         PresentAll(settings);
     } else if (effect == OverlayEffect::Relayout || effect == OverlayEffect::RelayoutAndRaise) {
-        ApplyLayout(settings);
+        RefreshOverlayState(settings, true);
+        PresentAll(settings);
     } else if (effect == OverlayEffect::Repaint) {
         PresentAll(settings);
+    }
+    if (effect == OverlayEffect::RelayoutAndRaise) {
+        SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
     }
 }
 
 void ApplyMenuAction(HWND hwnd, const MenuAction& action, const SettingsState& settings) {
     if (action.releaseMouse) ReleaseCapture();
     if (action.captureMouse) SetCapture(hwnd);
-    if (action.overlay != OverlayEffect::None) ApplyMenuOverlay(action.overlay, settings);
+    if (action.overlay != OverlayEffect::None) ApplyMenuOverlay(action.overlay, settings, hwnd);
     else if (action.applyLiveTransparency) ApplyWindowTransparency(settings);
-    if (action.overlay == OverlayEffect::RelayoutAndRaise)
-        SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
     if (action.commitSettings) HostSettingsStore().Save(settings);
     if (action.closeRequested) ShowWindow(hwnd, SW_HIDE);
     if (action.repaint) InvalidateRect(hwnd, nullptr, FALSE);
@@ -416,9 +431,7 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     }
     case WM_HOTKEY:
         if (wParam == kMoveHotkeyId) {
-            const PersistPositions persist = g_overlay.ToggleDragMode();
-            SetWindowMovable(g_overlay.DragMode(), g_settings);
-            if (persist == PersistPositions::Save) SavePositions(g_settings);
+            ApplyOverlayActions(hwnd, g_overlay.ToggleDragMode(), g_settings);
         } else if (wParam == kOpacityHotkeyId) {
             ToggleOpacityMenu();
         }
@@ -436,7 +449,7 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             PresentAll(g_settings);
             return 0;
         }
-        if (RefreshOverlayState(g_settings).startGlow) StartGlowAnimation(hwnd);
+        RefreshOverlayState(g_settings);
         PresentAll(g_settings);
         if (g_opacityMenu && IsWindowVisible(g_opacityMenu)) {
             SetWindowPos(g_opacityMenu, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
@@ -460,8 +473,7 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         KillTimer(hwnd, kGMeterTimerId);
         UnregisterHotKey(hwnd, kMoveHotkeyId);
         UnregisterHotKey(hwnd, kOpacityHotkeyId);
-        if (g_overlay.ShouldPersistPositions() == PersistPositions::Save) SavePositions(g_settings);
-        g_overlay.Reset();
+        ApplyOverlayActions(hwnd, g_overlay.Shutdown(), g_settings);
         g_window = nullptr;
         PostQuitMessage(0);
         return 0;
