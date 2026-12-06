@@ -149,7 +149,9 @@ private:
     long long meterMs = 0;
     long long glowMs = 0;
     bool glowRunning = false;
+    bool glowStartPending = false;
     bool gMeterTimerArmed = false;
+    bool gMeterStartPending = false;
     bool meterAvailable = false;
     double meterBodyGx = 0.0;
     double meterBodyGz = 0.0;

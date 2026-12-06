@@ -193,6 +193,7 @@ OverlayActions OverlayController::Shutdown() {
     OverlayActions actions;
     actions.persistPositions = dragMode;
     actions.gMeterTimer = SyncGMeterTimer(false);
+    if (glowRunning) actions.glowTimer = TimerCommand::Stop;
     ResetAll();
     return actions;
 }
@@ -202,7 +203,7 @@ OverlayActions OverlayController::ApplyMenuEffect(OverlayEffect effect, const Te
     OverlayActions actions;
     switch (effect) {
     case OverlayEffect::Repaint:
-        actions.render = BuildRequest(snapshot, settings);
+        if (Live()) actions.render = BuildRequest(snapshot, settings);
         break;
     case OverlayEffect::Relayout:
         actions = Refresh(snapshot, settings, viewport, onFoot, nowMs, true);
@@ -212,8 +213,8 @@ OverlayActions OverlayController::ApplyMenuEffect(OverlayEffect effect, const Te
         actions.raiseMenu = true;
         break;
     case OverlayEffect::RetitleAndRepaint:
-        actions.render = BuildRequest(snapshot, settings);
         actions.retitle = true;
+        if (Live()) actions.render = BuildRequest(snapshot, settings);
         break;
     case OverlayEffect::None:
         break;
@@ -222,15 +223,20 @@ OverlayActions OverlayController::ApplyMenuEffect(OverlayEffect effect, const Te
 }
 
 TimerCommand OverlayController::SyncGMeterTimer(bool live) {
-    if (live == gMeterTimerArmed) return TimerCommand::Unchanged;
-    gMeterTimerArmed = live;
-    return live ? TimerCommand::Start : TimerCommand::Stop;
+    if (live != gMeterTimerArmed) {
+        gMeterTimerArmed = live;
+        gMeterStartPending = live;
+        return live ? TimerCommand::Start : TimerCommand::Stop;
+    }
+    if (gMeterStartPending) return TimerCommand::Start;
+    return TimerCommand::Unchanged;
 }
 
 OverlayActions OverlayController::StepGMeter(const TelemetrySnapshot& snapshot, const SettingsState& settings,
     long long nowMs) {
     OverlayActions actions;
     if (!Live()) return actions;
+    gMeterStartPending = false;
     const double dt = meterMs ? static_cast<double>(nowMs - meterMs) / 1000.0 : 0.0;
     meterMs = nowMs;
     AdvanceMeter(snapshot.acceleration, dt);
@@ -240,8 +246,13 @@ OverlayActions OverlayController::StepGMeter(const TelemetrySnapshot& snapshot, 
 
 OverlayActions OverlayController::WakeGlow(const TelemetrySnapshot& snapshot, long long nowMs) {
     OverlayActions actions;
-    if (glowRunning || glow == GlowTargets(snapshot)) return actions;
+    if (glowRunning) {
+        if (glowStartPending) actions.glowTimer = TimerCommand::Start;
+        return actions;
+    }
+    if (glow == GlowTargets(snapshot)) return actions;
     glowRunning = true;
+    glowStartPending = true;
     glowMs = nowMs;
     actions.glowTimer = TimerCommand::Start;
     return actions;
@@ -251,6 +262,7 @@ OverlayActions OverlayController::StepGlow(const TelemetrySnapshot& snapshot, co
     long long nowMs) {
     OverlayActions actions;
     if (!glowRunning) return actions;
+    glowStartPending = false;
     const double dt = std::clamp(static_cast<double>(nowMs - glowMs) / 1000.0, 0.0, kGlowMaxStepSeconds);
     glowMs = nowMs;
     const GlowLevels target = GlowTargets(snapshot);
@@ -289,7 +301,9 @@ void OverlayController::ResetAll() {
     meterWallSeconds = 0.0;
     glowMs = 0;
     glowRunning = false;
+    glowStartPending = false;
     gMeterTimerArmed = false;
+    gMeterStartPending = false;
 }
 
 namespace {

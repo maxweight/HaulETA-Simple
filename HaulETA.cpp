@@ -230,6 +230,20 @@ GameViewport CaptureGameViewport() {
     return viewport;
 }
 
+struct OverlayHostContext {
+    GameViewport viewport;
+    bool onFoot = false;
+};
+
+OverlayHostContext HostOverlayContext() {
+    g_gameLog.Poll();
+    if (!g_gameWindow || !IsWindow(g_gameWindow)) g_gameWindow = FindGameWindow();
+    OverlayHostContext context;
+    context.viewport = CaptureGameViewport();
+    context.onFoot = g_gameLog.OnFoot();
+    return context;
+}
+
 void SetWindowMovable(bool movable) {
     for (HWND window : {g_window.load(), g_gWindow}) {
         if (!window) continue;
@@ -278,11 +292,9 @@ void ApplyOverlayActions(HWND window, const OverlayActions& actions, const Setti
 }
 
 void RefreshOverlayState(const SettingsState& settings, bool force = false) {
-    g_gameLog.Poll();
-    g_gameWindow = FindGameWindow();
-    const GameViewport viewport = CaptureGameViewport();
-    const OverlayActions actions = g_overlay.Refresh(g_telemetry.Read(), settings, viewport,
-        g_gameLog.OnFoot(), SteadyMillis(), force);
+    const OverlayHostContext host = HostOverlayContext();
+    const OverlayActions actions = g_overlay.Refresh(g_telemetry.Read(), settings, host.viewport, host.onFoot,
+        SteadyMillis(), force);
     ApplyOverlayActions(g_window.load(), actions, settings);
 }
 
@@ -290,10 +302,9 @@ void ApplyMenuAction(HWND hwnd, const MenuAction& action, const SettingsState& s
     if (action.releaseMouse) ReleaseCapture();
     if (action.captureMouse) SetCapture(hwnd);
     if (action.overlay != OverlayEffect::None) {
-        g_gameLog.Poll();
-        g_gameWindow = FindGameWindow();
+        const OverlayHostContext host = HostOverlayContext();
         ApplyOverlayActions(hwnd, g_overlay.ApplyMenuEffect(action.overlay, g_telemetry.Read(), settings,
-            CaptureGameViewport(), g_gameLog.OnFoot(), SteadyMillis()), settings);
+            host.viewport, host.onFoot, SteadyMillis()), settings);
     } else if (action.applyLiveTransparency) {
         ApplyWindowTransparency(settings);
     }
@@ -415,10 +426,9 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     }
     case WM_HOTKEY:
         if (wParam == kMoveHotkeyId) {
-            g_gameLog.Poll();
-            g_gameWindow = FindGameWindow();
+            const OverlayHostContext host = HostOverlayContext();
             ApplyOverlayActions(hwnd, g_overlay.ToggleDragMode(g_telemetry.Read(), g_settings,
-                CaptureGameViewport(), g_gameLog.OnFoot(), SteadyMillis()), g_settings);
+                host.viewport, host.onFoot, SteadyMillis()), g_settings);
         } else if (wParam == kOpacityHotkeyId) {
             ToggleOpacityMenu();
         }
