@@ -6,9 +6,9 @@
 
 namespace {
 
-constexpr double kGMinCutoffHz = 1.2;
-constexpr double kGDerivativeCutoffHz = 1.0;
-constexpr double kGResponseBeta = 0.9;
+constexpr double kGMinCutoffHz = 1.3;
+constexpr double kGDerivativeCutoffHz = 1.1;
+constexpr double kGResponseBeta = 1.8;
 constexpr double kGPeakHoldSeconds = 5.0;
 constexpr double kGPeakDecayPerSecond = 0.1;
 constexpr double kGMaxSmoothingStepSeconds = 0.5;
