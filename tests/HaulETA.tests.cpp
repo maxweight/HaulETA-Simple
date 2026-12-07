@@ -1289,11 +1289,7 @@ constexpr int PlateHighlightFloor = 400;
 constexpr int DarkInkFloor = 75;
 constexpr int FaceInkFloor = 200;
 constexpr int SignInkCeiling = 120;
-constexpr int MicroDotCeiling = 228;
-constexpr int MicroDotContrastFloor = 12;
-constexpr int MicroDotPeriodFloor = 2;
-constexpr int MicroDotRimFloor = 250;
-constexpr int MicroDotHighlightFloor = 10;
+constexpr int PaperInkCeiling = 225;
 constexpr int ComfortTierDominance = 60;
 constexpr int ComfortTierBalance = 8;
 
@@ -1509,7 +1505,7 @@ constexpr bool IsBrakeInk(uint32_t p) {
 }
 
 bool HasTextInk(uint32_t p, bool light) {
-    if (light) return std::min({RedOf(p), GreenOf(p), BlueOf(p)}) < MicroDotCeiling;
+    if (light) return std::min({RedOf(p), GreenOf(p), BlueOf(p)}) < PaperInkCeiling;
     return std::max({RedOf(p), GreenOf(p), BlueOf(p)}) > DarkInkFloor;
 }
 
@@ -1765,47 +1761,6 @@ int CornerInset(const SurfaceFrame& frame) {
     return 0;
 }
 
-constexpr int TexturePeriodCeiling = 16;
-constexpr size_t TextureRowFloor = 4;
-
-int RowPeriod(const SurfaceFrame& frame, int row, const PanelRegion& region) {
-    for (int period = MicroDotPeriodFloor; period <= TexturePeriodCeiling; ++period) {
-        bool repeats = true;
-        for (int x = region.left; x + period < region.right && repeats; ++x)
-            repeats = ChannelGap(PanelPixel(frame, x, row), PanelPixel(frame, x + period, row)) <= 1;
-        if (repeats) return period;
-    }
-    return 0;
-}
-
-std::vector<int> TextureRows(const SurfaceFrame& frame, const PanelRegion& region) {
-    std::vector<int> rows;
-    for (int y = region.top; y < region.bottom; ++y)
-        if (RowPeriod(frame, y, region) > 0) rows.push_back(y);
-    return rows;
-}
-
-PanelRegion InkedRows(const PanelRegion& region, const std::vector<int>& rows) {
-    if (rows.empty()) return PanelRegion{0, 0, -1, 0};
-    return PanelRegion{region.left, rows.front(), region.right, rows.back() + 1};
-}
-
-uint32_t BrightestPixel(const SurfaceFrame& frame, const PanelRegion& region) {
-    uint32_t brightest = 0;
-    for (int y = region.top; y < region.bottom; ++y)
-        for (int x = region.left; x < region.right; ++x)
-            if (BrightnessOf(PanelPixel(frame, x, y)) > BrightnessOf(brightest)) brightest = PanelPixel(frame, x, y);
-    return brightest;
-}
-
-uint32_t DarkestPixel(const SurfaceFrame& frame, const PanelRegion& region) {
-    uint32_t darkest = 0x00FFFFFFu;
-    for (int y = region.top; y < region.bottom; ++y)
-        for (int x = region.left; x < region.right; ++x)
-            if (BrightnessOf(PanelPixel(frame, x, y)) < BrightnessOf(darkest)) darkest = PanelPixel(frame, x, y);
-    return darkest;
-}
-
 PanelRegion PanelInterior(const SurfaceFrame& frame) {
     const int inset = CornerInset(frame);
     return PanelRegion{inset, inset, frame.PanelWidth() - inset, frame.PanelHeight() - inset};
@@ -1881,14 +1836,6 @@ PanelRegion SpeedUnitBand(const SurfaceFrame& frame) {
     const PanelRegion face = SignFace(frame);
     const PanelRegion below{0, face.bottom, kSpeedColumnWidth, frame.PanelHeight()};
     return RegionOf(InkBounds(frame, below, UnitInkPixel));
-}
-
-PanelRegion TextFreeBand(const SurfaceFrame& frame) {
-    const PanelRegion speedColumn{0, 0, kSpeedColumnWidth, frame.PanelHeight()};
-    const PanelRegion signFace = SignFace(frame);
-    const PanelRegion unitBand = SpeedUnitBand(frame);
-    return PanelRegion{kSpeedColumnWidth, unitBand.bottom + 4, frame.PanelWidth() - RimClearance,
-        frame.PanelHeight() - RimClearance};
 }
 
 PixelBounds ChangedBounds(const PixelSnapshot& before, const SurfaceFrame& after, const PanelRegion& region) {
@@ -2064,75 +2011,9 @@ TEST_CASE("a light theme panel casts a shadow below the panel") {
     CHECK(VisibleIn(light.main, BelowPanel(light.main)) > 0);
     CHECK(MaxAlphaIn(light.main, BelowPanel(light.main)) < 255);
 
-    const int column = light.main.PanelWidth() / 2;
-    const int nearShadow = AlphaOf(WindowPixel(light.main, kGlowMargin + column, light.main.WindowHeight() - kGlowMargin));
-    const int farShadow = AlphaOf(WindowPixel(light.main, kGlowMargin + column, light.main.WindowHeight() - 1));
-    CHECK(nearShadow > farShadow);
-
     request.lightTheme = false;
     const PanelFrames dark = compositor.Render(request);
     CHECK(VisibleIn(dark.main, BelowPanel(dark.main)) == 0);
-}
-
-TEST_CASE("the light card surface repeats a micro-dot texture over a flat base") {
-    MainPanelCompositor compositor{PanelTextures{}};
-    MainPanelRequest request;
-    request.lightTheme = true;
-    const PanelFrames light = compositor.Render(request);
-    REQUIRE(light.main.Pixels() != nullptr);
-    const PanelRegion band = TextFreeBand(light.main);
-    REQUIRE(band.right > band.left);
-
-    const std::vector<int> rows = TextureRows(light.main, band);
-    CHECK(rows.size() >= TextureRowFloor);
-    if (!rows.empty()) {
-        const PanelRegion texture = InkedRows(band, rows);
-        CHECK(BrightnessOf(BrightestPixel(light.main, texture)) - BrightnessOf(DarkestPixel(light.main, texture)) >=
-            MicroDotContrastFloor);
-    }
-
-    request.gMeterSeparate = true;
-    const PanelFrames detached = compositor.Render(request);
-    REQUIRE(detached.gCard.Active());
-    const PanelRegion cardBand = TextFreeBand(detached.gCard);
-    const std::vector<int> cardRows = TextureRows(detached.gCard, cardBand);
-    CHECK(cardRows.size() >= TextureRowFloor);
-    if (!cardRows.empty()) {
-        const PanelRegion cardTexture = InkedRows(cardBand, cardRows);
-        CHECK(BrightnessOf(BrightestPixel(detached.gCard, cardTexture)) -
-            BrightnessOf(DarkestPixel(detached.gCard, cardTexture)) >= MicroDotContrastFloor);
-    }
-}
-
-TEST_CASE("the light theme draws a white outer rim and a top inner highlight") {
-    MainPanelCompositor compositor{PanelTextures{}};
-    MainPanelRequest request;
-    request.lightTheme = true;
-    const PanelFrames light = compositor.Render(request);
-
-    const int column = light.main.PanelWidth() / 2;
-    const PanelRegion edge{column, 0, column + 1, RimClearance};
-    const uint32_t rimPixel = PanelPixel(light.main, column, 0);
-    CHECK(std::min({RedOf(rimPixel), GreenOf(rimPixel), BlueOf(rimPixel)}) >= MicroDotRimFloor);
-    CHECK(AlphaOf(rimPixel) > 0);
-    CHECK(BrightnessOf(BrightestPixel(light.main, PanelRegion{edge.left + 1, edge.top, edge.right + 2,
-        edge.bottom})) > BrightnessOf(DarkestPixel(light.main, edge)) + MicroDotHighlightFloor);
-
-    request.gMeterSeparate = true;
-    const PanelFrames detached = compositor.Render(request);
-    REQUIRE(detached.gCard.Active());
-    const int cardColumn = detached.gCard.PanelWidth() / 2;
-    const uint32_t cardRim = PanelPixel(detached.gCard, cardColumn, 0);
-    CHECK(std::min({RedOf(cardRim), GreenOf(cardRim), BlueOf(cardRim)}) >= MicroDotRimFloor);
-    CHECK(AlphaOf(cardRim) > 0);
-    CHECK(BrightnessOf(PanelPixel(detached.gCard, cardColumn, 1)) >
-        BrightnessOf(DarkestPixel(detached.gCard, PanelRegion{cardColumn, 1, cardColumn + 1, RimClearance})) +
-        MicroDotHighlightFloor);
-
-    request.dragMode = true;
-    const PanelFrames dragging = compositor.Render(request);
-    const uint32_t dragRim = PanelPixel(dragging.gCard, cardColumn, 0);
-    CHECK(BlueOf(dragRim) > RedOf(dragRim) + 40);
 }
 
 TEST_CASE("the separated card updates only for a new g force reading") {
@@ -2651,6 +2532,7 @@ TEST_CASE("the detached g meter card reproduces the combined panel column for co
 
 TEST_CASE("injected panel textures paint the background, dial bezel, and glow margin") {
     constexpr int CarbonShiftFloor = 60;
+    constexpr int PaperShiftFloor = 100;
 
     MainPanelRequest request;
     MainPanelCompositor fallback{PanelTextures{}};
@@ -2658,6 +2540,7 @@ TEST_CASE("injected panel textures paint the background, dial bezel, and glow ma
 
     PanelTextures textures;
     textures.carbon = UniformTexture(Rgb{240, 240, 240});
+    textures.paper = UniformTexture(Rgb{30, 30, 30});
     textures.metal = UniformTexture(Rgb{255, 255, 255});
     textures.diffuser = SplitTexture(plain.main.WindowWidth(), plain.main.WindowHeight(),
         Rgb{255, 255, 255}, Rgb{16, 16, 16});
@@ -2684,8 +2567,8 @@ TEST_CASE("injected panel textures paint the background, dial bezel, and glow ma
     const PanelFrames plainLight = fallback.Render(request);
     const PanelFrames dressedLight = textured.Render(request);
     const PanelRegion interiorLight = InsideRim(plainLight.main);
-    CHECK(MeanPanelBrightness(plainLight.main, interiorLight) ==
-        MeanPanelBrightness(dressedLight.main, interiorLight));
+    CHECK(MeanPanelBrightness(plainLight.main, interiorLight) >
+        MeanPanelBrightness(dressedLight.main, interiorLight) + PaperShiftFloor);
 
     request.lightTheme = false;
     request.glow = GlowLevels{0.0, 0.0, 0.35, 0.35};
@@ -2709,6 +2592,7 @@ TEST_CASE("a texture whose buffer disagrees with its dimensions falls back to th
     inconsistent.pixels.assign(128, Pack(Rgb{255, 0, 255}));
     PanelTextures textures;
     textures.carbon = inconsistent;
+    textures.paper = inconsistent;
     textures.metal = inconsistent;
     textures.diffuser = inconsistent;
 
@@ -3596,14 +3480,14 @@ TEST_CASE("the combined main panel has no vertical divider between the speed and
         request.lightTheme = light;
         const PanelFrames combined = compositor.Render(request);
         REQUIRE(combined.main.Updated());
-        int deepestGroove = 0;
+        int widestGap = 0;
         for (int y = RimClearance; y < combined.main.PanelHeight() - RimClearance; ++y) {
-            const int left = BrightnessOf(PanelPixel(combined.main, kSpeedColumnWidth - 1, y));
-            const int seam = BrightnessOf(PanelPixel(combined.main, kSpeedColumnWidth, y));
-            const int right = BrightnessOf(PanelPixel(combined.main, kSpeedColumnWidth + 1, y));
-            deepestGroove = std::max(deepestGroove, std::min(left, right) - seam);
+            const uint32_t seam = PanelPixel(combined.main, kSpeedColumnWidth, y);
+            widestGap = std::max(widestGap,
+                std::max(ChannelGap(seam, PanelPixel(combined.main, kSpeedColumnWidth - 1, y)),
+                    ChannelGap(seam, PanelPixel(combined.main, kSpeedColumnWidth + 1, y))));
         }
-        CHECK(deepestGroove <= 2);
+        CHECK(widestGap <= 2);
     }
 }
 

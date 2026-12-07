@@ -54,6 +54,7 @@ struct PanelPaint {
     PanelFonts fonts;
     const Texture* carbon = nullptr;
     const Texture* metal = nullptr;
+    const Texture* paper = nullptr;
     const Texture* diffuser = nullptr;
     double diffuserMean = 0.0;
 };
@@ -80,6 +81,7 @@ constexpr double kGComfortCaution = 0.30;
 constexpr int kCarbonTextureId = 101;
 constexpr int kDiffuserTextureId = 104;
 constexpr int kMetalGMeterTextureId = 105;
+constexpr int kPaperTextureId = 106;
 
 constexpr Rgb kGood{88, 214, 140};
 constexpr Rgb kCaution{255, 184, 64};
@@ -87,23 +89,6 @@ constexpr Rgb kWarning{255, 84, 84};
 
 constexpr Rgb kLightFaceTop{250, 250, 253};
 constexpr Rgb kLightFaceBottom{234, 233, 243};
-
-constexpr Rgb kLightCardBase{244, 245, 246};
-constexpr int kMicroDotTile = 8;
-constexpr double kMicroDotInkAlpha = 0.025;
-constexpr double kMicroDotHighlightAlpha = 0.70;
-constexpr double kMicroDotRadius = 1.0;
-constexpr double kInnerHighlightDepth = 1.0;
-constexpr double kInnerHighlightAlpha = 0.95;
-constexpr int kPanelRimWidth = 1;
-
-constexpr double kShadowNearOffset = 2.0;
-constexpr double kShadowNearAlpha = 0.08;
-constexpr double kShadowNearFalloff = 3.0;
-constexpr double kShadowFarOffset = 8.0;
-constexpr double kShadowFarAlpha = 0.16;
-constexpr double kShadowFarFalloff = 10.0;
-constexpr double kShadowEdgeFade = 3.0;
 
 constexpr Rgb Scale(Rgb c, double factor) {
     return {std::clamp(static_cast<int>(c.r * factor), 0, 255),
@@ -196,56 +181,9 @@ PanelTextures LoadPanelTextures(HINSTANCE module) {
     if (!module) return textures;
     textures.carbon = LoadTexture(module, kCarbonTextureId);
     textures.metal = LoadTexture(module, kMetalGMeterTextureId);
+    textures.paper = LoadTexture(module, kPaperTextureId);
     textures.diffuser = LoadTexture(module, kDiffuserTextureId);
     return textures;
-}
-
-double MicroDotCoverage(double offsetX, double offsetY) {
-    const double distance = std::hypot(offsetX, offsetY);
-    return std::clamp(0.5 - (distance - kMicroDotRadius), 0.0, 1.0);
-}
-
-Rgb LightCardSurface(int x, int y) {
-    const double localX = static_cast<double>(x % kMicroDotTile) + 0.5;
-    const double localY = static_cast<double>(y % kMicroDotTile) + 0.5;
-    const double cornerX = std::min(localX, kMicroDotTile - localX);
-    const double cornerY = std::min(localY, kMicroDotTile - localY);
-    const double centreX = localX - kMicroDotTile / 2.0;
-    const double centreY = localY - kMicroDotTile / 2.0;
-    const Rgb highlighted = Mix(kLightCardBase, Rgb{255, 255, 255},
-        kMicroDotHighlightAlpha * MicroDotCoverage(cornerX, cornerY));
-    return Mix(highlighted, Rgb{0, 0, 0}, kMicroDotInkAlpha * MicroDotCoverage(centreX, centreY));
-}
-
-double ShadowLayer(double edgeDistance, double alpha, double falloff) {
-    return alpha * std::exp(-std::max(edgeDistance, 0.0) / falloff);
-}
-
-double PanelShadowAt(const Surface& s, int wx, int wy) {
-    const double width = static_cast<double>(s.width);
-    const double height = static_cast<double>(s.height);
-    const double nearEdge = SdRoundRect(wx + 0.5, wy + 0.5, kGlowMargin, kGlowMargin + kShadowNearOffset,
-        kGlowMargin + width, kGlowMargin + height + kShadowNearOffset, kPanelRadius);
-    const double farEdge = SdRoundRect(wx + 0.5, wy + 0.5, kGlowMargin, kGlowMargin + kShadowFarOffset,
-        kGlowMargin + width, kGlowMargin + height + kShadowFarOffset, kPanelRadius);
-    const double edgeFade = std::clamp(std::min({static_cast<double>(wx), static_cast<double>(wy),
-        static_cast<double>(s.windowWidth) - 1.0 - wx, static_cast<double>(s.windowHeight) - 1.0 - wy}) / kShadowEdgeFade,
-        0.0, 1.0);
-    return (ShadowLayer(nearEdge, kShadowNearAlpha, kShadowNearFalloff) +
-        ShadowLayer(farEdge, kShadowFarAlpha, kShadowFarFalloff)) * edgeFade;
-}
-
-void InnerHighlight(Surface& s) {
-    const PixelTarget target{s.panel.data(), s.width, s.height};
-    const double width = static_cast<double>(s.width);
-    const double height = static_cast<double>(s.height);
-    constexpr int firstRow = kPanelRimWidth;
-    constexpr int pastHighlight = firstRow + static_cast<int>(kInnerHighlightDepth);
-    for (int y = firstRow; y < pastHighlight; ++y)
-        for (int x = 0; x < s.width; ++x) {
-            if (SdRoundRect(x + 0.5, y + 0.5, 0, 0, width, height, kPanelRadius) > 0.0) continue;
-            BlendPixel(target, x, y, Rgb{255, 255, 255}, kInnerHighlightAlpha);
-        }
 }
 
 std::vector<uint32_t> BuildPanelBackground(const PanelPaint& paint, int width) {
@@ -254,7 +192,12 @@ std::vector<uint32_t> BuildPanelBackground(const PanelPaint& paint, int width) {
         const double t = static_cast<double>(y) / (kPanelHeight - 1.0);
         for (int x = 0; x < width; ++x) {
             if (paint.palette.light) {
-                background[static_cast<size_t>(y) * width + x] = Pack(LightCardSurface(x, y));
+                const Rgb paper = paint.paper && paint.paper->Valid() ?
+                    paint.paper->At(x % paint.paper->width, y % paint.paper->height) : Rgb{243, 243, 243};
+                const double grain = ((static_cast<double>(paper.r) + paper.g + paper.b) / 3.0 - 243.0) * 0.9;
+                const double v = 249.0 + grain + 3.0 * (1.0 - t) - 5.0 * t;
+                background[static_cast<size_t>(y) * width + x] = Pack(Rgb{std::clamp(static_cast<int>(v - 2), 0, 255),
+                    std::clamp(static_cast<int>(v - 1), 0, 255), std::clamp(static_cast<int>(v + 1), 0, 255)});
                 continue;
             }
             const Rgb weave = paint.carbon && paint.carbon->Valid() ?
@@ -310,8 +253,14 @@ bool BuildPanelSurface(Surface& s, int width, int height, const PanelPaint& pain
         }
     s.shadow.assign(static_cast<size_t>(s.windowWidth) * s.windowHeight, 0.0f);
     for (int wy = 0; wy < s.windowHeight; ++wy)
-        for (int wx = 0; wx < s.windowWidth; ++wx)
-            s.shadow[static_cast<size_t>(wy) * s.windowWidth + wx] = static_cast<float>(PanelShadowAt(s, wx, wy));
+        for (int wx = 0; wx < s.windowWidth; ++wx) {
+            const double d = SdRoundRect(wx + 0.5, wy + 0.5, kGlowMargin, kGlowMargin + 3.0,
+                kGlowMargin + static_cast<double>(width), kGlowMargin + static_cast<double>(height) + 3.0, kPanelRadius);
+            const double edgeFade = std::clamp(std::min({static_cast<double>(wx), static_cast<double>(wy),
+                static_cast<double>(s.windowWidth) - 1.0 - wx, static_cast<double>(s.windowHeight) - 1.0 - wy}) / 3.0, 0.0, 1.0);
+            s.shadow[static_cast<size_t>(wy) * s.windowWidth + wx] =
+                static_cast<float>(0.26 * std::exp(-std::max(d, 0.0) / 4.5) * edgeFade);
+        }
     s.leftSide.assign(s.windowWidth, 0.0f);
     s.rightSide.assign(s.windowWidth, 0.0f);
     for (int wx = 0; wx < s.windowWidth; ++wx) {
@@ -715,7 +664,7 @@ void CopyPanelColumns(Surface& s, const uint32_t* source, int sourceWidth, int x
 
 void FinishPanelSurface(Surface& s, const PanelPaint& paint, const GlowLevels& glow) {
     const PixelTarget target{s.panel.data(), s.width, s.height};
-    const double rimWidth = paint.dragMode ? 2.0 : static_cast<double>(kPanelRimWidth);
+    const double rimWidth = paint.dragMode ? 2.0 : 1.0;
     const double w = s.width, h = s.height;
     FillShape(target, 0, 0, w, h,
         [=](double px, double py) {
@@ -723,8 +672,6 @@ void FinishPanelSurface(Surface& s, const PanelPaint& paint, const GlowLevels& g
             return std::max(d, -(d + rimWidth));
         }, Solid(paint.dragMode ? paint.palette.accent : paint.palette.rim),
         paint.dragMode ? 0.95 : paint.palette.rimAlpha);
-
-    if (paint.palette.light && !paint.dragMode) InnerHighlight(s);
 
     PrepareGlowColumns(s, glow);
     if (s.glowActive) {
@@ -914,6 +861,7 @@ PanelPaint MainPanelCompositor::CompositorState::MakePaint(const MainPanelReques
     paint.fonts = fonts;
     paint.carbon = &textures.carbon;
     paint.metal = &textures.metal;
+    paint.paper = &textures.paper;
     paint.diffuser = &textures.diffuser;
     paint.diffuserMean = diffuserMean;
     return paint;
