@@ -1289,7 +1289,10 @@ constexpr int PlateHighlightFloor = 400;
 constexpr int DarkInkFloor = 75;
 constexpr int FaceInkFloor = 200;
 constexpr int SignInkCeiling = 120;
-constexpr int PaperInkCeiling = 225;
+constexpr int MicroDotInkCeiling = 225;
+constexpr int DotPitchCeiling = 32;
+constexpr int StripSampleWidth = 16;
+constexpr int StripSampleHeight = 9;
 constexpr int ComfortTierDominance = 60;
 constexpr int ComfortTierBalance = 8;
 
@@ -1505,7 +1508,7 @@ constexpr bool IsBrakeInk(uint32_t p) {
 }
 
 bool HasTextInk(uint32_t p, bool light) {
-    if (light) return std::min({RedOf(p), GreenOf(p), BlueOf(p)}) < PaperInkCeiling;
+    if (light) return std::min({RedOf(p), GreenOf(p), BlueOf(p)}) < MicroDotInkCeiling;
     return std::max({RedOf(p), GreenOf(p), BlueOf(p)}) > DarkInkFloor;
 }
 
@@ -1791,6 +1794,90 @@ int MeanPanelBrightness(const SurfaceFrame& frame, const PanelRegion& region) {
     return static_cast<int>(total / pixels);
 }
 
+uint32_t ModePanelPixel(const SurfaceFrame& frame, const PanelRegion& region) {
+    if (region.right <= region.left || region.bottom <= region.top) return 0;
+    std::vector<uint32_t> values;
+    values.reserve((static_cast<size_t>(region.right) - static_cast<size_t>(region.left)) *
+        (static_cast<size_t>(region.bottom) - static_cast<size_t>(region.top)));
+    for (int y = region.top; y < region.bottom; ++y)
+        for (int x = region.left; x < region.right; ++x) {
+            const uint32_t p = PanelPixel(frame, x, y);
+            if (AlphaOf(p) == 255) values.push_back(p);
+        }
+    if (values.empty()) return 0;
+    std::sort(values.begin(), values.end());
+    uint32_t best = values.front();
+    size_t bestCount = 0;
+    size_t runStart = 0;
+    for (size_t i = 1; i <= values.size(); ++i) {
+        if (i == values.size() || values[i] != values[runStart]) {
+            const size_t count = i - runStart;
+            if (count > bestCount) {
+                bestCount = count;
+                best = values[runStart];
+            }
+            runStart = i;
+        }
+    }
+    return best;
+}
+
+PanelRegion FindClearInteriorStrip(const SurfaceFrame& frame, int stripWidth, int stripHeight) {
+    const PanelRegion search = InsideRim(frame);
+    const uint32_t modePixel = ModePanelPixel(frame, search);
+    PanelRegion best{search.left, search.top, search.left + stripWidth, search.top + stripHeight};
+    long long bestDistance = -1;
+    for (int y0 = search.top; y0 + stripHeight <= search.bottom; ++y0) {
+        for (int x0 = search.left; x0 + stripWidth <= search.right; ++x0) {
+            long long totalDistance = 0;
+            bool allOpaque = true;
+            for (int y = y0; y < y0 + stripHeight && allOpaque; ++y) {
+                for (int x = x0; x < x0 + stripWidth; ++x) {
+                    const uint32_t p = PanelPixel(frame, x, y);
+                    if (AlphaOf(p) != 255) {
+                        allOpaque = false;
+                        break;
+                    }
+                    totalDistance += ColourDistance(p, modePixel);
+                }
+            }
+            if (allOpaque && (bestDistance < 0 || totalDistance < bestDistance)) {
+                bestDistance = totalDistance;
+                best = PanelRegion{x0, y0, x0 + stripWidth, y0 + stripHeight};
+            }
+        }
+    }
+    return best;
+}
+
+int HorizontalRepeat(const SurfaceFrame& frame, const PanelRegion& region) {
+    for (int period = 2; period <= DotPitchCeiling; ++period) {
+        bool repeats = true;
+        for (int y = region.top; y < region.bottom && repeats; ++y)
+            for (int x = region.left; x + period < region.right && repeats; ++x)
+                repeats = PanelPixel(frame, x, y) == PanelPixel(frame, x + period, y);
+        if (repeats) return period;
+    }
+    return 0;
+}
+
+bool RepeatsVertically(const SurfaceFrame& frame, const PanelRegion& region, int period) {
+    for (int y = region.top; y + period < region.bottom; ++y)
+        for (int x = region.left; x < region.right; ++x)
+            if (PanelPixel(frame, x, y) != PanelPixel(frame, x, y + period)) return false;
+    return true;
+}
+
+int MaxHorizontalStep(const SurfaceFrame& frame, const PanelRegion& region) {
+    int maxStep = 0;
+    for (int y = region.top; y < region.bottom; ++y) {
+        for (int x = region.left; x + 1 < region.right; ++x) {
+            maxStep = std::max(maxStep, ChannelGap(PanelPixel(frame, x, y), PanelPixel(frame, x + 1, y)));
+        }
+    }
+    return maxStep;
+}
+
 Texture UniformTexture(Rgb color) {
     Texture texture;
     texture.width = 4;
@@ -2007,13 +2094,130 @@ TEST_CASE("a light theme panel casts a shadow below the panel") {
     MainPanelCompositor compositor{PanelTextures{}};
     MainPanelRequest request;
     request.lightTheme = true;
+    request.gMeterSeparate = true;
     const PanelFrames light = compositor.Render(request);
-    CHECK(VisibleIn(light.main, BelowPanel(light.main)) > 0);
-    CHECK(MaxAlphaIn(light.main, BelowPanel(light.main)) < 255);
+    REQUIRE(light.main.Active());
+    REQUIRE(light.gCard.Active());
+
+    auto checkLightShadow = [](const SurfaceFrame& frame) {
+        CHECK(VisibleIn(frame, BelowPanel(frame)) > 0);
+        CHECK(MaxAlphaIn(frame, BelowPanel(frame)) < 255);
+        const int cx = frame.WindowWidth() / 2;
+        constexpr int panelTop = kGlowMargin;
+        const int panelBottom = kGlowMargin + frame.PanelHeight();
+        const uint32_t* pixels = frame.Pixels();
+        REQUIRE(pixels != nullptr);
+        const int nearBelow = AlphaOf(pixels[PixelIndex(cx, panelBottom + 1, frame.WindowWidth())]);
+        const int farBelow = AlphaOf(pixels[PixelIndex(cx, panelBottom + 8, frame.WindowWidth())]);
+        const int above = AlphaOf(pixels[PixelIndex(cx, panelTop - 2, frame.WindowWidth())]);
+        const int topBoundary = AlphaOf(pixels[PixelIndex(cx, 0, frame.WindowWidth())]);
+        const int bottomBoundary = AlphaOf(pixels[PixelIndex(cx, frame.WindowHeight() - 1, frame.WindowWidth())]);
+        CHECK(nearBelow > above);
+        CHECK(farBelow > 0);
+        CHECK(nearBelow > farBelow);
+        CHECK(topBoundary == 0);
+        CHECK(bottomBoundary == 0);
+        for (int y = 0; y < frame.WindowHeight(); ++y) {
+            for (int x = 0; x < frame.WindowWidth(); ++x) {
+                const uint32_t p = pixels[PixelIndex(x, y, frame.WindowWidth())];
+                const int a = AlphaOf(p);
+                CHECK(RedOf(p) <= a);
+                CHECK(GreenOf(p) <= a);
+                CHECK(BlueOf(p) <= a);
+            }
+        }
+    };
+    checkLightShadow(light.main);
+    checkLightShadow(light.gCard);
 
     request.lightTheme = false;
     const PanelFrames dark = compositor.Render(request);
     CHECK(VisibleIn(dark.main, BelowPanel(dark.main)) == 0);
+}
+
+TEST_CASE("light theme renders a staggered micro-dot surface on main panel and g-meter card") {
+    constexpr int ContrastFloor = 3;
+    constexpr int DesignDotPitch = 8;
+    MainPanelCompositor compositor{PanelTextures{}};
+    MainPanelRequest request;
+    request.lightTheme = true;
+    request.gMeterSeparate = true;
+    const PanelFrames frames = compositor.Render(request);
+    REQUIRE(frames.main.Active());
+    REQUIRE(frames.gCard.Active());
+
+    auto checkMicroDotSurface = [&](const SurfaceFrame& frame) {
+        const uint32_t modePixel = ModePanelPixel(frame, InsideRim(frame));
+        const int modeSum = BrightnessOf(modePixel);
+        const PanelRegion strip = FindClearInteriorStrip(frame, StripSampleWidth, StripSampleHeight);
+        const int period = HorizontalRepeat(frame, strip);
+        CHECK(period == DesignDotPitch);
+        if (period < 2) return;
+        CHECK(RepeatsVertically(frame, strip, period));
+        int minSum = 255 * 3;
+        int maxSum = 0;
+        int modeCount = 0;
+        for (int y = strip.top; y < strip.bottom; ++y) {
+            for (int x = strip.left; x < strip.right; ++x) {
+                const uint32_t p = PanelPixel(frame, x, y);
+                REQUIRE(AlphaOf(p) == 255);
+                const int sum = BrightnessOf(p);
+                minSum = std::min(minSum, sum);
+                maxSum = std::max(maxSum, sum);
+                if (p == modePixel) ++modeCount;
+            }
+        }
+        CHECK(modeCount > 0);
+        CHECK(minSum < modeSum);
+        CHECK(maxSum > modeSum);
+        CHECK(maxSum - minSum >= ContrastFloor);
+    };
+
+    checkMicroDotSurface(frames.main);
+    checkMicroDotSurface(frames.gCard);
+}
+
+TEST_CASE("light theme renders a white outer rim and top inner highlight while preserving drag rim and panel glow") {
+    MainPanelCompositor compositor{PanelTextures{}};
+    MainPanelRequest request;
+    request.lightTheme = true;
+    request.gMeterSeparate = true;
+    const PanelFrames normal = compositor.Render(request);
+    REQUIRE(normal.main.Active());
+    REQUIRE(normal.gCard.Active());
+
+    auto checkWhiteRimAndTopHighlight = [&](const SurfaceFrame& frame) {
+        const PanelRegion interior = PanelInterior(frame);
+        const int baselineBrightness = BrightnessOf(ModePanelPixel(frame, interior));
+        const int bottomInnerY = frame.PanelHeight() - 2;
+        for (int x = interior.left; x < interior.right; ++x) {
+            const uint32_t outerRim = PanelPixel(frame, x, 0);
+            const uint32_t topInner = PanelPixel(frame, x, 1);
+            const uint32_t bottomInner = PanelPixel(frame, x, bottomInnerY);
+            CHECK(BrightnessOf(outerRim) > baselineBrightness);
+            CHECK(BrightnessOf(topInner) > baselineBrightness);
+            CHECK(BrightnessOf(topInner) > BrightnessOf(bottomInner));
+        }
+    };
+    checkWhiteRimAndTopHighlight(normal.main);
+    checkWhiteRimAndTopHighlight(normal.gCard);
+
+    const PixelSnapshot normalMainPixels(normal.main);
+    const PixelSnapshot normalCardPixels(normal.gCard);
+    const PanelRegion dragRimRegion{0, 0, normal.main.PanelWidth(), RimClearance / 2};
+    const int normalRimBlueOverRed = MaxBlueOverRed(normal.main, dragRimRegion);
+
+    request.dragMode = true;
+    const PanelFrames dragging = compositor.Render(request);
+    CHECK(ChangedPixels(normalMainPixels, dragging.main, PanelInterior(dragging.main)) == 0);
+    CHECK(ChangedPixels(normalCardPixels, dragging.gCard, PanelInterior(dragging.gCard)) == 0);
+    CHECK(MaxBlueOverRed(dragging.main, dragRimRegion) > normalRimBlueOverRed + 40);
+
+    request.dragMode = false;
+    request.glow = GlowLevels{0.8, 0.0, 0.8, 0.0};
+    const PanelFrames lit = compositor.Render(request);
+    CHECK(MeasureMargin(lit.main, 0, lit.main.WindowWidth()).visible > 0);
+    CHECK(MeasureMargin(lit.gCard, 0, lit.gCard.WindowWidth()).visible > 0);
 }
 
 TEST_CASE("the separated card updates only for a new g force reading") {
@@ -2532,7 +2736,6 @@ TEST_CASE("the detached g meter card reproduces the combined panel column for co
 
 TEST_CASE("injected panel textures paint the background, dial bezel, and glow margin") {
     constexpr int CarbonShiftFloor = 60;
-    constexpr int PaperShiftFloor = 100;
 
     MainPanelRequest request;
     MainPanelCompositor fallback{PanelTextures{}};
@@ -2540,7 +2743,6 @@ TEST_CASE("injected panel textures paint the background, dial bezel, and glow ma
 
     PanelTextures textures;
     textures.carbon = UniformTexture(Rgb{240, 240, 240});
-    textures.paper = UniformTexture(Rgb{30, 30, 30});
     textures.metal = UniformTexture(Rgb{255, 255, 255});
     textures.diffuser = SplitTexture(plain.main.WindowWidth(), plain.main.WindowHeight(),
         Rgb{255, 255, 255}, Rgb{16, 16, 16});
@@ -2562,13 +2764,6 @@ TEST_CASE("injected panel textures paint the background, dial bezel, and glow ma
     const int plainBand = MeanPanelBrightness(plain.main, band);
     CHECK(MeanPanelBrightness(withDarkMetal.Render(request).main, band) < plainBand);
     CHECK(MeanPanelBrightness(withBrightMetal.Render(request).main, band) > plainBand);
-
-    request.lightTheme = true;
-    const PanelFrames plainLight = fallback.Render(request);
-    const PanelFrames dressedLight = textured.Render(request);
-    const PanelRegion interiorLight = InsideRim(plainLight.main);
-    CHECK(MeanPanelBrightness(plainLight.main, interiorLight) >
-        MeanPanelBrightness(dressedLight.main, interiorLight) + PaperShiftFloor);
 
     request.lightTheme = false;
     request.glow = GlowLevels{0.0, 0.0, 0.35, 0.35};
@@ -2592,7 +2787,6 @@ TEST_CASE("a texture whose buffer disagrees with its dimensions falls back to th
     inconsistent.pixels.assign(128, Pack(Rgb{255, 0, 255}));
     PanelTextures textures;
     textures.carbon = inconsistent;
-    textures.paper = inconsistent;
     textures.metal = inconsistent;
     textures.diffuser = inconsistent;
 
@@ -3480,6 +3674,8 @@ TEST_CASE("the combined main panel has no vertical divider between the speed and
         request.lightTheme = light;
         const PanelFrames combined = compositor.Render(request);
         REQUIRE(combined.main.Updated());
+        const PanelRegion clearStrip = FindClearInteriorStrip(combined.main, 24, 10);
+        const int baselineStep = MaxHorizontalStep(combined.main, clearStrip);
         int widestGap = 0;
         for (int y = RimClearance; y < combined.main.PanelHeight() - RimClearance; ++y) {
             const uint32_t seam = PanelPixel(combined.main, kSpeedColumnWidth, y);
@@ -3487,7 +3683,7 @@ TEST_CASE("the combined main panel has no vertical divider between the speed and
                 std::max(ChannelGap(seam, PanelPixel(combined.main, kSpeedColumnWidth - 1, y)),
                     ChannelGap(seam, PanelPixel(combined.main, kSpeedColumnWidth + 1, y))));
         }
-        CHECK(widestGap <= 2);
+        CHECK(widestGap <= baselineStep);
     }
 }
 
