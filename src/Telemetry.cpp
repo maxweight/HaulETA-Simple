@@ -1,8 +1,10 @@
 #include "Telemetry.h"
 
 #include <cmath>
+#include <cstddef>
 #include <optional>
 #include <utility>
+#include <vector>
 
 #include <common/scssdk_telemetry_truck_common_channels.h>
 #include <common/scssdk_telemetry_common_channels.h>
@@ -11,6 +13,7 @@ namespace {
 
 constexpr double kTurnRadians = 6.28318530717958647692;
 constexpr double kMotionTimeoutSeconds = 0.25;
+constexpr scs_timestamp_t kWindowMicroseconds = 40000;
 
 struct Vec3 {
     float x = 0.0f;
@@ -47,8 +50,20 @@ private:
     static Mat3 OrientationMatrix(const Orientation& orientation);
     static Vec3 Rotate(const Mat3& matrix, const Vec3& vector);
 
-    std::optional<MotionFrame> previous;
+    std::size_t AnchorIndex() const;
+
+    std::vector<MotionFrame> history;
 };
+
+std::size_t VehicleBodyAcceleration::AnchorIndex() const {
+    const scs_timestamp_t newest = history.back().physicsMicroseconds;
+    if (newest - history.front().physicsMicroseconds < kWindowMicroseconds) return 0;
+    const scs_timestamp_t threshold = newest - kWindowMicroseconds;
+    std::size_t anchor = 0;
+    for (std::size_t index = 0; index < history.size(); ++index)
+        if (history[index].physicsMicroseconds <= threshold) anchor = index;
+    return anchor;
+}
 
 double VehicleBodyAcceleration::WrapTurns(double turns) { return turns - std::floor(turns); }
 
@@ -92,30 +107,34 @@ Vec3 VehicleBodyAcceleration::Rotate(const Mat3& matrix, const Vec3& vector) {
 }
 
 std::optional<Vec2> VehicleBodyAcceleration::Step(const MotionFrame& frame) {
-    if (frame.timerRestart || (previous && frame.physicsMicroseconds <= previous->physicsMicroseconds)) {
-        previous.reset();
+    if (frame.timerRestart) {
+        Reset();
         return std::nullopt;
     }
-    if (!frame.bodyVelocity || !frame.orientation) return std::nullopt;
-    std::optional<Vec2> reading;
-    if (previous) {
-        const double interval = (frame.physicsMicroseconds - previous->physicsMicroseconds) / 1000000.0;
-        if (interval > kMotionTimeoutSeconds) {
-            previous.reset();
+    if (!history.empty()) {
+        const scs_timestamp_t elapsed = frame.physicsMicroseconds - history.back().physicsMicroseconds;
+        if (elapsed <= 0 || static_cast<double>(elapsed) / 1000000.0 > kMotionTimeoutSeconds) {
+            Reset();
             return std::nullopt;
         }
-        const Mat3 rotation = Multiply(Transpose(OrientationMatrix(*frame.orientation)),
-            OrientationMatrix(*previous->orientation));
-        const Vec3 earlier = Rotate(rotation, *previous->bodyVelocity);
-        reading = Vec2{static_cast<float>((static_cast<double>(frame.bodyVelocity->x) - earlier.x) / interval),
-            static_cast<float>((static_cast<double>(frame.bodyVelocity->z) - earlier.z) / interval)};
     }
-    previous = frame;
+    if (!frame.bodyVelocity || !frame.orientation) return std::nullopt;
+    history.push_back(frame);
+    const std::size_t anchor = AnchorIndex();
+    if (anchor + 1 == history.size()) return std::nullopt;
+    const MotionFrame& earliest = history[anchor];
+    const double interval = (frame.physicsMicroseconds - earliest.physicsMicroseconds) / 1000000.0;
+    const Mat3 rotation = Multiply(Transpose(OrientationMatrix(*frame.orientation)),
+        OrientationMatrix(*earliest.orientation));
+    const Vec3 earlier = Rotate(rotation, *earliest.bodyVelocity);
+    const Vec2 reading{static_cast<float>((static_cast<double>(frame.bodyVelocity->x) - earlier.x) / interval),
+        static_cast<float>((static_cast<double>(frame.bodyVelocity->z) - earlier.z) / interval)};
+    history.erase(history.begin(), history.begin() + static_cast<std::ptrdiff_t>(anchor));
     return reading;
 }
 
 void VehicleBodyAcceleration::Reset() {
-    previous.reset();
+    history.clear();
 }
 
 struct ChannelRegistration {
