@@ -254,17 +254,18 @@ bool BuildPanelSurface(Surface& s, int width, int height, const PanelPaint& pain
                 static_cast<double>(s.windowWidth) - 1.0 - wx, static_cast<double>(s.windowHeight) - 1.0 - wy}) / 4.0, 0.0, 1.0);
             s.halo[static_cast<size_t>(wy) * s.windowWidth + wx] = static_cast<float>(light * edgeFade * diffuse(wx, wy));
         }
+    auto shadowLayer = [width, height](int wx, int wy, double yOffset, double opacity, double spread) {
+        const double d = SdRoundRect(wx + 0.5, wy + 0.5, kGlowMargin, kGlowMargin + yOffset,
+            kGlowMargin + static_cast<double>(width), kGlowMargin + static_cast<double>(height) + yOffset, kPanelRadius);
+        return opacity * std::exp(-std::max(d, 0.0) / spread);
+    };
     s.shadow.assign(static_cast<size_t>(s.windowWidth) * s.windowHeight, 0.0f);
     for (int wy = 0; wy < s.windowHeight; ++wy)
         for (int wx = 0; wx < s.windowWidth; ++wx) {
-            const double dFar = SdRoundRect(wx + 0.5, wy + 0.5, kGlowMargin, kGlowMargin + 8.0,
-                kGlowMargin + static_cast<double>(width), kGlowMargin + static_cast<double>(height) + 8.0, kPanelRadius);
-            const double dNear = SdRoundRect(wx + 0.5, wy + 0.5, kGlowMargin, kGlowMargin + 2.0,
-                kGlowMargin + static_cast<double>(width), kGlowMargin + static_cast<double>(height) + 2.0, kPanelRadius);
             const double edgeFade = std::clamp(std::min({static_cast<double>(wx), static_cast<double>(wy),
                 static_cast<double>(s.windowWidth) - 1.0 - wx, static_cast<double>(s.windowHeight) - 1.0 - wy}) / 4.0, 0.0, 1.0);
-            const double farAlpha = 0.16 * std::exp(-std::max(dFar, 0.0) / 4.5);
-            const double nearAlpha = 0.08 * std::exp(-std::max(dNear, 0.0) / 2.2);
+            const double farAlpha = shadowLayer(wx, wy, 8.0, 0.16, 4.5);
+            const double nearAlpha = shadowLayer(wx, wy, 2.0, 0.08, 2.2);
             const double combined = 1.0 - (1.0 - farAlpha) * (1.0 - nearAlpha);
             s.shadow[static_cast<size_t>(wy) * s.windowWidth + wx] = static_cast<float>(combined * edgeFade);
         }

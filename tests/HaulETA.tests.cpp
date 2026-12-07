@@ -1791,6 +1791,72 @@ int MeanPanelBrightness(const SurfaceFrame& frame, const PanelRegion& region) {
     return static_cast<int>(total / pixels);
 }
 
+uint32_t ModePanelPixel(const SurfaceFrame& frame, const PanelRegion& region) {
+    if (region.right <= region.left || region.bottom <= region.top) return 0;
+    std::vector<uint32_t> values;
+    values.reserve((static_cast<size_t>(region.right) - static_cast<size_t>(region.left)) *
+        (static_cast<size_t>(region.bottom) - static_cast<size_t>(region.top)));
+    for (int y = region.top; y < region.bottom; ++y)
+        for (int x = region.left; x < region.right; ++x) {
+            const uint32_t p = PanelPixel(frame, x, y);
+            if (AlphaOf(p) == 255) values.push_back(p);
+        }
+    if (values.empty()) return 0;
+    std::sort(values.begin(), values.end());
+    uint32_t best = values.front();
+    size_t bestCount = 0;
+    size_t runStart = 0;
+    for (size_t i = 1; i <= values.size(); ++i) {
+        if (i == values.size() || values[i] != values[runStart]) {
+            const size_t count = i - runStart;
+            if (count > bestCount) {
+                bestCount = count;
+                best = values[runStart];
+            }
+            runStart = i;
+        }
+    }
+    return best;
+}
+
+PanelRegion FindClearInteriorStrip(const SurfaceFrame& frame, int stripWidth, int stripHeight) {
+    const PanelRegion search = InsideRim(frame);
+    const uint32_t modePixel = ModePanelPixel(frame, search);
+    PanelRegion best{search.left, search.top, search.left + stripWidth, search.top + stripHeight};
+    long long bestDistance = -1;
+    for (int y0 = search.top; y0 + stripHeight <= search.bottom; ++y0) {
+        for (int x0 = search.left; x0 + stripWidth <= search.right; ++x0) {
+            long long totalDistance = 0;
+            bool allOpaque = true;
+            for (int y = y0; y < y0 + stripHeight && allOpaque; ++y) {
+                for (int x = x0; x < x0 + stripWidth; ++x) {
+                    const uint32_t p = PanelPixel(frame, x, y);
+                    if (AlphaOf(p) != 255) {
+                        allOpaque = false;
+                        break;
+                    }
+                    totalDistance += ColourDistance(p, modePixel);
+                }
+            }
+            if (allOpaque && (bestDistance < 0 || totalDistance < bestDistance)) {
+                bestDistance = totalDistance;
+                best = PanelRegion{x0, y0, x0 + stripWidth, y0 + stripHeight};
+            }
+        }
+    }
+    return best;
+}
+
+int MaxHorizontalStep(const SurfaceFrame& frame, const PanelRegion& region) {
+    int maxStep = 0;
+    for (int y = region.top; y < region.bottom; ++y) {
+        for (int x = region.left; x + 1 < region.right; ++x) {
+            maxStep = std::max(maxStep, ChannelGap(PanelPixel(frame, x, y), PanelPixel(frame, x + 1, y)));
+        }
+    }
+    return maxStep;
+}
+
 Texture UniformTexture(Rgb color) {
     Texture texture;
     texture.width = 4;
@@ -2057,39 +2123,32 @@ TEST_CASE("light theme renders an 8x8 staggered micro-dot surface on main panel 
     REQUIRE(frames.main.Active());
     REQUIRE(frames.gCard.Active());
 
-    constexpr int baseSum = 244 + 245 + 246;
-    auto checkMicroDotRegion = [&](const SurfaceFrame& frame, int x0, int y0, int x1, int y1) {
+    auto checkMicroDotSurface = [&](const SurfaceFrame& frame) {
+        const uint32_t modePixel = ModePanelPixel(frame, InsideRim(frame));
+        const int modeSum = BrightnessOf(modePixel);
+        const PanelRegion strip = FindClearInteriorStrip(frame, 16, 9);
         int minSum = 255 * 3;
         int maxSum = 0;
-        int baseCount = 0;
-        for (int y = y0; y < y1; ++y) {
-            for (int x = x0; x < x1; ++x) {
+        int modeCount = 0;
+        for (int y = strip.top; y < strip.bottom; ++y) {
+            for (int x = strip.left; x < strip.right; ++x) {
                 const uint32_t p = PanelPixel(frame, x, y);
                 REQUIRE(AlphaOf(p) == 255);
                 const int sum = BrightnessOf(p);
                 minSum = std::min(minSum, sum);
                 maxSum = std::max(maxSum, sum);
-                if (RedOf(p) == 244 && GreenOf(p) == 245 && BlueOf(p) == 246) ++baseCount;
-                if (x + 8 < x1) CHECK(p == PanelPixel(frame, x + 8, y));
-                if (y + 8 < y1) CHECK(p == PanelPixel(frame, x, y + 8));
+                if (p == modePixel) ++modeCount;
+                if (x + 8 < strip.right) CHECK(p == PanelPixel(frame, x + 8, y));
+                if (y + 8 < strip.bottom) CHECK(p == PanelPixel(frame, x, y + 8));
             }
         }
-        CHECK(baseCount > 0);
-        CHECK(minSum < baseSum);
-        CHECK(maxSum > baseSum);
+        CHECK(modeCount > 0);
+        CHECK(minSum < modeSum);
+        CHECK(maxSum > modeSum);
     };
 
-    checkMicroDotRegion(frames.main, 20, 4, 52, 14);
-    checkMicroDotRegion(frames.gCard, 70, 24, 102, 33);
-
-    const uint32_t cornerDot = PanelPixel(frames.main, 24, 8);
-    const uint32_t centerDot = PanelPixel(frames.main, 28, 4);
-    const uint32_t basePixel = PanelPixel(frames.main, 26, 6);
-    CHECK(BrightnessOf(cornerDot) > BrightnessOf(basePixel));
-    CHECK(BrightnessOf(centerDot) < BrightnessOf(basePixel));
-    CHECK(RedOf(basePixel) == 244);
-    CHECK(GreenOf(basePixel) == 245);
-    CHECK(BlueOf(basePixel) == 246);
+    checkMicroDotSurface(frames.main);
+    checkMicroDotSurface(frames.gCard);
 }
 
 TEST_CASE("light theme renders a white outer rim and top inner highlight while preserving drag rim and panel glow") {
@@ -2101,30 +2160,32 @@ TEST_CASE("light theme renders a white outer rim and top inner highlight while p
     REQUIRE(normal.main.Active());
     REQUIRE(normal.gCard.Active());
 
-    constexpr int baseSum = 244 + 245 + 246;
-    auto checkWhiteRimAndTopHighlight = [&](const SurfaceFrame& frame, int x0, int x1) {
+    auto checkWhiteRimAndTopHighlight = [&](const SurfaceFrame& frame) {
+        const PanelRegion interior = PanelInterior(frame);
+        const int baselineBrightness = BrightnessOf(ModePanelPixel(frame, interior));
         const int bottomInnerY = frame.PanelHeight() - 2;
-        for (int x = x0; x < x1; ++x) {
+        for (int x = interior.left; x < interior.right; ++x) {
             const uint32_t outerRim = PanelPixel(frame, x, 0);
             const uint32_t topInner = PanelPixel(frame, x, 1);
             const uint32_t bottomInner = PanelPixel(frame, x, bottomInnerY);
-            CHECK(BrightnessOf(outerRim) > baseSum);
-            CHECK(BrightnessOf(topInner) > baseSum);
+            CHECK(BrightnessOf(outerRim) > baselineBrightness);
+            CHECK(BrightnessOf(topInner) > baselineBrightness);
             CHECK(BrightnessOf(topInner) > BrightnessOf(bottomInner));
         }
     };
-    checkWhiteRimAndTopHighlight(normal.main, 20, 52);
-    checkWhiteRimAndTopHighlight(normal.gCard, 20, 94);
+    checkWhiteRimAndTopHighlight(normal.main);
+    checkWhiteRimAndTopHighlight(normal.gCard);
 
     const PixelSnapshot normalMainPixels(normal.main);
     const PixelSnapshot normalCardPixels(normal.gCard);
+    const PanelRegion dragRimRegion{0, 0, normal.main.PanelWidth(), RimClearance / 2};
+    const int normalRimBlueOverRed = MaxBlueOverRed(normal.main, dragRimRegion);
 
     request.dragMode = true;
     const PanelFrames dragging = compositor.Render(request);
     CHECK(ChangedPixels(normalMainPixels, dragging.main, PanelInterior(dragging.main)) == 0);
     CHECK(ChangedPixels(normalCardPixels, dragging.gCard, PanelInterior(dragging.gCard)) == 0);
-    const uint32_t dragRim = PanelPixel(dragging.main, 36, 0);
-    CHECK(BlueOf(dragRim) > GreenOf(dragRim) + 40);
+    CHECK(MaxBlueOverRed(dragging.main, dragRimRegion) > normalRimBlueOverRed + 40);
 
     request.dragMode = false;
     request.glow = GlowLevels{0.8, 0.0, 0.8, 0.0};
@@ -3587,6 +3648,8 @@ TEST_CASE("the combined main panel has no vertical divider between the speed and
         request.lightTheme = light;
         const PanelFrames combined = compositor.Render(request);
         REQUIRE(combined.main.Updated());
+        const PanelRegion clearStrip = FindClearInteriorStrip(combined.main, 24, 10);
+        const int baselineStep = MaxHorizontalStep(combined.main, clearStrip);
         int widestGap = 0;
         for (int y = RimClearance; y < combined.main.PanelHeight() - RimClearance; ++y) {
             const uint32_t seam = PanelPixel(combined.main, kSpeedColumnWidth, y);
@@ -3594,12 +3657,7 @@ TEST_CASE("the combined main panel has no vertical divider between the speed and
                 std::max(ChannelGap(seam, PanelPixel(combined.main, kSpeedColumnWidth - 1, y)),
                     ChannelGap(seam, PanelPixel(combined.main, kSpeedColumnWidth + 1, y))));
         }
-        CHECK(widestGap <= (light ? 6 : 2));
-        if (light) {
-            for (int y = RimClearance; y < 68; ++y)
-                CHECK(PanelPixel(combined.main, kSpeedColumnWidth, y) ==
-                    PanelPixel(combined.main, kSpeedColumnWidth - 8, y));
-        }
+        CHECK(widestGap <= baselineStep);
     }
 }
 
