@@ -155,6 +155,11 @@ private:
     bool meterAvailable = false;
     double meterBodyGx = 0.0;
     double meterBodyGz = 0.0;
+    double meterRawGx = 0.0;
+    double meterRawGz = 0.0;
+    double meterDerivativeX = 0.0;
+    double meterDerivativeZ = 0.0;
+    bool meterFilterReady = false;
     double meterPeak = 0.0;
     double meterPeakWallSeconds = 0.0;
     double meterWallSeconds = 0.0;

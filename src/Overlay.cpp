@@ -6,10 +6,13 @@
 
 namespace {
 
-constexpr double kGSmoothingSeconds = 0.12;
+constexpr double kGMinCutoffHz = 1.2;
+constexpr double kGDerivativeCutoffHz = 1.0;
+constexpr double kGResponseBeta = 0.9;
 constexpr double kGPeakHoldSeconds = 5.0;
 constexpr double kGPeakDecayPerSecond = 0.1;
 constexpr double kGMaxSmoothingStepSeconds = 0.5;
+constexpr double kTwoPi = 6.283185307179586;
 
 constexpr double kParkingGlow = 0.32;
 constexpr double kLowBeamGlow = 0.78;
@@ -63,6 +66,12 @@ void StepGlowLevel(double& level, double target, double riseSeconds, double fall
     else if (level > target) level = std::max(target, level - dt / fallSeconds);
 }
 
+double OneEuroBlend(double cutoffHz, double stepSeconds) {
+    if (stepSeconds <= 0.0) return 1.0;
+    const double timeConstant = 1.0 / (kTwoPi * cutoffHz);
+    return 1.0 / (1.0 + timeConstant / stepSeconds);
+}
+
 }
 
 PanelSize MainPanelRequest::MainSize() const {
@@ -102,9 +111,23 @@ void OverlayController::AdvanceMeter(std::optional<Vec2> bodyAcceleration, doubl
     meterAvailable = true;
     const double targetX = bodyAcceleration->x / kGravity;
     const double targetZ = bodyAcceleration->z / kGravity;
-    const double blend = step > 0.0 ? 1.0 - std::exp(-step / kGSmoothingSeconds) : 1.0;
-    meterBodyGx += (targetX - meterBodyGx) * blend;
-    meterBodyGz += (targetZ - meterBodyGz) * blend;
+    if (!meterFilterReady || step <= 0.0) {
+        meterBodyGx = targetX;
+        meterBodyGz = targetZ;
+        meterDerivativeX = 0.0;
+        meterDerivativeZ = 0.0;
+    } else {
+        const double derivativeBlend = OneEuroBlend(kGDerivativeCutoffHz, step);
+        meterDerivativeX += ((targetX - meterRawGx) / step - meterDerivativeX) * derivativeBlend;
+        meterDerivativeZ += ((targetZ - meterRawGz) / step - meterDerivativeZ) * derivativeBlend;
+        const double speed = std::hypot(meterDerivativeX, meterDerivativeZ);
+        const double blend = OneEuroBlend(kGMinCutoffHz + kGResponseBeta * speed, step);
+        meterBodyGx += (targetX - meterBodyGx) * blend;
+        meterBodyGz += (targetZ - meterBodyGz) * blend;
+    }
+    meterRawGx = targetX;
+    meterRawGz = targetZ;
+    meterFilterReady = true;
 
     const double magnitude = std::hypot(meterBodyGx, meterBodyGz);
     if (meterTrail.size() == static_cast<size_t>(kGTrailLength)) meterTrail.erase(meterTrail.begin());
@@ -133,6 +156,11 @@ void OverlayController::ClearMeter() {
     meterAvailable = false;
     meterBodyGx = 0.0;
     meterBodyGz = 0.0;
+    meterRawGx = 0.0;
+    meterRawGz = 0.0;
+    meterDerivativeX = 0.0;
+    meterDerivativeZ = 0.0;
+    meterFilterReady = false;
     meterPeak = 0.0;
     meterPeakWallSeconds = 0.0;
     meterTrail.clear();

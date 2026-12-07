@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <future>
 #include <optional>
@@ -4151,6 +4152,138 @@ TEST_CASE("the g meter clears its reading when acceleration is absent") {
     CHECK(cleared.trail.empty());
     CHECK(cleared.magnitude == doctest::Approx(0.0));
     CHECK(cleared.peak == doctest::Approx(0.0));
+}
+
+TEST_CASE("the g meter damps a steady oscillation around a cruising reading") {
+    const SettingsState settings;
+    OverlayController controller = LiveController();
+    constexpr double kCentre = 0.4;
+    constexpr double kRipple = 0.08;
+    constexpr double kRippleHz = 4.0;
+    constexpr int kSettleSteps = 60;
+    constexpr int kObservedSteps = 30;
+    constexpr long long kStepMs = 33;
+
+    long long now = 1000;
+    double widest = 0.0;
+    double total = 0.0;
+    for (int step = 0; step < kSettleSteps + kObservedSteps; ++step) {
+        now += kStepMs;
+        const double seconds = (static_cast<double>(step) + 1.0) * static_cast<double>(kStepMs) / 1000.0;
+        const double raw = kCentre + kRipple * std::sin(6.283185307179586 * kRippleHz * seconds);
+        controller.StepGMeter(AcceleratedSnapshot(Vec2{0.0f, static_cast<float>(raw * kGravity)}), settings, now);
+        if (step < kSettleSteps) continue;
+        const double shown = controller.CurrentGForce().magnitude;
+        widest = std::max(widest, std::abs(shown - kCentre));
+        total += shown;
+    }
+    CHECK(widest < kRipple * 0.5);
+    CHECK(total / static_cast<double>(kObservedSteps) == doctest::Approx(kCentre).epsilon(0.05));
+}
+
+TEST_CASE("the g meter adapts faster to a large step than to a slow drift") {
+    const SettingsState settings;
+    constexpr long long kStepMs = 33;
+    constexpr int kSteps = 6;
+
+    OverlayController abrupt = LiveController();
+    OverlayController drifting = LiveController();
+    long long now = 1000;
+    double drift = 0.0;
+    for (int step = 0; step < kSteps; ++step) {
+        now += kStepMs;
+        abrupt.StepGMeter(AcceleratedSnapshot(Vec2{0.0f, static_cast<float>(kGravity)}), settings, now);
+        drift += 0.02;
+        drifting.StepGMeter(AcceleratedSnapshot(Vec2{0.0f, static_cast<float>(drift * kGravity)}), settings, now);
+    }
+    const double abruptProgress = abrupt.CurrentGForce().magnitude / 1.0;
+    const double driftProgress = drifting.CurrentGForce().magnitude / drift;
+    CHECK(abruptProgress > 0.9);
+    CHECK(driftProgress < 0.75);
+    CHECK(abruptProgress > driftProgress + 0.2);
+}
+
+TEST_CASE("a diagonal g load tracks the same vector magnitude as an axis load") {
+    const SettingsState settings;
+    constexpr long long kStepMs = 33;
+    constexpr int kSteps = 8;
+    constexpr double kLoad = 0.8;
+    constexpr double kComponent = kLoad / 1.4142135623730951;
+
+    OverlayController axis = LiveController();
+    OverlayController diagonal = LiveController();
+    long long now = 1000;
+    for (int step = 0; step < kSteps; ++step) {
+        now += kStepMs;
+        axis.StepGMeter(AcceleratedSnapshot(Vec2{0.0f, static_cast<float>(kLoad * kGravity)}), settings, now);
+        diagonal.StepGMeter(
+            AcceleratedSnapshot(Vec2{static_cast<float>(kComponent * kGravity), static_cast<float>(kComponent * kGravity)}), settings, now);
+        CAPTURE(step);
+        const GForceReading along = axis.CurrentGForce();
+        const GForceReading across = diagonal.CurrentGForce();
+        CHECK(across.bodyG.x == doctest::Approx(across.bodyG.z).epsilon(0.0001));
+        CHECK(across.magnitude == doctest::Approx(along.magnitude).epsilon(0.0001));
+    }
+}
+
+TEST_CASE("the g meter passes readings straight through when no wall clock elapses") {
+    const SettingsState settings;
+    OverlayController controller = LiveController();
+    controller.StepGMeter(AcceleratedSnapshot(Vec2{0.0f, static_cast<float>(0.25 * kGravity)}), settings, 1000);
+
+    controller.StepGMeter(AcceleratedSnapshot(Vec2{static_cast<float>(0.9 * kGravity), static_cast<float>(-0.6 * kGravity)}), settings, 1000);
+
+    const GForceReading reading = controller.CurrentGForce();
+    CHECK(reading.bodyG.x == doctest::Approx(0.9f));
+    CHECK(reading.bodyG.z == doctest::Approx(-0.6f));
+}
+
+TEST_CASE("the g meter clamps a long wall clock step to half a second") {
+    const SettingsState settings;
+    OverlayController capped = LiveController();
+    OverlayController stretched = LiveController();
+    capped.StepGMeter(AcceleratedSnapshot(Vec2{0.0f, static_cast<float>(0.1 * kGravity)}), settings, 1000);
+    stretched.StepGMeter(AcceleratedSnapshot(Vec2{0.0f, static_cast<float>(0.1 * kGravity)}), settings, 1000);
+
+    capped.StepGMeter(AcceleratedSnapshot(Vec2{0.0f, static_cast<float>(0.9 * kGravity)}), settings, 1500);
+    stretched.StepGMeter(AcceleratedSnapshot(Vec2{0.0f, static_cast<float>(0.9 * kGravity)}), settings, 6000);
+
+    const GForceReading halfSecond = capped.CurrentGForce();
+    const GForceReading fiveSeconds = stretched.CurrentGForce();
+    CHECK(fiveSeconds.bodyG.z == doctest::Approx(halfSecond.bodyG.z).epsilon(0.0001));
+    CHECK(halfSecond.bodyG.z < 0.9f);
+    CHECK(halfSecond.bodyG.z > 0.1f);
+}
+
+TEST_CASE("the g meter initializes directly on the first reading after a gap") {
+    const SettingsState settings;
+    OverlayController controller = LiveController();
+    REQUIRE(controller.StepGMeter(AcceleratedSnapshot(Vec2{0.0f, static_cast<float>(kGravity)}), settings, 1000)
+        .render.has_value());
+    controller.StepGMeter(AcceleratedSnapshot(Vec2{0.0f, static_cast<float>(kGravity)}), settings, 1030);
+    controller.StepGMeter(AcceleratedSnapshot(std::nullopt), settings, 1060);
+
+    controller.StepGMeter(
+        AcceleratedSnapshot(Vec2{static_cast<float>(0.6 * kGravity), static_cast<float>(-0.35 * kGravity)}),
+        settings, 1090);
+
+    const GForceReading restarted = controller.CurrentGForce();
+    REQUIRE(restarted.available);
+    CHECK(restarted.bodyG.x == doctest::Approx(0.6f).epsilon(0.0001));
+    CHECK(restarted.bodyG.z == doctest::Approx(-0.35f).epsilon(0.0001));
+    CHECK(restarted.trail.size() == 1);
+}
+
+TEST_CASE("the g meter keeps its initialized reading while the input holds steady") {
+    const SettingsState settings;
+    OverlayController controller = LiveController();
+    controller.StepGMeter(AcceleratedSnapshot(Vec2{0.0f, static_cast<float>(0.75 * kGravity)}), settings, 1000);
+
+    controller.StepGMeter(AcceleratedSnapshot(Vec2{0.0f, static_cast<float>(0.75 * kGravity)}), settings, 1033);
+
+    const GForceReading held = controller.CurrentGForce();
+    CHECK(held.bodyG.z == doctest::Approx(0.75f).epsilon(0.0001));
+    CHECK(held.bodyG.x == doctest::Approx(0.0).epsilon(0.0001));
 }
 
 TEST_CASE("the glow timer starts when the target light state differs and stops once settled") {
