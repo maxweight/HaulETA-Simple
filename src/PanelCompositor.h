@@ -68,6 +68,7 @@ struct PanelFrames {
 struct PanelTextures {
     Texture carbon;
     Texture metal;
+    Texture paper;
     Texture diffuser;
 };
 

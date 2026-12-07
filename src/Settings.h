@@ -16,7 +16,7 @@ struct Palette {
 constexpr Palette kDarkPalette{false, {140, 156, 168}, {64, 196, 255},
     {206, 214, 220}, 0.55, {255, 255, 255}, 0.16};
 constexpr Palette kLightPalette{true, {126, 126, 140}, {108, 76, 245},
-    {72, 72, 88}, 0.20, {255, 255, 255}, 0.90};
+    {72, 72, 88}, 0.20, {0, 0, 0}, 0.07};
 
 struct UiText {
     const wchar_t* languageName;
