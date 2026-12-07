@@ -4213,24 +4213,100 @@ TEST_CASE("the g meter holds its peak and then decays it across the wall clock")
     CHECK(decaying.peak >= decaying.magnitude);
 }
 
-TEST_CASE("the g meter trail keeps its newest samples and drops the oldest") {
+TEST_CASE("the g meter trail keeps the newest second of samples and drops the oldest") {
     const SettingsState settings;
     OverlayController controller = LiveController();
-    for (int sample = 1; sample <= 40; ++sample) {
+    constexpr size_t kTrailCapacity = 36;
+    constexpr int kExtraSamples = 20;
+    constexpr float kSampleG = 9.80665f;
+    constexpr int captures = static_cast<int>(kTrailCapacity) + kExtraSamples;
+    for (int sample = 1; sample <= captures; ++sample) {
         CAPTURE(sample);
-        REQUIRE(controller.StepGMeter(AcceleratedSnapshot(Vec2{sample * 9.80665f, 0.0f}), settings, 1000)
+        REQUIRE(controller.StepGMeter(AcceleratedSnapshot(Vec2{sample * kSampleG, 0.0f}), settings, 1000)
             .render.has_value());
     }
 
     const GForceReading reading = controller.CurrentGForce();
-    REQUIRE(reading.trail.size() >= 2);
-    CHECK(reading.trail.size() < 40);
-    CHECK(reading.trail.back().x == doctest::Approx(40.0f));
-    CHECK(reading.trail.front().x > 1.0f);
+    REQUIRE(reading.trail.size() == kTrailCapacity);
+    CHECK(reading.trail.back().x == doctest::Approx(static_cast<float>(captures)));
+    constexpr int oldestRetained = captures - static_cast<int>(kTrailCapacity) + 1;
+    CHECK(reading.trail.front().x == doctest::Approx(static_cast<float>(oldestRetained)));
     for (size_t index = 1; index < reading.trail.size(); ++index) {
         CAPTURE(index);
         CHECK(reading.trail[index].x > reading.trail[index - 1].x);
     }
+}
+
+TEST_CASE("the g meter pipeline damps cruise jitter and still follows a hard brake") {
+    const SettingsState settings;
+    FakeScsApi fake;
+    Telemetry telemetry;
+    REQUIRE(RegisterTelemetry(fake, telemetry));
+    OverlayController controller = LiveController();
+
+    constexpr scs_timestamp_t kGameFrameMicros = 3000;
+    constexpr int kGameFramesPerMeterStep = 11;
+    constexpr long long kMeterStepMs = 33;
+    constexpr int kCruiseSteps = 120;
+    constexpr int kObservedSteps = 40;
+    constexpr double kCruiseSpeed = 22.0;
+    constexpr double kCruiseDeceleration = 0.2 * kGravity;
+    constexpr double kBrakeDeceleration = 0.9 * kGravity;
+    constexpr double kJitterHz = 5.0;
+    constexpr double kJitterVelocity = 0.015;
+    constexpr int kBrakeEarlySteps = 4;
+    constexpr int kBrakeSettleSteps = 16;
+    constexpr double kTwoPiLocal = 6.283185307179586;
+    constexpr double kFrameSeconds = static_cast<double>(kGameFrameMicros) / 1000000.0;
+    constexpr double kCruiseG = kCruiseDeceleration / kGravity;
+    constexpr double kBrakeG = kBrakeDeceleration / kGravity;
+    constexpr double kRawRipple = kTwoPiLocal * kJitterHz * kJitterVelocity / kGravity;
+
+    scs_timestamp_t physics = 1000000;
+    long long now = 1000;
+    double simSeconds = 0.0;
+    double speed = kCruiseSpeed;
+    auto driveMeterStep = [&](double deceleration) {
+        for (int frame = 0; frame < kGameFramesPerMeterStep; ++frame) {
+            physics += kGameFrameMicros;
+            simSeconds += kFrameSeconds;
+            speed -= deceleration * kFrameSeconds;
+            const double velocity = speed + kJitterVelocity * std::sin(kTwoPiLocal * kJitterHz * simSeconds);
+            DriveFrame(fake, MotionStep{}.At(physics).Moving(0.0f, 0.0f, static_cast<float>(-velocity)));
+        }
+        now += kMeterStepMs;
+        controller.StepGMeter(telemetry.Read(), settings, now);
+    };
+
+    double widest = 0.0;
+    double total = 0.0;
+    for (int step = 0; step < kCruiseSteps + kObservedSteps; ++step) {
+        driveMeterStep(kCruiseDeceleration);
+        if (step < kCruiseSteps) continue;
+        const double shown = controller.CurrentGForce().magnitude;
+        widest = std::max(widest, std::abs(shown - kCruiseG));
+        total += shown;
+    }
+    CAPTURE(widest);
+    CAPTURE(kRawRipple);
+    CHECK(widest < kRawRipple * 0.6);
+    CHECK(total / static_cast<double>(kObservedSteps) == doctest::Approx(kCruiseG).epsilon(0.05));
+
+    for (int step = 0; step < kBrakeSettleSteps; ++step) {
+        driveMeterStep(kBrakeDeceleration);
+        if (step + 1 == kBrakeEarlySteps) {
+            const double early = controller.CurrentGForce().magnitude;
+            CAPTURE(early);
+            CHECK(early > kCruiseG + 0.5 * (kBrakeG - kCruiseG));
+        }
+    }
+    const double settled = controller.CurrentGForce().magnitude;
+    CAPTURE(settled);
+    CAPTURE(kBrakeG);
+    CHECK(settled > kCruiseG + 0.75 * (kBrakeG - kCruiseG));
+    CHECK(settled < kBrakeG + 0.15 * (kBrakeG - kCruiseG));
+    constexpr double kTrailSpanSeconds = 1.2;
+    CHECK(controller.CurrentGForce().trail.size() >= static_cast<size_t>(kTrailSpanSeconds / (static_cast<double>(kMeterStepMs) / 1000.0)));
 }
 
 TEST_CASE("the g meter clears its reading when acceleration is absent") {

@@ -24,7 +24,7 @@
 namespace {
 
 constexpr UINT_PTR kGMeterTimerId = 3;
-constexpr UINT kGMeterIntervalMs = 50;
+constexpr UINT kGMeterIntervalMs = 33;
 
 constexpr UINT kGlowMessage = WM_APP + 1;
 constexpr UINT_PTR kGlowTimerId = 2;
