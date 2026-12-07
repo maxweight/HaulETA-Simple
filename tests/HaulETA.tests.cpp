@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <future>
 #include <optional>
@@ -928,6 +929,139 @@ TEST_CASE("an interval above the timeout yields no acceleration") {
     const TelemetrySnapshot snapshot = telemetry.Read();
     REQUIRE(snapshot.acceleration.has_value());
     CHECK(snapshot.acceleration->x == doctest::Approx(10.0f));
+}
+
+TEST_CASE("sub-forty-millisecond frames anchor on the oldest retained frame") {
+    FakeScsApi fake;
+    Telemetry telemetry;
+    REQUIRE(RegisterTelemetry(fake, telemetry));
+    DriveFrame(fake, MotionStep{}.At(1000000).Moving(1.0f, 0.0f, 0.0f));
+    DriveFrame(fake, MotionStep{}.At(1010000).Moving(2.0f, 0.0f, 0.0f));
+    REQUIRE(telemetry.Read().acceleration.has_value());
+    CHECK(telemetry.Read().acceleration->x == doctest::Approx(100.0f));
+
+    DriveFrame(fake, MotionStep{}.At(1020000).Moving(4.0f, 0.0f, 0.0f));
+    const TelemetrySnapshot snapshot = telemetry.Read();
+    REQUIRE(snapshot.acceleration.has_value());
+    CHECK(snapshot.acceleration->x == doctest::Approx(150.0f));
+}
+
+TEST_CASE("a sliding forty millisecond window follows a steady velocity ramp") {
+    constexpr float kRampPerFrame = 1.0f;
+    constexpr scs_timestamp_t kFrameStep = 10000;
+    constexpr scs_timestamp_t kFirstFrame = 1000000;
+    FakeScsApi fake;
+    Telemetry telemetry;
+    REQUIRE(RegisterTelemetry(fake, telemetry));
+    for (int index = 0; index <= 6; ++index) {
+        CAPTURE(index);
+        const float velocity = kRampPerFrame * static_cast<float>(index);
+        DriveFrame(fake, MotionStep{}.At(kFirstFrame + kFrameStep * static_cast<scs_timestamp_t>(index))
+            .Moving(velocity, 0.0f, 0.0f));
+        if (index == 0) {
+            CHECK_FALSE(telemetry.Read().acceleration.has_value());
+            continue;
+        }
+        const TelemetrySnapshot snapshot = telemetry.Read();
+        REQUIRE(snapshot.acceleration.has_value());
+        CHECK(snapshot.acceleration->x == doctest::Approx(100.0f));
+    }
+}
+
+TEST_CASE("a single-frame velocity spike stays below the acceleration it would imply over one frame") {
+    constexpr float kSpikeVelocity = 50.0f;
+    constexpr scs_timestamp_t kFrameStep = 10000;
+    constexpr scs_timestamp_t kFirstFrame = 1000000;
+    constexpr int kSpikeIndex = 4;
+    constexpr int kSettledIndex = 9;
+    constexpr float kSingleFrameAcceleration =
+        kSpikeVelocity / (static_cast<float>(kFrameStep) / 1000000.0f);
+    FakeScsApi fake;
+    Telemetry telemetry;
+    REQUIRE(RegisterTelemetry(fake, telemetry));
+    float widest = 0.0f;
+    float settled = 0.0f;
+    for (int index = 0; index <= kSettledIndex; ++index) {
+        CAPTURE(index);
+        const float velocity = index == kSpikeIndex ? kSpikeVelocity : 0.0f;
+        DriveFrame(fake, MotionStep{}.At(kFirstFrame + kFrameStep * static_cast<scs_timestamp_t>(index))
+            .Moving(velocity, 0.0f, 0.0f));
+        const TelemetrySnapshot snapshot = telemetry.Read();
+        if (!snapshot.acceleration.has_value()) continue;
+        widest = std::max(widest, std::abs(snapshot.acceleration->x));
+        if (index == kSettledIndex) settled = std::abs(snapshot.acceleration->x);
+    }
+    CAPTURE(widest);
+    CHECK(widest > 0.0f);
+    CHECK(widest < kSingleFrameAcceleration);
+    CHECK(settled < widest);
+}
+
+TEST_CASE("a sustained turn over the forty millisecond window keeps the centripetal reading") {
+    constexpr float kSpeed = 20.0f;
+    constexpr float kHeadingPerFrame = 0.005f;
+    constexpr scs_timestamp_t kFrameStep = 10000;
+    constexpr scs_timestamp_t kFirstFrame = 1000000;
+    constexpr int kFrameCount = 8;
+    const double turnsToRadians = 2.0 * std::acos(-1.0);
+    const double yawRadiansPerSecond =
+        static_cast<double>(kHeadingPerFrame) * turnsToRadians / (static_cast<double>(kFrameStep) / 1000000.0);
+    const float kExpectedMagnitude = static_cast<float>(static_cast<double>(kSpeed) * yawRadiansPerSecond);
+    FakeScsApi fake;
+    Telemetry telemetry;
+    REQUIRE(RegisterTelemetry(fake, telemetry));
+    for (int index = 0; index <= kFrameCount; ++index) {
+        CAPTURE(index);
+        DriveFrame(fake, MotionStep{}.At(kFirstFrame + kFrameStep * static_cast<scs_timestamp_t>(index))
+            .Moving(0.0f, 0.0f, -kSpeed).Turned(kHeadingPerFrame * static_cast<float>(index)));
+        const TelemetrySnapshot snapshot = telemetry.Read();
+        if (!snapshot.acceleration.has_value()) continue;
+        const float magnitude = std::hypot(snapshot.acceleration->x, snapshot.acceleration->z);
+        CHECK(magnitude == doctest::Approx(kExpectedMagnitude).epsilon(0.01));
+    }
+}
+
+TEST_CASE("an incomplete frame keeps the earlier window frames alive") {
+    FakeScsApi fake;
+    Telemetry telemetry;
+    REQUIRE(RegisterTelemetry(fake, telemetry));
+    DriveFrame(fake, MotionStep{}.At(1000000).Moving(0.0f, 0.0f, 0.0f));
+    DriveFrame(fake, MotionStep{}.At(1010000).WithoutVelocity());
+    CHECK_FALSE(telemetry.Read().acceleration.has_value());
+
+    DriveFrame(fake, MotionStep{}.At(1020000).Moving(2.0f, 0.0f, 0.0f));
+    const TelemetrySnapshot snapshot = telemetry.Read();
+    REQUIRE(snapshot.acceleration.has_value());
+    CHECK(snapshot.acceleration->x == doctest::Approx(100.0f));
+    CHECK(snapshot.acceleration->z == doctest::Approx(0.0f));
+}
+
+TEST_CASE("a timer restart discards the retained window history") {
+    constexpr scs_timestamp_t kFrameStep = 10000;
+    constexpr scs_timestamp_t kFirstFrame = 1000000;
+    constexpr int kPreRestartFrames = 6;
+    FakeScsApi fake;
+    Telemetry telemetry;
+    REQUIRE(RegisterTelemetry(fake, telemetry));
+    for (int index = 0; index < kPreRestartFrames; ++index) {
+        CAPTURE(index);
+        DriveFrame(fake, MotionStep{}.At(kFirstFrame + kFrameStep * static_cast<scs_timestamp_t>(index))
+            .Moving(static_cast<float>(index), 0.0f, 0.0f));
+    }
+    REQUIRE(telemetry.Read().acceleration.has_value());
+
+    constexpr scs_timestamp_t restarted = kFirstFrame + kFrameStep * static_cast<scs_timestamp_t>(kPreRestartFrames);
+    DriveFrame(fake, MotionStep{}.At(restarted).Moving(0.0f, 0.0f, 0.0f).Restarted());
+    CHECK_FALSE(telemetry.Read().acceleration.has_value());
+
+    DriveFrame(fake, MotionStep{}.At(restarted + kFrameStep).Moving(3.0f, 0.0f, 0.0f));
+    CHECK_FALSE(telemetry.Read().acceleration.has_value());
+
+    DriveFrame(fake, MotionStep{}.At(restarted + 2 * kFrameStep).Moving(4.0f, 0.0f, 0.0f));
+    const TelemetrySnapshot snapshot = telemetry.Read();
+    REQUIRE(snapshot.acceleration.has_value());
+    CHECK(snapshot.acceleration->x == doctest::Approx(100.0f));
+    CHECK(snapshot.acceleration->z == doctest::Approx(0.0f));
 }
 
 TEST_CASE("a straight line at constant speed has no acceleration") {
@@ -4117,24 +4251,102 @@ TEST_CASE("the g meter holds its peak and then decays it across the wall clock")
     CHECK(decaying.peak >= decaying.magnitude);
 }
 
-TEST_CASE("the g meter trail keeps its newest samples and drops the oldest") {
+TEST_CASE("the g meter trail retains the most recent samples and drops the oldest") {
     const SettingsState settings;
     OverlayController controller = LiveController();
-    for (int sample = 1; sample <= 40; ++sample) {
+    constexpr int kExtraSamples = 20;
+    constexpr float kSampleG = 9.80665f;
+    constexpr int captures = kGTrailLength + kExtraSamples;
+    for (int sample = 1; sample <= captures; ++sample) {
         CAPTURE(sample);
-        REQUIRE(controller.StepGMeter(AcceleratedSnapshot(Vec2{sample * 9.80665f, 0.0f}), settings, 1000)
+        REQUIRE(controller.StepGMeter(AcceleratedSnapshot(Vec2{sample * kSampleG, 0.0f}), settings, 1000)
             .render.has_value());
     }
 
     const GForceReading reading = controller.CurrentGForce();
-    REQUIRE(reading.trail.size() >= 2);
-    CHECK(reading.trail.size() < 40);
-    CHECK(reading.trail.back().x == doctest::Approx(40.0f));
-    CHECK(reading.trail.front().x > 1.0f);
+    REQUIRE(reading.trail.size() == static_cast<size_t>(kGTrailLength));
+    CHECK(reading.trail.back().x == doctest::Approx(static_cast<float>(captures)));
+    constexpr int oldestRetained = captures - kGTrailLength + 1;
+    CHECK(reading.trail.front().x == doctest::Approx(static_cast<float>(oldestRetained)));
     for (size_t index = 1; index < reading.trail.size(); ++index) {
         CAPTURE(index);
         CHECK(reading.trail[index].x > reading.trail[index - 1].x);
     }
+}
+
+TEST_CASE("the g meter pipeline damps cruise jitter and still follows a hard brake") {
+    const SettingsState settings;
+    FakeScsApi fake;
+    Telemetry telemetry;
+    REQUIRE(RegisterTelemetry(fake, telemetry));
+    OverlayController controller = LiveController();
+
+    constexpr scs_timestamp_t kGameFrameMicros = 3000;
+    constexpr long long kMeterStepMs = 33;
+    constexpr int kCruiseSteps = 120;
+    constexpr int kObservedSteps = 40;
+    constexpr double kCruiseSpeed = 22.0;
+    constexpr double kCruiseDeceleration = 0.2 * kGravity;
+    constexpr double kBrakeDeceleration = 0.9 * kGravity;
+    constexpr double kJitterHz = 5.0;
+    constexpr double kJitterVelocity = 0.015;
+    constexpr int kBrakeEarlySteps = 4;
+    constexpr int kBrakeSettleSteps = 16;
+    constexpr double kFrameSeconds = static_cast<double>(kGameFrameMicros) / 1000000.0;
+    constexpr double kMeterStepSeconds = static_cast<double>(kMeterStepMs) / 1000.0;
+    constexpr int kGameFramesPerMeterStep = static_cast<int>(kMeterStepSeconds / kFrameSeconds);
+    constexpr double kCruiseG = kCruiseDeceleration / kGravity;
+    constexpr double kBrakeG = kBrakeDeceleration / kGravity;
+    constexpr size_t kMinimumTrailSamples = static_cast<size_t>(1.0 / kMeterStepSeconds);
+    const double turnsToRadians = 2.0 * std::acos(-1.0);
+    const double jitterAngularRate = turnsToRadians * kJitterHz;
+    const double commandedRipple = jitterAngularRate * kJitterVelocity / kGravity;
+    const double dampingCeiling = 0.6 * commandedRipple;
+
+    scs_timestamp_t physics = 1000000;
+    long long now = 1000;
+    double simSeconds = 0.0;
+    double speed = kCruiseSpeed;
+    auto driveMeterStep = [&](double deceleration) {
+        for (int frame = 0; frame < kGameFramesPerMeterStep; ++frame) {
+            physics += kGameFrameMicros;
+            simSeconds += kFrameSeconds;
+            speed -= deceleration * kFrameSeconds;
+            const double velocity = speed + kJitterVelocity * std::sin(jitterAngularRate * simSeconds);
+            DriveFrame(fake, MotionStep{}.At(physics).Moving(0.0f, 0.0f, static_cast<float>(-velocity)));
+        }
+        now += kMeterStepMs;
+        controller.StepGMeter(telemetry.Read(), settings, now);
+    };
+
+    double widest = 0.0;
+    double total = 0.0;
+    for (int step = 0; step < kCruiseSteps + kObservedSteps; ++step) {
+        driveMeterStep(kCruiseDeceleration);
+        if (step < kCruiseSteps) continue;
+        const double shown = controller.CurrentGForce().magnitude;
+        widest = std::max(widest, std::abs(shown - kCruiseG));
+        total += shown;
+    }
+    CAPTURE(widest);
+    CAPTURE(dampingCeiling);
+    CHECK(widest < dampingCeiling);
+    CHECK(total / static_cast<double>(kObservedSteps) == doctest::Approx(kCruiseG).epsilon(0.05));
+
+    for (int step = 0; step < kBrakeSettleSteps; ++step) {
+        driveMeterStep(kBrakeDeceleration);
+        if (step + 1 == kBrakeEarlySteps) {
+            const double early = controller.CurrentGForce().magnitude;
+            CAPTURE(early);
+            CHECK(early > kCruiseG + 0.5 * (kBrakeG - kCruiseG));
+        }
+    }
+    const double settled = controller.CurrentGForce().magnitude;
+    CAPTURE(settled);
+    CAPTURE(kBrakeG);
+    CHECK(settled > kCruiseG + 0.75 * (kBrakeG - kCruiseG));
+    CHECK(settled < kBrakeG + 0.15 * (kBrakeG - kCruiseG));
+    CHECK(controller.CurrentGForce().trail.size() >= kMinimumTrailSamples);
 }
 
 TEST_CASE("the g meter clears its reading when acceleration is absent") {
@@ -4151,6 +4363,126 @@ TEST_CASE("the g meter clears its reading when acceleration is absent") {
     CHECK(cleared.trail.empty());
     CHECK(cleared.magnitude == doctest::Approx(0.0));
     CHECK(cleared.peak == doctest::Approx(0.0));
+}
+
+TEST_CASE("the g meter damps a steady oscillation around a cruising reading") {
+    const SettingsState settings;
+    OverlayController controller = LiveController();
+    constexpr double kCentre = 0.4;
+    constexpr double kRipple = 0.08;
+    constexpr double kRippleHz = 4.0;
+    constexpr int kSettleSteps = 60;
+    constexpr int kObservedSteps = 30;
+    constexpr long long kStepMs = 33;
+
+    long long now = 1000;
+    double widest = 0.0;
+    double total = 0.0;
+    for (int step = 0; step < kSettleSteps + kObservedSteps; ++step) {
+        now += kStepMs;
+        const double seconds = (static_cast<double>(step) + 1.0) * static_cast<double>(kStepMs) / 1000.0;
+        const double raw = kCentre + kRipple * std::sin(2.0 * std::acos(-1.0) * kRippleHz * seconds);
+        controller.StepGMeter(AcceleratedSnapshot(Vec2{0.0f, static_cast<float>(raw * kGravity)}), settings, now);
+        if (step < kSettleSteps) continue;
+        const double shown = controller.CurrentGForce().magnitude;
+        widest = std::max(widest, std::abs(shown - kCentre));
+        total += shown;
+    }
+    CHECK(widest < kRipple * 0.5);
+    CHECK(total / static_cast<double>(kObservedSteps) == doctest::Approx(kCentre).epsilon(0.05));
+}
+
+TEST_CASE("the g meter adapts faster to a large step than to a slow drift") {
+    const SettingsState settings;
+    constexpr long long kStepMs = 33;
+    constexpr int kSteps = 6;
+
+    OverlayController abrupt = LiveController();
+    OverlayController drifting = LiveController();
+    long long now = 1000;
+    double drift = 0.0;
+    for (int step = 0; step < kSteps; ++step) {
+        now += kStepMs;
+        abrupt.StepGMeter(AcceleratedSnapshot(Vec2{0.0f, static_cast<float>(kGravity)}), settings, now);
+        drift += 0.02;
+        drifting.StepGMeter(AcceleratedSnapshot(Vec2{0.0f, static_cast<float>(drift * kGravity)}), settings, now);
+    }
+    const double abruptProgress = abrupt.CurrentGForce().magnitude / 1.0;
+    const double driftProgress = drifting.CurrentGForce().magnitude / drift;
+    CHECK(abruptProgress > 0.9);
+    CHECK(driftProgress < 0.75);
+    CHECK(abruptProgress > driftProgress + 0.2);
+}
+
+TEST_CASE("a diagonal g load converges on the commanded vector magnitude") {
+    const SettingsState settings;
+    constexpr long long kStepMs = 33;
+    constexpr int kSettleSteps = 20;
+    constexpr double kLoad = 0.8;
+    const double component = kLoad / std::sqrt(2.0);
+
+    OverlayController diagonal = LiveController();
+    long long now = 1000;
+    GForceReading across;
+    for (int step = 0; step < kSettleSteps; ++step) {
+        now += kStepMs;
+        diagonal.StepGMeter(
+            AcceleratedSnapshot(Vec2{static_cast<float>(component * kGravity), static_cast<float>(component * kGravity)}), settings, now);
+        CAPTURE(step);
+        across = diagonal.CurrentGForce();
+        CHECK(across.bodyG.x == doctest::Approx(across.bodyG.z).epsilon(0.0001));
+        CHECK(across.magnitude <= kLoad + 0.01);
+    }
+    CHECK(across.magnitude == doctest::Approx(kLoad).epsilon(0.02));
+    CHECK(across.bodyG.x == doctest::Approx(component).epsilon(0.02));
+}
+
+TEST_CASE("the g meter passes readings straight through when no wall clock elapses") {
+    const SettingsState settings;
+    OverlayController controller = LiveController();
+    controller.StepGMeter(AcceleratedSnapshot(Vec2{0.0f, static_cast<float>(0.25 * kGravity)}), settings, 1000);
+
+    controller.StepGMeter(AcceleratedSnapshot(Vec2{static_cast<float>(0.9 * kGravity), static_cast<float>(-0.6 * kGravity)}), settings, 1000);
+
+    const GForceReading reading = controller.CurrentGForce();
+    CHECK(reading.bodyG.x == doctest::Approx(0.9f));
+    CHECK(reading.bodyG.z == doctest::Approx(-0.6f));
+}
+
+TEST_CASE("the g meter clamps a long wall clock step to half a second") {
+    const SettingsState settings;
+    OverlayController capped = LiveController();
+    OverlayController stretched = LiveController();
+    capped.StepGMeter(AcceleratedSnapshot(Vec2{0.0f, static_cast<float>(0.1 * kGravity)}), settings, 1000);
+    stretched.StepGMeter(AcceleratedSnapshot(Vec2{0.0f, static_cast<float>(0.1 * kGravity)}), settings, 1000);
+
+    capped.StepGMeter(AcceleratedSnapshot(Vec2{0.0f, static_cast<float>(0.9 * kGravity)}), settings, 1500);
+    stretched.StepGMeter(AcceleratedSnapshot(Vec2{0.0f, static_cast<float>(0.9 * kGravity)}), settings, 6000);
+
+    const GForceReading halfSecond = capped.CurrentGForce();
+    const GForceReading fiveSeconds = stretched.CurrentGForce();
+    CHECK(fiveSeconds.bodyG.z == doctest::Approx(halfSecond.bodyG.z).epsilon(0.0001));
+    CHECK(halfSecond.bodyG.z < 0.9f);
+    CHECK(halfSecond.bodyG.z > 0.1f);
+}
+
+TEST_CASE("the g meter initializes directly on the first reading after a gap") {
+    const SettingsState settings;
+    OverlayController controller = LiveController();
+    REQUIRE(controller.StepGMeter(AcceleratedSnapshot(Vec2{0.0f, static_cast<float>(kGravity)}), settings, 1000)
+        .render.has_value());
+    controller.StepGMeter(AcceleratedSnapshot(Vec2{0.0f, static_cast<float>(kGravity)}), settings, 1030);
+    controller.StepGMeter(AcceleratedSnapshot(std::nullopt), settings, 1060);
+
+    controller.StepGMeter(
+        AcceleratedSnapshot(Vec2{static_cast<float>(0.6 * kGravity), static_cast<float>(-0.35 * kGravity)}),
+        settings, 1090);
+
+    const GForceReading restarted = controller.CurrentGForce();
+    REQUIRE(restarted.available);
+    CHECK(restarted.bodyG.x == doctest::Approx(0.6f).epsilon(0.0001));
+    CHECK(restarted.bodyG.z == doctest::Approx(-0.35f).epsilon(0.0001));
+    CHECK(restarted.trail.size() == 1);
 }
 
 TEST_CASE("the glow timer starts when the target light state differs and stops once settled") {

@@ -6,10 +6,14 @@
 
 namespace {
 
-constexpr double kGSmoothingSeconds = 0.12;
+constexpr double kGMinCutoffHz = 1.2;
+constexpr double kGDerivativeCutoffHz = 1.0;
+constexpr double kGResponseBeta = 0.9;
 constexpr double kGPeakHoldSeconds = 5.0;
 constexpr double kGPeakDecayPerSecond = 0.1;
 constexpr double kGMaxSmoothingStepSeconds = 0.5;
+constexpr double kTwoPi = 6.283185307179586;
+constexpr double kGForceToStandardGravity = 1.0 / kGravity;
 
 constexpr double kParkingGlow = 0.32;
 constexpr double kLowBeamGlow = 0.78;
@@ -63,7 +67,80 @@ void StepGlowLevel(double& level, double target, double riseSeconds, double fall
     else if (level > target) level = std::max(target, level - dt / fallSeconds);
 }
 
+double OneEuroBlend(double cutoffHz, double stepSeconds) {
+    if (stepSeconds <= 0.0) return 1.0;
+    const double timeConstant = 1.0 / (kTwoPi * cutoffHz);
+    return 1.0 / (1.0 + timeConstant / stepSeconds);
 }
+
+struct BodyG {
+    double x = 0.0;
+    double z = 0.0;
+};
+
+constexpr BodyG operator-(const BodyG& left, const BodyG& right) {
+    return BodyG{left.x - right.x, left.z - right.z};
+}
+
+constexpr BodyG operator*(const BodyG& value, double factor) {
+    return BodyG{value.x * factor, value.z * factor};
+}
+
+constexpr BodyG operator+(const BodyG& left, const BodyG& right) {
+    return BodyG{left.x + right.x, left.z + right.z};
+}
+
+constexpr BodyG Lerp(const BodyG& from, const BodyG& to, double factor) {
+    return from + (to - from) * factor;
+}
+
+class OneEuroFilter2D {
+public:
+    BodyG Step(const BodyG& target, double stepSeconds) {
+        if (!ready) {
+            ready = true;
+            raw = target;
+            derivative = BodyG{};
+            filtered = target;
+            return filtered;
+        }
+        if (stepSeconds <= 0.0) {
+            filtered = target;
+            return filtered;
+        }
+        derivative =
+            Lerp(derivative, (target - raw) * (1.0 / stepSeconds), OneEuroBlend(kGDerivativeCutoffHz, stepSeconds));
+        const double speed = std::hypot(derivative.x, derivative.z);
+        const double blend = OneEuroBlend(kGMinCutoffHz + kGResponseBeta * speed, stepSeconds);
+        filtered = Lerp(filtered, target, blend);
+        raw = target;
+        return filtered;
+    }
+
+    void Reset() { *this = OneEuroFilter2D{}; }
+
+    const BodyG& Filtered() const { return filtered; }
+
+private:
+    BodyG raw;
+    BodyG derivative;
+    BodyG filtered;
+    bool ready = false;
+};
+
+}
+
+struct OverlayController::MeterFilter {
+    OneEuroFilter2D oneEuro;
+};
+
+OverlayController::OverlayController() : meterFilter(std::make_unique<MeterFilter>()) {}
+
+OverlayController::~OverlayController() = default;
+
+OverlayController::OverlayController(OverlayController&&) noexcept = default;
+
+OverlayController& OverlayController::operator=(OverlayController&&) noexcept = default;
 
 PanelSize MainPanelRequest::MainSize() const {
     return MainSizeFor(showGMeter, gMeterSeparate, gMeterDisplayMode);
@@ -100,15 +177,14 @@ void OverlayController::AdvanceMeter(std::optional<Vec2> bodyAcceleration, doubl
     }
     const double step = std::min(wallStep, kGMaxSmoothingStepSeconds);
     meterAvailable = true;
-    const double targetX = bodyAcceleration->x / kGravity;
-    const double targetZ = bodyAcceleration->z / kGravity;
-    const double blend = step > 0.0 ? 1.0 - std::exp(-step / kGSmoothingSeconds) : 1.0;
-    meterBodyGx += (targetX - meterBodyGx) * blend;
-    meterBodyGz += (targetZ - meterBodyGz) * blend;
+    const BodyG filtered = meterFilter->oneEuro.Step(
+        BodyG{static_cast<double>(bodyAcceleration->x) * kGForceToStandardGravity,
+            static_cast<double>(bodyAcceleration->z) * kGForceToStandardGravity},
+        step);
 
-    const double magnitude = std::hypot(meterBodyGx, meterBodyGz);
+    const double magnitude = std::hypot(filtered.x, filtered.z);
     if (meterTrail.size() == static_cast<size_t>(kGTrailLength)) meterTrail.erase(meterTrail.begin());
-    meterTrail.push_back(Vec2{static_cast<float>(meterBodyGx), static_cast<float>(meterBodyGz)});
+    meterTrail.push_back(Vec2{static_cast<float>(filtered.x), static_cast<float>(filtered.z)});
 
     if (magnitude >= meterPeak) {
         meterPeak = magnitude;
@@ -122,8 +198,9 @@ GForceReading OverlayController::ReadMeter() const {
     GForceReading reading;
     reading.available = meterAvailable;
     if (!meterAvailable) return reading;
-    reading.bodyG = Vec2{static_cast<float>(meterBodyGx), static_cast<float>(meterBodyGz)};
-    reading.magnitude = std::hypot(meterBodyGx, meterBodyGz);
+    const BodyG shown = meterFilter->oneEuro.Filtered();
+    reading.bodyG = Vec2{static_cast<float>(shown.x), static_cast<float>(shown.z)};
+    reading.magnitude = std::hypot(shown.x, shown.z);
     reading.peak = meterPeak;
     reading.trail = meterTrail;
     return reading;
@@ -131,8 +208,7 @@ GForceReading OverlayController::ReadMeter() const {
 
 void OverlayController::ClearMeter() {
     meterAvailable = false;
-    meterBodyGx = 0.0;
-    meterBodyGz = 0.0;
+    meterFilter->oneEuro.Reset();
     meterPeak = 0.0;
     meterPeakWallSeconds = 0.0;
     meterTrail.clear();
