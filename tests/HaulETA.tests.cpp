@@ -2007,13 +2007,130 @@ TEST_CASE("a light theme panel casts a shadow below the panel") {
     MainPanelCompositor compositor{PanelTextures{}};
     MainPanelRequest request;
     request.lightTheme = true;
+    request.gMeterSeparate = true;
     const PanelFrames light = compositor.Render(request);
-    CHECK(VisibleIn(light.main, BelowPanel(light.main)) > 0);
-    CHECK(MaxAlphaIn(light.main, BelowPanel(light.main)) < 255);
+    REQUIRE(light.main.Active());
+    REQUIRE(light.gCard.Active());
+
+    auto checkLightShadow = [](const SurfaceFrame& frame) {
+        CHECK(VisibleIn(frame, BelowPanel(frame)) > 0);
+        CHECK(MaxAlphaIn(frame, BelowPanel(frame)) < 255);
+        const int cx = frame.WindowWidth() / 2;
+        constexpr int panelTop = kGlowMargin;
+        const int panelBottom = kGlowMargin + frame.PanelHeight();
+        const uint32_t* pixels = frame.Pixels();
+        REQUIRE(pixels != nullptr);
+        const int nearBelow = AlphaOf(pixels[PixelIndex(cx, panelBottom + 1, frame.WindowWidth())]);
+        const int farBelow = AlphaOf(pixels[PixelIndex(cx, panelBottom + 8, frame.WindowWidth())]);
+        const int above = AlphaOf(pixels[PixelIndex(cx, panelTop - 2, frame.WindowWidth())]);
+        const int topBoundary = AlphaOf(pixels[PixelIndex(cx, 0, frame.WindowWidth())]);
+        const int bottomBoundary = AlphaOf(pixels[PixelIndex(cx, frame.WindowHeight() - 1, frame.WindowWidth())]);
+        CHECK(nearBelow > above);
+        CHECK(farBelow > 0);
+        CHECK(nearBelow > farBelow);
+        CHECK(topBoundary == 0);
+        CHECK(bottomBoundary == 0);
+        for (int y = 0; y < frame.WindowHeight(); ++y) {
+            for (int x = 0; x < frame.WindowWidth(); ++x) {
+                const uint32_t p = pixels[PixelIndex(x, y, frame.WindowWidth())];
+                const int a = AlphaOf(p);
+                CHECK(RedOf(p) <= a);
+                CHECK(GreenOf(p) <= a);
+                CHECK(BlueOf(p) <= a);
+            }
+        }
+    };
+    checkLightShadow(light.main);
+    checkLightShadow(light.gCard);
 
     request.lightTheme = false;
     const PanelFrames dark = compositor.Render(request);
     CHECK(VisibleIn(dark.main, BelowPanel(dark.main)) == 0);
+}
+
+TEST_CASE("light theme renders an 8x8 staggered micro-dot surface on main panel and g-meter card") {
+    MainPanelCompositor compositor{PanelTextures{}};
+    MainPanelRequest request;
+    request.lightTheme = true;
+    request.gMeterSeparate = true;
+    const PanelFrames frames = compositor.Render(request);
+    REQUIRE(frames.main.Active());
+    REQUIRE(frames.gCard.Active());
+
+    constexpr int baseSum = 244 + 245 + 246;
+    auto checkMicroDotRegion = [&](const SurfaceFrame& frame, int x0, int y0, int x1, int y1) {
+        int minSum = 255 * 3;
+        int maxSum = 0;
+        int baseCount = 0;
+        for (int y = y0; y < y1; ++y) {
+            for (int x = x0; x < x1; ++x) {
+                const uint32_t p = PanelPixel(frame, x, y);
+                REQUIRE(AlphaOf(p) == 255);
+                const int sum = BrightnessOf(p);
+                minSum = std::min(minSum, sum);
+                maxSum = std::max(maxSum, sum);
+                if (RedOf(p) == 244 && GreenOf(p) == 245 && BlueOf(p) == 246) ++baseCount;
+                if (x + 8 < x1) CHECK(p == PanelPixel(frame, x + 8, y));
+                if (y + 8 < y1) CHECK(p == PanelPixel(frame, x, y + 8));
+            }
+        }
+        CHECK(baseCount > 0);
+        CHECK(minSum < baseSum);
+        CHECK(maxSum > baseSum);
+    };
+
+    checkMicroDotRegion(frames.main, 20, 4, 52, 14);
+    checkMicroDotRegion(frames.gCard, 70, 24, 102, 33);
+
+    const uint32_t cornerDot = PanelPixel(frames.main, 24, 8);
+    const uint32_t centerDot = PanelPixel(frames.main, 28, 4);
+    const uint32_t basePixel = PanelPixel(frames.main, 26, 6);
+    CHECK(BrightnessOf(cornerDot) > BrightnessOf(basePixel));
+    CHECK(BrightnessOf(centerDot) < BrightnessOf(basePixel));
+    CHECK(RedOf(basePixel) == 244);
+    CHECK(GreenOf(basePixel) == 245);
+    CHECK(BlueOf(basePixel) == 246);
+}
+
+TEST_CASE("light theme renders a white outer rim and top inner highlight while preserving drag rim and panel glow") {
+    MainPanelCompositor compositor{PanelTextures{}};
+    MainPanelRequest request;
+    request.lightTheme = true;
+    request.gMeterSeparate = true;
+    const PanelFrames normal = compositor.Render(request);
+    REQUIRE(normal.main.Active());
+    REQUIRE(normal.gCard.Active());
+
+    constexpr int baseSum = 244 + 245 + 246;
+    auto checkWhiteRimAndTopHighlight = [&](const SurfaceFrame& frame, int x0, int x1) {
+        const int bottomInnerY = frame.PanelHeight() - 2;
+        for (int x = x0; x < x1; ++x) {
+            const uint32_t outerRim = PanelPixel(frame, x, 0);
+            const uint32_t topInner = PanelPixel(frame, x, 1);
+            const uint32_t bottomInner = PanelPixel(frame, x, bottomInnerY);
+            CHECK(BrightnessOf(outerRim) > baseSum);
+            CHECK(BrightnessOf(topInner) > baseSum);
+            CHECK(BrightnessOf(topInner) > BrightnessOf(bottomInner));
+        }
+    };
+    checkWhiteRimAndTopHighlight(normal.main, 20, 52);
+    checkWhiteRimAndTopHighlight(normal.gCard, 20, 94);
+
+    const PixelSnapshot normalMainPixels(normal.main);
+    const PixelSnapshot normalCardPixels(normal.gCard);
+
+    request.dragMode = true;
+    const PanelFrames dragging = compositor.Render(request);
+    CHECK(ChangedPixels(normalMainPixels, dragging.main, PanelInterior(dragging.main)) == 0);
+    CHECK(ChangedPixels(normalCardPixels, dragging.gCard, PanelInterior(dragging.gCard)) == 0);
+    const uint32_t dragRim = PanelPixel(dragging.main, 36, 0);
+    CHECK(BlueOf(dragRim) > GreenOf(dragRim) + 40);
+
+    request.dragMode = false;
+    request.glow = GlowLevels{0.8, 0.0, 0.8, 0.0};
+    const PanelFrames lit = compositor.Render(request);
+    CHECK(MeasureMargin(lit.main, 0, lit.main.WindowWidth()).visible > 0);
+    CHECK(MeasureMargin(lit.gCard, 0, lit.gCard.WindowWidth()).visible > 0);
 }
 
 TEST_CASE("the separated card updates only for a new g force reading") {
@@ -2532,7 +2649,6 @@ TEST_CASE("the detached g meter card reproduces the combined panel column for co
 
 TEST_CASE("injected panel textures paint the background, dial bezel, and glow margin") {
     constexpr int CarbonShiftFloor = 60;
-    constexpr int PaperShiftFloor = 100;
 
     MainPanelRequest request;
     MainPanelCompositor fallback{PanelTextures{}};
@@ -2540,7 +2656,6 @@ TEST_CASE("injected panel textures paint the background, dial bezel, and glow ma
 
     PanelTextures textures;
     textures.carbon = UniformTexture(Rgb{240, 240, 240});
-    textures.paper = UniformTexture(Rgb{30, 30, 30});
     textures.metal = UniformTexture(Rgb{255, 255, 255});
     textures.diffuser = SplitTexture(plain.main.WindowWidth(), plain.main.WindowHeight(),
         Rgb{255, 255, 255}, Rgb{16, 16, 16});
@@ -2562,13 +2677,6 @@ TEST_CASE("injected panel textures paint the background, dial bezel, and glow ma
     const int plainBand = MeanPanelBrightness(plain.main, band);
     CHECK(MeanPanelBrightness(withDarkMetal.Render(request).main, band) < plainBand);
     CHECK(MeanPanelBrightness(withBrightMetal.Render(request).main, band) > plainBand);
-
-    request.lightTheme = true;
-    const PanelFrames plainLight = fallback.Render(request);
-    const PanelFrames dressedLight = textured.Render(request);
-    const PanelRegion interiorLight = InsideRim(plainLight.main);
-    CHECK(MeanPanelBrightness(plainLight.main, interiorLight) >
-        MeanPanelBrightness(dressedLight.main, interiorLight) + PaperShiftFloor);
 
     request.lightTheme = false;
     request.glow = GlowLevels{0.0, 0.0, 0.35, 0.35};
@@ -2592,7 +2700,6 @@ TEST_CASE("a texture whose buffer disagrees with its dimensions falls back to th
     inconsistent.pixels.assign(128, Pack(Rgb{255, 0, 255}));
     PanelTextures textures;
     textures.carbon = inconsistent;
-    textures.paper = inconsistent;
     textures.metal = inconsistent;
     textures.diffuser = inconsistent;
 
@@ -3487,7 +3594,12 @@ TEST_CASE("the combined main panel has no vertical divider between the speed and
                 std::max(ChannelGap(seam, PanelPixel(combined.main, kSpeedColumnWidth - 1, y)),
                     ChannelGap(seam, PanelPixel(combined.main, kSpeedColumnWidth + 1, y))));
         }
-        CHECK(widestGap <= 2);
+        CHECK(widestGap <= (light ? 6 : 2));
+        if (light) {
+            for (int y = RimClearance; y < 68; ++y)
+                CHECK(PanelPixel(combined.main, kSpeedColumnWidth, y) ==
+                    PanelPixel(combined.main, kSpeedColumnWidth - 8, y));
+        }
     }
 }
 

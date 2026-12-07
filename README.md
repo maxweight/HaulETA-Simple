@@ -22,7 +22,7 @@ HaulETA Simple displays the current speed limit and the G-forces acting on the c
 | **G-meter** | Displays cab lateral and longitudinal forces computed from `VehicleBodyVelocity`, orientation, and physics timestamps (including turning centripetal acceleration) in `Classic` (dial), `Compact`, or `Detailed` (bidirectional bars) mode, in `g` or `m/s²`. |
 | **Headlight edge glow** | The panel edge glows faint white with parking lights, brighter white with low beam, and blue with high beam. |
 | **Indicator edge glow** | The left or right side of the panel pulses amber in step with the indicator (both sides for hazard lights). |
-| **Themes** | *Dark (carbon)*: carbon fibre and brushed metal. *Light*: white paper card with soft shadow, violet accents, and a violet frame around the G-meter face. |
+| **Themes** | *Dark (carbon)*: carbon fibre and brushed metal. *Light*: micro-dot card with soft shadow, violet accents, and a violet frame around the G-meter face. |
 | **Separate G-meter** | Show the G-meter as a separate card anywhere on screen; the main panel shrinks to the speed limit column. |
 | **Show / hide** | Show or hide the G-meter; the main panel adapts automatically. |
 | **Units** | Speed limit in `km/h` or `mph`; acceleration in `g` or `m/s²`. |
@@ -182,7 +182,7 @@ Native buffer-overrun and null-pointer checks (`C6001`, `C6385`, `C6386`) remain
 
 - **Built with an LLM.**
 - **SCS Telemetry SDK** © SCS Software – see `thirdparty\scs_sdk_include\SCS-SDK-LICENSE.txt`.
-- **Textures** – free CC0 materials from [ambientCG](https://ambientcg.com): Fabric004 (carbon weave), Metal009 (brushed metal), Plastic004 (frosted plastic diffuser), Paper001 (white paper).
+- **Textures** – free CC0 materials from [ambientCG](https://ambientcg.com): Fabric004 (carbon weave), Metal009 (brushed metal), Plastic004 (frosted plastic diffuser).
 - **Fonts** – Bahnschrift / Segoe UI, as installed with Windows (not bundled).
 
 Euro Truck Simulator 2 and American Truck Simulator are trademarks of SCS Software. This is an unofficial fan project and is not affiliated with or endorsed by SCS Software.
