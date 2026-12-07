@@ -5,6 +5,7 @@
 #include <windows.h>
 
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <utility>
@@ -119,6 +120,12 @@ enum class OverlayEffect { None, Repaint, Relayout, RelayoutAndRaise, RetitleAnd
 
 class OverlayController {
 public:
+    OverlayController();
+    ~OverlayController();
+    OverlayController(const OverlayController&) = delete;
+    OverlayController& operator=(const OverlayController&) = delete;
+    OverlayController(OverlayController&&) noexcept;
+    OverlayController& operator=(OverlayController&&) noexcept;
     OverlayActions Refresh(const TelemetrySnapshot& snapshot, const SettingsState& settings,
         const GameViewport& viewport, bool onFoot, long long nowMs, bool force);
     OverlayActions ToggleDragMode(const TelemetrySnapshot& snapshot, const SettingsState& settings,
@@ -133,6 +140,8 @@ public:
     bool DragMode() const { return dragMode; }
 
 private:
+    struct MeterFilter;
+
     bool Throttled(long long nowMs, bool force) const;
     bool Live() const { return overlayVisible || dragMode; }
     MainPanelRequest BuildRequest(const TelemetrySnapshot& snapshot, const SettingsState& settings) const;
@@ -153,13 +162,7 @@ private:
     bool gMeterTimerArmed = false;
     bool gMeterStartPending = false;
     bool meterAvailable = false;
-    double meterBodyGx = 0.0;
-    double meterBodyGz = 0.0;
-    double meterRawGx = 0.0;
-    double meterRawGz = 0.0;
-    double meterDerivativeX = 0.0;
-    double meterDerivativeZ = 0.0;
-    bool meterFilterReady = false;
+    std::unique_ptr<MeterFilter> meterFilter;
     double meterPeak = 0.0;
     double meterPeakWallSeconds = 0.0;
     double meterWallSeconds = 0.0;
