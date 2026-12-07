@@ -931,6 +931,101 @@ TEST_CASE("an interval above the timeout yields no acceleration") {
     CHECK(snapshot.acceleration->x == doctest::Approx(10.0f));
 }
 
+TEST_CASE("sub-forty-millisecond frames anchor on the oldest retained frame") {
+    FakeScsApi fake;
+    Telemetry telemetry;
+    REQUIRE(RegisterTelemetry(fake, telemetry));
+    DriveFrame(fake, MotionStep{}.At(1000000).Moving(1.0f, 0.0f, 0.0f));
+    DriveFrame(fake, MotionStep{}.At(1010000).Moving(2.0f, 0.0f, 0.0f));
+    REQUIRE(telemetry.Read().acceleration.has_value());
+    CHECK(telemetry.Read().acceleration->x == doctest::Approx(100.0f));
+
+    DriveFrame(fake, MotionStep{}.At(1020000).Moving(4.0f, 0.0f, 0.0f));
+    const TelemetrySnapshot snapshot = telemetry.Read();
+    REQUIRE(snapshot.acceleration.has_value());
+    CHECK(snapshot.acceleration->x == doctest::Approx(150.0f));
+}
+
+TEST_CASE("a sliding forty millisecond window follows a steady velocity ramp") {
+    constexpr float kRampPerFrame = 1.0f;
+    constexpr scs_timestamp_t kFrameStep = 10000;
+    constexpr scs_timestamp_t kFirstFrame = 1000000;
+    FakeScsApi fake;
+    Telemetry telemetry;
+    REQUIRE(RegisterTelemetry(fake, telemetry));
+    for (int index = 0; index <= 6; ++index) {
+        CAPTURE(index);
+        const float velocity = kRampPerFrame * static_cast<float>(index);
+        DriveFrame(fake, MotionStep{}.At(kFirstFrame + kFrameStep * static_cast<scs_timestamp_t>(index))
+            .Moving(velocity, 0.0f, 0.0f));
+        if (index == 0) {
+            CHECK_FALSE(telemetry.Read().acceleration.has_value());
+            continue;
+        }
+        const TelemetrySnapshot snapshot = telemetry.Read();
+        REQUIRE(snapshot.acceleration.has_value());
+        CHECK(snapshot.acceleration->x == doctest::Approx(100.0f));
+    }
+}
+
+TEST_CASE("a single-frame velocity spike is spread across the forty millisecond window") {
+    constexpr float kSpikeVelocity = 50.0f;
+    constexpr scs_timestamp_t kFrameStep = 10000;
+    constexpr scs_timestamp_t kFirstFrame = 1000000;
+    constexpr int kSpikeIndex = 4;
+    FakeScsApi fake;
+    Telemetry telemetry;
+    REQUIRE(RegisterTelemetry(fake, telemetry));
+    float widest = 0.0f;
+    for (int index = 0; index <= 6; ++index) {
+        CAPTURE(index);
+        const float velocity = index == kSpikeIndex ? kSpikeVelocity : 0.0f;
+        DriveFrame(fake, MotionStep{}.At(kFirstFrame + kFrameStep * static_cast<scs_timestamp_t>(index))
+            .Moving(velocity, 0.0f, 0.0f));
+        const TelemetrySnapshot snapshot = telemetry.Read();
+        if (!snapshot.acceleration.has_value()) continue;
+        widest = std::max(widest, std::abs(snapshot.acceleration->x));
+    }
+    CHECK(widest == doctest::Approx(1250.0f));
+}
+
+TEST_CASE("a sustained turn over the forty millisecond window keeps the centripetal reading") {
+    constexpr float kSpeed = 20.0f;
+    constexpr float kHeadingPerFrame = 0.005f;
+    constexpr scs_timestamp_t kFrameStep = 10000;
+    constexpr scs_timestamp_t kFirstFrame = 1000000;
+    constexpr int kFrameCount = 8;
+    constexpr float kYawRadiansPerSecond = kHeadingPerFrame * 6.2831853f / (static_cast<float>(kFrameStep) / 1000000.0f);
+    constexpr float kExpectedMagnitude = kSpeed * kYawRadiansPerSecond;
+    FakeScsApi fake;
+    Telemetry telemetry;
+    REQUIRE(RegisterTelemetry(fake, telemetry));
+    for (int index = 0; index <= kFrameCount; ++index) {
+        CAPTURE(index);
+        DriveFrame(fake, MotionStep{}.At(kFirstFrame + kFrameStep * static_cast<scs_timestamp_t>(index))
+            .Moving(0.0f, 0.0f, -kSpeed).Turned(kHeadingPerFrame * static_cast<float>(index)));
+        const TelemetrySnapshot snapshot = telemetry.Read();
+        if (!snapshot.acceleration.has_value()) continue;
+        const float magnitude = std::hypot(snapshot.acceleration->x, snapshot.acceleration->z);
+        CHECK(magnitude == doctest::Approx(kExpectedMagnitude).epsilon(0.01));
+    }
+}
+
+TEST_CASE("an incomplete frame keeps the earlier window frames alive") {
+    FakeScsApi fake;
+    Telemetry telemetry;
+    REQUIRE(RegisterTelemetry(fake, telemetry));
+    DriveFrame(fake, MotionStep{}.At(1000000).Moving(0.0f, 0.0f, 0.0f));
+    DriveFrame(fake, MotionStep{}.At(1010000).WithoutVelocity());
+    CHECK_FALSE(telemetry.Read().acceleration.has_value());
+
+    DriveFrame(fake, MotionStep{}.At(1020000).Moving(2.0f, 0.0f, 0.0f));
+    const TelemetrySnapshot snapshot = telemetry.Read();
+    REQUIRE(snapshot.acceleration.has_value());
+    CHECK(snapshot.acceleration->x == doctest::Approx(100.0f));
+    CHECK(snapshot.acceleration->z == doctest::Approx(0.0f));
+}
+
 TEST_CASE("a straight line at constant speed has no acceleration") {
     FakeScsApi fake;
     Telemetry telemetry;
