@@ -1289,7 +1289,10 @@ constexpr int PlateHighlightFloor = 400;
 constexpr int DarkInkFloor = 75;
 constexpr int FaceInkFloor = 200;
 constexpr int SignInkCeiling = 120;
-constexpr int PaperInkCeiling = 225;
+constexpr int MicroDotInkCeiling = 225;
+constexpr int DotPitchCeiling = 32;
+constexpr int StripSampleWidth = 16;
+constexpr int StripSampleHeight = 9;
 constexpr int ComfortTierDominance = 60;
 constexpr int ComfortTierBalance = 8;
 
@@ -1505,7 +1508,7 @@ constexpr bool IsBrakeInk(uint32_t p) {
 }
 
 bool HasTextInk(uint32_t p, bool light) {
-    if (light) return std::min({RedOf(p), GreenOf(p), BlueOf(p)}) < PaperInkCeiling;
+    if (light) return std::min({RedOf(p), GreenOf(p), BlueOf(p)}) < MicroDotInkCeiling;
     return std::max({RedOf(p), GreenOf(p), BlueOf(p)}) > DarkInkFloor;
 }
 
@@ -1847,6 +1850,24 @@ PanelRegion FindClearInteriorStrip(const SurfaceFrame& frame, int stripWidth, in
     return best;
 }
 
+int HorizontalRepeat(const SurfaceFrame& frame, const PanelRegion& region) {
+    for (int period = 2; period <= DotPitchCeiling; ++period) {
+        bool repeats = true;
+        for (int y = region.top; y < region.bottom && repeats; ++y)
+            for (int x = region.left; x + period < region.right && repeats; ++x)
+                repeats = PanelPixel(frame, x, y) == PanelPixel(frame, x + period, y);
+        if (repeats) return period;
+    }
+    return 0;
+}
+
+bool RepeatsVertically(const SurfaceFrame& frame, const PanelRegion& region, int period) {
+    for (int y = region.top; y + period < region.bottom; ++y)
+        for (int x = region.left; x < region.right; ++x)
+            if (PanelPixel(frame, x, y) != PanelPixel(frame, x, y + period)) return false;
+    return true;
+}
+
 int MaxHorizontalStep(const SurfaceFrame& frame, const PanelRegion& region) {
     int maxStep = 0;
     for (int y = region.top; y < region.bottom; ++y) {
@@ -2114,7 +2135,9 @@ TEST_CASE("a light theme panel casts a shadow below the panel") {
     CHECK(VisibleIn(dark.main, BelowPanel(dark.main)) == 0);
 }
 
-TEST_CASE("light theme renders an 8x8 staggered micro-dot surface on main panel and g-meter card") {
+TEST_CASE("light theme renders a staggered micro-dot surface on main panel and g-meter card") {
+    constexpr int ContrastFloor = 3;
+    constexpr int DesignDotPitch = 8;
     MainPanelCompositor compositor{PanelTextures{}};
     MainPanelRequest request;
     request.lightTheme = true;
@@ -2126,7 +2149,11 @@ TEST_CASE("light theme renders an 8x8 staggered micro-dot surface on main panel 
     auto checkMicroDotSurface = [&](const SurfaceFrame& frame) {
         const uint32_t modePixel = ModePanelPixel(frame, InsideRim(frame));
         const int modeSum = BrightnessOf(modePixel);
-        const PanelRegion strip = FindClearInteriorStrip(frame, 16, 9);
+        const PanelRegion strip = FindClearInteriorStrip(frame, StripSampleWidth, StripSampleHeight);
+        const int period = HorizontalRepeat(frame, strip);
+        CHECK(period == DesignDotPitch);
+        if (period < 2) return;
+        CHECK(RepeatsVertically(frame, strip, period));
         int minSum = 255 * 3;
         int maxSum = 0;
         int modeCount = 0;
@@ -2138,13 +2165,12 @@ TEST_CASE("light theme renders an 8x8 staggered micro-dot surface on main panel 
                 minSum = std::min(minSum, sum);
                 maxSum = std::max(maxSum, sum);
                 if (p == modePixel) ++modeCount;
-                if (x + 8 < strip.right) CHECK(p == PanelPixel(frame, x + 8, y));
-                if (y + 8 < strip.bottom) CHECK(p == PanelPixel(frame, x, y + 8));
             }
         }
         CHECK(modeCount > 0);
         CHECK(minSum < modeSum);
         CHECK(maxSum > modeSum);
+        CHECK(maxSum - minSum >= ContrastFloor);
     };
 
     checkMicroDotSurface(frames.main);
