@@ -1,0 +1,70 @@
+{
+  "version": 6,
+  "cmakeMinimumRequired": {
+    "major": 3,
+    "minor": 25,
+    "patch": 0
+  },
+  "configurePresets": [
+    {
+      "name": "default",
+      "displayName": "HaulETA plugin (Ninja, MSVC)",
+      "description": "Builds the plugin DLL with the Ninja generator and the toolchain resolved from the Visual Studio installation. Run through Build.ps1 so the DevShell environment exists.",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/cmake",
+      "cmakeExecutable": "$env{HAULETA_CMAKE}",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": {
+          "type": "STRING",
+          "value": "Release"
+        },
+        "CMAKE_MAKE_PROGRAM": {
+          "type": "FILEPATH",
+          "value": "$env{HAULETA_NINJA}"
+        },
+        "CMAKE_CXX_FLAGS": {
+          "type": "STRING",
+          "value": "/nologo"
+        },
+        "CMAKE_CXX_FLAGS_RELEASE": {
+          "type": "STRING",
+          "value": ""
+        },
+        "CMAKE_CXX_FLAGS_DEBUG": {
+          "type": "STRING",
+          "value": ""
+        },
+        "HAULETA_RULESET": {
+          "type": "FILEPATH",
+          "value": "${sourceDir}/rulesets/HaulETA.ruleset"
+        },
+        "HAULETA_ANALYZE_FLAGS": {
+          "type": "STRING",
+          "value": "/analyze;/analyze:plugin;EspXEngine.dll"
+        },
+        "HAULETA_EXTERNAL_INCLUDES": {
+          "type": "STRING",
+          "value": "${sourceDir}/thirdparty/scs_sdk_include"
+        },
+        "HAULETA_PLUGIN_INCLUDES": {
+          "type": "STRING",
+          "value": "${sourceDir}/src;${sourceDir}"
+        },
+        "HAULETA_PLUGIN_LIBRARIES": {
+          "type": "STRING",
+          "value": "user32.lib;gdi32.lib;shell32.lib;ole32.lib"
+        }
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "default",
+      "displayName": "Build the plugin DLL",
+      "configurePreset": "default",
+      "targets": [
+        "HaulETA"
+      ]
+    }
+  ]
+}
