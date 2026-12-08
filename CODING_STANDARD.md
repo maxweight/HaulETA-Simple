@@ -12,7 +12,7 @@ The two static analysis targets additionally compile with:
 - `/analyze /analyze:plugin EspXEngine.dll /analyze:external-`
 - `/analyze:ruleset` pointing at `rulesets\HaulETA.ruleset` for every non-test translation unit, or `rulesets\HaulETA.tests.ruleset` for the test translation units
 
-All compiler and analyzer warnings are treated as errors. RTTI is disabled (`/GR-`). Shared compiler flags live in `CMakeLists.txt`, with the analyser flags, the rule set paths, and the per-target include and library lists in `CMakePresets.json`. `Enter-DevShell.ps1` supplies the toolchain the presets run against.
+All compiler and analyzer warnings are treated as errors. RTTI is disabled (`/GR-`), and the targets link the static C runtime. All compiler, analyser, rule-set, include, and library data lives in `CMakePresets.json`, which is the single home of the shared compiler flag list, the analyser flags, the rule set paths, and the per-target include and library lists. `CMakeLists.txt` holds the target graph and the gate wiring and refuses to configure when a preset variable is undefined. `Enter-DevShell.ps1` supplies the toolchain the presets run against. The shared strict compiler flag list exists in one place only.
 
 ## Language subset rules
 

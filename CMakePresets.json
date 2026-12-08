@@ -46,6 +46,14 @@
           "type": "STRING",
           "value": "/analyze;/analyze:plugin;EspXEngine.dll"
         },
+        "HAULETA_COMPILER_FLAGS": {
+          "type": "STRING",
+          "value": "/W4;/WX;/permissive-;/sdl;/GR-;/EHsc;/DUNICODE;/D_UNICODE;/utf-8;/O2"
+        },
+        "HAULETA_EXTERNAL_FLAGS": {
+          "type": "STRING",
+          "value": "/external:W0"
+        },
         "HAULETA_EXTERNAL_INCLUDES": {
           "type": "STRING",
           "value": "${sourceDir}/thirdparty/scs_sdk_include"

@@ -2,18 +2,20 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'Enter-DevShell.ps1')
 
 $shell = Enter-DevShell
-$analyzeExitCode = 0
+$failure = $null
+$analyzeExitCode = 1
 
-Invoke-HaulETAConfigure -Shell $shell
 try {
+    Invoke-HaulETAConfigure -Shell $shell
     Invoke-HaulETABuild -Shell $shell -Preset analyze
 }
 catch {
-    $analyzeExitCode = $LASTEXITCODE
+    $failure = $_.Exception.Message
+    if ($LASTEXITCODE -is [int] -and $LASTEXITCODE -gt 0) { $analyzeExitCode = $LASTEXITCODE }
 }
 
-if ($analyzeExitCode -ne 0) {
-    Write-Host "Analysis failed: CMake reported exit code $analyzeExitCode"
+if ($failure) {
+    Write-Host "Analysis failed: $failure"
     exit $analyzeExitCode
 }
 Write-Host 'Analysis passed: no analyser diagnostic failed the build.'

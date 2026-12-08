@@ -14,9 +14,9 @@ function Get-VisualStudioInstallation {
 
 function Enter-DevShell {
     [CmdletBinding()]
-    param([string]$InstallationPath)
+    param()
 
-    $installation = if ($InstallationPath) { $InstallationPath } else { Get-VisualStudioInstallation }
+    $installation = Get-VisualStudioInstallation
 
     $module = Join-Path $installation 'Common7\Tools\Microsoft.VisualStudio.DevShell.dll'
     if (-not (Test-Path -LiteralPath $module)) { throw "The Visual Studio DevShell module was not found: $module" }
@@ -48,20 +48,33 @@ function Enter-DevShell {
     }
 }
 
+function Invoke-HaulETAProcess {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$FilePath,
+        [Parameter(Mandatory)][string]$WorkingDirectory,
+        [string[]]$Arguments = @())
+
+    $exitCode = 0
+    Push-Location $WorkingDirectory
+    try {
+        & $FilePath @Arguments 2>&1 | ForEach-Object { Write-Host $_ }
+        $exitCode = $LASTEXITCODE
+    }
+    finally {
+        Pop-Location
+    }
+    return $exitCode
+}
+
 function Invoke-HaulETAConfigure {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][pscustomobject]$Shell,
         [string]$Preset = 'default')
 
-    Push-Location $HaulETARoot
-    try {
-        & $Shell.CMake --preset $Preset 2>&1 | ForEach-Object { Write-Host $_ }
-    }
-    finally {
-        Pop-Location
-    }
-    if ($LASTEXITCODE -ne 0) { throw "CMake configure failed with exit code $LASTEXITCODE" }
+    $exitCode = Invoke-HaulETAProcess -FilePath $Shell.CMake -WorkingDirectory $HaulETARoot -Arguments @('--preset', $Preset)
+    if ($exitCode -ne 0) { throw "CMake configure failed with exit code $exitCode" }
 }
 
 function Invoke-HaulETABuild {
@@ -70,12 +83,6 @@ function Invoke-HaulETABuild {
         [Parameter(Mandatory)][pscustomobject]$Shell,
         [Parameter(Mandatory)][string]$Preset)
 
-    Push-Location $HaulETARoot
-    try {
-        & $Shell.CMake --build $HaulETABinaryDirectory --preset $Preset 2>&1 | ForEach-Object { Write-Host $_ }
-    }
-    finally {
-        Pop-Location
-    }
-    if ($LASTEXITCODE -ne 0) { throw "CMake build failed with exit code $LASTEXITCODE" }
+    $exitCode = Invoke-HaulETAProcess -FilePath $Shell.CMake -WorkingDirectory $HaulETARoot -Arguments @('--build', $HaulETABinaryDirectory, '--preset', $Preset)
+    if ($exitCode -ne 0) { throw "CMake build failed with exit code $exitCode" }
 }

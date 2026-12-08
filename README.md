@@ -115,7 +115,7 @@ The panels render as layered Windows windows with GDI into 32-bit bitmaps (anti-
 
 Requirements: **Visual Studio** with the *Desktop development with C++* workload. CMake and Ninja ship inside that installation and are resolved from it, so neither needs a separate install. The SCS Telemetry SDK headers are included in `thirdparty\scs_sdk_include\`.
 
-Four PowerShell scripts are the entry points. Each one dots `Enter-DevShell.ps1`, which locates the Visual Studio installation with `vswhere.exe`, imports the `Microsoft.VisualStudio.DevShell` module, enters the x64 developer shell with `-SkipAutomaticLocation` so the caller's working directory survives, and exports the `cmake.exe`, `ctest.exe`, and `ninja.exe` paths it found, together with the repository root, the binary directory, and the configure and build helpers the entry points share. The project scripts invoke no `cmd.exe`, and the `cmd.exe` invocation the removed build driver performed is gone. A command shell remains at two points outside the project scripts: the DevShell module itself runs `VsDevCmd.bat` through `cmd.exe`, and CMake's Ninja generator wraps each custom command in `cmd.exe /C`.
+Four PowerShell scripts are the entry points. Each one dots `Enter-DevShell.ps1`, which locates the Visual Studio installation with `vswhere.exe`, imports the `Microsoft.VisualStudio.DevShell` module, enters the x64 developer shell with `-SkipAutomaticLocation` so the caller's working directory survives, and exports the `cmake.exe`, `ctest.exe`, and `ninja.exe` paths it found, together with the repository root, the binary directory, and the configure, build, and process helpers the entry points share. The project scripts invoke no `cmd.exe`, and the `cmd.exe` invocation the removed build driver performed is gone. A command shell remains at two points outside the project scripts: the DevShell module itself runs `VsDevCmd.bat` through `cmd.exe`, and CMake's Ninja generator wraps each custom command in `cmd.exe /C`.
 
 | Entry point | What it does |
 |---|---|
@@ -133,7 +133,7 @@ The output is `build\cmake\HaulETA.dll`, with `build\cmake\HaulETA.lib` as the i
 
 The six plugin modules under `src\` compile once for the default consumers into the `HaulETA.Modules` object library. The plugin DLL, the test executable, and the documentation renderer each link that library rather than recompiling the modules, so a `Build.ps1` followed by `Test.ps1` on an unchanged tree compiles nothing the earlier run already produced. The analysis step deliberately compiles every translation unit a second time under the analyser, the six modules included in `Analyze.Plugin`; that second compile is the cost the separation buys. The `Gate.Comments` and `Gate.CppRules` targets run `Check-Comments.ps1` and `Check-CppRules.ps1` and every compilation target depends on both, so a violating source fails before it produces an object file. The textures in `assets\` are compiled into the DLL as resources by `HaulETA.rc`. `Build.ps1` requires them to be present and points at `Prepare-Textures.ps1` when they are not.
 
-`Test.ps1` exits non-zero when CTest reports a failing case; the suite timeout of 120 s is a CTest test property. The doctest header is vendored in `thirdparty\doctest\` and checked against a pinned SHA-256 digest before every run. The gate harness `tests\CppRules.Tests.ps1` runs ahead of the suite, so a gate regression fails the test run.
+`Test.ps1` exits non-zero when CTest reports a failing case, and names the suite executable and the exit code CTest reported; the suite timeout of 120 s is a CTest test property. The doctest header is vendored in `thirdparty\doctest\` and checked against a pinned SHA-256 digest before every run. The gate harness `tests\CppRules.Tests.ps1` runs ahead of the suite, so a gate regression fails the test run.
 
 Regenerate documentation screenshots with:
 
@@ -161,11 +161,11 @@ Analysis is slower than compilation and is the expensive part of a full verifica
 
 ### Strict compiler configuration
 
-Every target compiles with `/W4 /WX /permissive- /sdl /GR- /EHsc`: every compiler warning fails the build, C++17 conformance and security checks are on, and RTTI is unavailable. Windows SDK and STL headers are isolated with `/external:W0`, and the vendored directories are additionally marked with `/external:I`, so third-party header warnings neither appear in the output nor fail the build.
+Every target compiles with `/W4 /WX /permissive- /sdl /GR- /EHsc`: every compiler warning fails the build, C++17 conformance and security checks are on, and RTTI is unavailable. Windows SDK and STL headers are isolated with `/external:W0`, and the vendored directories are additionally marked with `/external:I`, so third-party header warnings neither appear in the output nor fail the build. The DLL links the static C runtime, so it needs no Visual C++ redistributable.
 
 The analysis targets add `/analyze /analyze:plugin EspXEngine.dll /analyze:external-` and select their rules with `/analyze:ruleset`. `rulesets\HaulETA.ruleset` covers `HaulETA.cpp`, the `src\` modules, and `tools\Render-Docs.cpp`; `rulesets\HaulETA.tests.ruleset` covers the test translation units, includes the first rule set, and relaxes one further rule for doctest test registration. Both rule sets include `NativeRecommendedRules` and `CppCoreCheckRules`.
 
-`CMakeLists.txt` holds the target graph, the shared compiler flag list, the analysis target definitions, and the gate wiring; `CMakePresets.json` holds the configure, build, and test presets, the binary directory, the analyser flags, the rule set paths, the external include lists, and the per-target include and library lists. `Enter-DevShell.ps1` supplies the toolchain those presets run against. Changing a flag or a rule set path is therefore a change to one of those three files, not to a script that assembles a command line.
+`CMakePresets.json` is the single home of the flag, rule-set, include, and library data: the shared compiler flag list, the analyser flags, both rule set paths, the external include lists, and the per-target include and library lists. `CMakeLists.txt` holds the target graph, the analysis target definitions, and the gate wiring, and it refuses to configure when any of those preset variables is undefined, naming the preset as the way to configure. A plain `cmake` configure without the presets therefore fails immediately instead of building with missing flags. `Enter-DevShell.ps1` supplies the toolchain those presets run against and the helpers the entry points share. Changing a flag or a rule set path is therefore a change to the preset.
 
 Thirteen Core Check rules are excluded, each because its suggested fix is structurally unavailable here rather than because the diagnostic is tolerated:
 
@@ -189,9 +189,9 @@ Native buffer-overrun and null-pointer checks (`C6001`, `C6385`, `C6386`) remain
 | `HaulETA.cpp` | SCS telemetry entry points and Win32 overlay host |
 | `src\` | Plugin modules |
 | `HaulETA.rc` | Texture resources |
-| `CMakeLists.txt` | Target graph, shared compiler and analyser flags, gate wiring, analysis targets |
-| `CMakePresets.json` | Configure, build, and test presets: binary directory, analyser flags, rule set paths, include and library lists |
-| `Enter-DevShell.ps1` | Visual Studio discovery, DevShell entry, and CMake and Ninja resolution used by all four entry points |
+| `CMakeLists.txt` | Target graph, analysis targets, gate wiring, and the refusal to configure without the preset variables |
+| `CMakePresets.json` | Configure, build, and test presets: binary directory, shared compiler flag list, analyser flags, rule set paths, include and library lists |
+| `Enter-DevShell.ps1` | Visual Studio discovery, DevShell entry, CMake, CTest, and Ninja resolution, and the process and build helpers used by all four entry points |
 | `Build.ps1` | Builds the plugin DLL |
 | `Test.ps1` | Builds and runs the doctest suite through CTest |
 | `Render-Docs.ps1` | Builds the renderer and regenerates the documentation screenshots |
