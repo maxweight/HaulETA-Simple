@@ -63,30 +63,31 @@ set(HAULETA_MODULE_SOURCES
     src/PanelCompositor.cpp
     src/SettingsMenu.cpp)
 
-function(haul_eta_apply_strict_settings target)
+set(HAULETA_COMPILER_FLAGS
+    /W4 /WX /permissive- /sdl /GR- /EHsc
+    /DUNICODE /D_UNICODE
+    /utf-8 /O2)
+
+set(HAULETA_EXTERNAL_FLAGS /external:W0)
+
+function(haul_eta_apply_compile_settings target external_includes)
   target_compile_options(${target} PRIVATE
-      ${HAULETA_ANALYZE_FLAGS}
-      /analyze:ruleset
-      "${HAULETA_RULESET}"
-      /W4 /WX /permissive- /sdl /GR- /EHsc
-      /DUNICODE /D_UNICODE
-      /utf-8 /O2
-      /external:W0 /analyze:external-)
-  foreach(directory IN LISTS HAULETA_EXTERNAL_INCLUDES)
+      ${HAULETA_COMPILER_FLAGS}
+      ${HAULETA_EXTERNAL_FLAGS})
+  foreach(directory IN LISTS ${external_includes})
     target_compile_options(${target} PRIVATE "/external:I${directory}")
   endforeach()
 endfunction()
 
-function(haul_eta_apply_strict_test_settings target)
+function(haul_eta_apply_analysis_settings target ruleset external_includes)
   target_compile_options(${target} PRIVATE
       ${HAULETA_ANALYZE_FLAGS}
       /analyze:ruleset
-      "${HAULETA_TESTS_RULESET_NATIVE}"
-      /W4 /WX /permissive- /sdl /GR- /EHsc
-      /DUNICODE /D_UNICODE
-      /utf-8 /O2
-      /external:W0 /analyze:external-)
-  foreach(directory IN LISTS HAULETA_TEST_EXTERNAL_INCLUDES)
+      "${ruleset}"
+      ${HAULETA_COMPILER_FLAGS}
+      ${HAULETA_EXTERNAL_FLAGS}
+      /analyze:external-)
+  foreach(directory IN LISTS ${external_includes})
     target_compile_options(${target} PRIVATE "/external:I${directory}")
   endforeach()
 endfunction()
@@ -105,7 +106,7 @@ add_custom_target(Gate.CppRules
 
 add_library(HaulETA.Modules OBJECT ${HAULETA_MODULE_SOURCES})
 target_include_directories(HaulETA.Modules PRIVATE ${HAULETA_PLUGIN_INCLUDES})
-haul_eta_apply_strict_settings(HaulETA.Modules)
+haul_eta_apply_compile_settings(HaulETA.Modules HAULETA_EXTERNAL_INCLUDES)
 add_dependencies(HaulETA.Modules Gate.Comments Gate.CppRules)
 
 add_library(HaulETA SHARED
@@ -120,7 +121,7 @@ set_target_properties(HaulETA PROPERTIES
     LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}"
     ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 target_include_directories(HaulETA PRIVATE ${HAULETA_PLUGIN_INCLUDES})
-haul_eta_apply_strict_settings(HaulETA)
+haul_eta_apply_compile_settings(HaulETA HAULETA_EXTERNAL_INCLUDES)
 target_link_libraries(HaulETA PRIVATE ${HAULETA_PLUGIN_LIBRARIES})
 add_dependencies(HaulETA Gate.Comments Gate.CppRules)
 
@@ -135,7 +136,7 @@ set_target_properties(HaulETA.Tests PROPERTIES
 target_include_directories(HaulETA.Tests PRIVATE
     ${HAULETA_PLUGIN_INCLUDES}
     "${CMAKE_CURRENT_SOURCE_DIR}/tests")
-haul_eta_apply_strict_test_settings(HaulETA.Tests)
+haul_eta_apply_compile_settings(HaulETA.Tests HAULETA_TEST_EXTERNAL_INCLUDES)
 target_link_libraries(HaulETA.Tests PRIVATE ${HAULETA_PLUGIN_LIBRARIES})
 add_dependencies(HaulETA.Tests Gate.Comments Gate.CppRules)
 
@@ -152,6 +153,23 @@ set_target_properties(Render-Docs PROPERTIES
     OUTPUT_NAME Render-Docs
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 target_include_directories(Render-Docs PRIVATE ${HAULETA_PLUGIN_INCLUDES})
-haul_eta_apply_strict_settings(Render-Docs)
+haul_eta_apply_compile_settings(Render-Docs HAULETA_EXTERNAL_INCLUDES)
 target_link_libraries(Render-Docs PRIVATE ${HAULETA_PLUGIN_LIBRARIES} windowscodecs.lib)
 add_dependencies(Render-Docs Gate.Comments Gate.CppRules)
+
+add_library(Analyze.Plugin OBJECT
+    HaulETA.cpp
+    ${HAULETA_MODULE_SOURCES}
+    tools/Render-Docs.cpp)
+target_include_directories(Analyze.Plugin PRIVATE ${HAULETA_PLUGIN_INCLUDES})
+haul_eta_apply_analysis_settings(Analyze.Plugin "${HAULETA_RULESET}" HAULETA_EXTERNAL_INCLUDES)
+add_dependencies(Analyze.Plugin Gate.Comments Gate.CppRules)
+
+add_library(Analyze.Tests OBJECT ${HAULETA_TEST_SOURCES})
+target_include_directories(Analyze.Tests PRIVATE
+    ${HAULETA_PLUGIN_INCLUDES}
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests")
+haul_eta_apply_analysis_settings(Analyze.Tests "${HAULETA_TESTS_RULESET_NATIVE}" HAULETA_TEST_EXTERNAL_INCLUDES)
+add_dependencies(Analyze.Tests Gate.Comments Gate.CppRules)
+
+add_custom_target(Analyze DEPENDS Analyze.Plugin Analyze.Tests)
