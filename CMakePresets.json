@@ -90,6 +90,15 @@
       "targets": [
         "Render-Docs"
       ]
+    },
+    {
+      "name": "analyze",
+      "displayName": "Analyse every translation unit",
+      "description": "Builds the two analysis object libraries: the stricter rule set over every non-test translation unit and the relaxed rule set over the test translation units.",
+      "configurePreset": "default",
+      "targets": [
+        "Analyze"
+      ]
     }
   ],
   "testPresets": [
