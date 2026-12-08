@@ -23,6 +23,12 @@ if(NOT HAULETA_RULESET)
   set(HAULETA_RULESET "${CMAKE_CURRENT_SOURCE_DIR}/rulesets/HaulETA.ruleset")
 endif()
 
+if(NOT HAULETA_TESTS_RULESET)
+  set(HAULETA_TESTS_RULESET "${CMAKE_CURRENT_SOURCE_DIR}/rulesets/HaulETA.tests.ruleset")
+endif()
+
+cmake_path(NATIVE_PATH HAULETA_TESTS_RULESET HAULETA_TESTS_RULESET_NATIVE)
+
 if(NOT HAULETA_PLUGIN_LIBRARIES)
   set(HAULETA_PLUGIN_LIBRARIES user32.lib gdi32.lib shell32.lib ole32.lib)
 endif()
@@ -34,6 +40,20 @@ endif()
 if(NOT HAULETA_EXTERNAL_INCLUDES)
   set(HAULETA_EXTERNAL_INCLUDES "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/scs_sdk_include")
 endif()
+
+if(NOT HAULETA_TEST_EXTERNAL_INCLUDES)
+  set(HAULETA_TEST_EXTERNAL_INCLUDES
+      "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/scs_sdk_include"
+      "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty")
+endif()
+
+set(HAULETA_TEST_SOURCES
+    tests/Telemetry.tests.cpp
+    tests/MotionWindow.tests.cpp
+    tests/Drawing.tests.cpp
+    tests/PanelComposition.tests.cpp
+    tests/Settings.tests.cpp
+    tests/SettingsMenu.tests.cpp)
 
 set(HAULETA_MODULE_SOURCES
     src/Telemetry.cpp
@@ -53,6 +73,20 @@ function(haul_eta_apply_strict_settings target)
       /utf-8 /O2
       /external:W0 /analyze:external-)
   foreach(directory IN LISTS HAULETA_EXTERNAL_INCLUDES)
+    target_compile_options(${target} PRIVATE "/external:I${directory}")
+  endforeach()
+endfunction()
+
+function(haul_eta_apply_strict_test_settings target)
+  target_compile_options(${target} PRIVATE
+      ${HAULETA_ANALYZE_FLAGS}
+      /analyze:ruleset
+      "${HAULETA_TESTS_RULESET_NATIVE}"
+      /W4 /WX /permissive- /sdl /GR- /EHsc
+      /DUNICODE /D_UNICODE
+      /utf-8 /O2
+      /external:W0 /analyze:external-)
+  foreach(directory IN LISTS HAULETA_TEST_EXTERNAL_INCLUDES)
     target_compile_options(${target} PRIVATE "/external:I${directory}")
   endforeach()
 endfunction()
@@ -89,6 +123,26 @@ target_include_directories(HaulETA PRIVATE ${HAULETA_PLUGIN_INCLUDES})
 haul_eta_apply_strict_settings(HaulETA)
 target_link_libraries(HaulETA PRIVATE ${HAULETA_PLUGIN_LIBRARIES})
 add_dependencies(HaulETA Gate.Comments Gate.CppRules)
+
+enable_testing()
+
+add_executable(HaulETA.Tests
+    ${HAULETA_TEST_SOURCES}
+    $<TARGET_OBJECTS:HaulETA.Modules>)
+set_target_properties(HaulETA.Tests PROPERTIES
+    OUTPUT_NAME "HaulETA.tests"
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+target_include_directories(HaulETA.Tests PRIVATE
+    ${HAULETA_PLUGIN_INCLUDES}
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests")
+haul_eta_apply_strict_test_settings(HaulETA.Tests)
+target_link_libraries(HaulETA.Tests PRIVATE ${HAULETA_PLUGIN_LIBRARIES})
+add_dependencies(HaulETA.Tests Gate.Comments Gate.CppRules)
+
+add_test(NAME HaulETA.Tests COMMAND HaulETA.Tests)
+set_tests_properties(HaulETA.Tests PROPERTIES
+    TIMEOUT 120
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
 
 add_executable(Render-Docs
     tools/Render-Docs.cpp

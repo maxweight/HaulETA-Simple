@@ -38,6 +38,10 @@
           "type": "FILEPATH",
           "value": "${sourceDir}/rulesets/HaulETA.ruleset"
         },
+        "HAULETA_TESTS_RULESET": {
+          "type": "FILEPATH",
+          "value": "${sourceDir}/rulesets/HaulETA.tests.ruleset"
+        },
         "HAULETA_ANALYZE_FLAGS": {
           "type": "STRING",
           "value": "/analyze;/analyze:plugin;EspXEngine.dll"
@@ -45,6 +49,10 @@
         "HAULETA_EXTERNAL_INCLUDES": {
           "type": "STRING",
           "value": "${sourceDir}/thirdparty/scs_sdk_include"
+        },
+        "HAULETA_TEST_EXTERNAL_INCLUDES": {
+          "type": "STRING",
+          "value": "${sourceDir}/thirdparty/scs_sdk_include;${sourceDir}/thirdparty"
         },
         "HAULETA_PLUGIN_INCLUDES": {
           "type": "STRING",
@@ -67,6 +75,14 @@
       ]
     },
     {
+      "name": "tests",
+      "displayName": "Build the doctest suite executable",
+      "configurePreset": "default",
+      "targets": [
+        "HaulETA.Tests"
+      ]
+    },
+    {
       "name": "render-docs",
       "displayName": "Build the documentation renderer",
       "description": "Links tools/Render-Docs.cpp against the shared plugin object library and the Windows Imaging Component.",
@@ -74,6 +90,21 @@
       "targets": [
         "Render-Docs"
       ]
+    }
+  ],
+  "testPresets": [
+    {
+      "name": "default",
+      "displayName": "Run the doctest suite through CTest",
+      "configurePreset": "default",
+      "output": {
+        "outputOnFailure": true,
+        "verbosity": "verbose"
+      },
+      "execution": {
+        "noTestsAction": "error",
+        "stopOnFailure": false
+      }
     }
   ]
 }
