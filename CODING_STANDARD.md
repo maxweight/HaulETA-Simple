@@ -2,13 +2,17 @@
 
 ## Compiler and static analysis baseline
 
-All project C++ targets (`HaulETA.cpp`, the `src\` modules, `tests\HaulETA.tests.cpp`, and `tools\Render-Docs.cpp`) compile with:
+All project C++ targets (`HaulETA.cpp`, the `src\` modules, the `tests\` translation units, and `tools\Render-Docs.cpp`) compile with:
 
 - `/std:c++17 /W4 /WX /permissive- /sdl /GR- /EHsc`
-- `/analyze /analyze:plugin EspXEngine.dll` with `rulesets\HaulETA.ruleset` (or `rulesets\HaulETA.tests.ruleset` for unit tests)
-- `/external:W0 /analyze:external-` with `/external:I` isolating `thirdparty\`
+- `/external:W0` with `/external:I` isolating `thirdparty\`
 
-All compiler and analyzer warnings are treated as errors. RTTI is disabled (`/GR-`). Shared compiler flags live in `Invoke-MsvcBuild.ps1` for the test and documentation workflows and in `CMakeLists.txt` with `CMakePresets.json` for the plugin build.
+The two static analysis targets additionally compile with:
+
+- `/analyze /analyze:plugin EspXEngine.dll /analyze:external-`
+- `/analyze:ruleset` pointing at `rulesets\HaulETA.ruleset` for every non-test translation unit, or `rulesets\HaulETA.tests.ruleset` for the test translation units
+
+All compiler and analyzer warnings are treated as errors. RTTI is disabled (`/GR-`). Shared compiler flags live in `CMakeLists.txt`, with the analyser flags, the rule set paths, and the per-target include and library lists in `CMakePresets.json`. `Enter-DevShell.ps1` supplies the toolchain the presets run against.
 
 ## Language subset rules
 
@@ -53,8 +57,9 @@ Any new unavoidable directive must be added to `$macroWhitelist` in `Check-CppRu
 
 - `thirdparty\` is exempt from comment and lexical gates; `build\` is excluded as generated output.
 - `Check-Comments.ps1` and `Check-CppRules.ps1` print `<path>:<line>: <finding>` and exit `1` on any violation.
-- `Invoke-MsvcBuild.ps1` runs both gates before compiling and aborts on failure; the `Gate.Comments` and `Gate.CppRules` CMake targets do the same for the plugin build.
+- The `Gate.Comments` and `Gate.CppRules` CMake targets run both gates, and every compilation target depends on them, so a violation aborts the build before an object file is written.
 - `Test.ps1` additionally executes `tests\CppRules.Tests.ps1`.
+- Static analysis is a separate, explicit step: `Analyze.ps1` builds the `Analyze` target, which covers every non-test translation unit under `rulesets\HaulETA.ruleset` and the test translation units under `rulesets\HaulETA.tests.ruleset`. A contributor MUST run it before handing off a change, because the compiler flags alone do not reproduce the analyser's findings and analysis warnings are not raised by `Build.ps1`, `Test.ps1`, or `Render-Docs.ps1`.
 
 <!-- RFC 2119 / RFC 8174 Conformance Clause -->
 The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT", "SHOULD", "SHOULD NOT", "RECOMMENDED", "NOT RECOMMENDED", "MAY", and "OPTIONAL" in this document are to be interpreted as described in BCP 14 [RFC2119] [RFC8174] when, and only when, they appear in all capitals.
