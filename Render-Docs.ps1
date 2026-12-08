@@ -1,12 +1,35 @@
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
-. (Join-Path $root 'Invoke-MsvcBuild.ps1')
+. (Join-Path $root 'Enter-DevShell.ps1')
 
-$output = Join-Path $root 'build\Render-Docs.exe'
-Invoke-MsvcBuild -Sources (Join-Path $root 'src\Telemetry.cpp'), (Join-Path $root 'src\Settings.cpp'), (Join-Path $root 'src\Overlay.cpp'), (Join-Path $root 'src\Drawing.cpp'), (Join-Path $root 'src\PanelCompositor.cpp'), (Join-Path $root 'src\SettingsMenu.cpp'), (Join-Path $root 'tools\Render-Docs.cpp') -Output $output -Ruleset (Join-Path $root 'rulesets\HaulETA.ruleset') -IncludeResource -ExtraLibs 'windowscodecs.lib' -Target 'Render tool build'
+$shell = Enter-DevShell
+$binaryDirectory = Join-Path $root 'build\cmake'
+$output = Join-Path $binaryDirectory 'Render-Docs.exe'
+
+Push-Location $root
+try {
+    & $shell.CMake --preset default 2>&1 | ForEach-Object { Write-Host $_ }
+    if ($LASTEXITCODE -ne 0) { throw "CMake configure failed with exit code $LASTEXITCODE" }
+
+    & $shell.CMake --build $binaryDirectory --preset render-docs 2>&1 | ForEach-Object { Write-Host $_ }
+    if ($LASTEXITCODE -ne 0) { throw "CMake build failed with exit code $LASTEXITCODE" }
+}
+finally {
+    Pop-Location
+}
+
+if (-not (Test-Path -LiteralPath $output)) { throw "The build produced no renderer at $output" }
 
 $previewOut = Join-Path $root 'docs\preview.png'
 $settingsOut = Join-Path $root 'docs\settings.png'
-& $output $previewOut $settingsOut
-if ($LASTEXITCODE -ne 0) { throw "Render tool exited with code $LASTEXITCODE" }
+Push-Location $root
+try {
+    & $output $previewOut $settingsOut 2>&1 | ForEach-Object { Write-Host $_ }
+    $rendererExitCode = $LASTEXITCODE
+}
+finally {
+    Pop-Location
+}
+if ($rendererExitCode -ne 0) { throw "Render tool exited with code $rendererExitCode" }
 Write-Host "Rendered $previewOut and $settingsOut"
+exit 0
