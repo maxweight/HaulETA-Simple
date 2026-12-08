@@ -1,3 +1,6 @@
+$HaulETARoot = $PSScriptRoot
+$HaulETABinaryDirectory = Join-Path $HaulETARoot 'build\cmake'
+
 function Get-VisualStudioInstallation {
     $vswhere = 'C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe'
     if (-not (Test-Path -LiteralPath $vswhere)) {
@@ -20,9 +23,14 @@ function Enter-DevShell {
     Import-Module $module
     Enter-VsDevShell -VsInstallPath $installation -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64' | Out-Null
 
-    $cmake = Join-Path $installation 'Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe'
+    $cmakeBin = Join-Path $installation 'Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin'
+    $cmake = Join-Path $cmakeBin 'cmake.exe'
     if (-not (Test-Path -LiteralPath $cmake)) {
         throw "CMake was not found inside the Visual Studio installation: $cmake"
+    }
+    $ctest = Join-Path $cmakeBin 'ctest.exe'
+    if (-not (Test-Path -LiteralPath $ctest)) {
+        throw "CTest was not found inside the Visual Studio installation: $ctest"
     }
     $ninja = Join-Path $installation 'Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja\ninja.exe'
     if (-not (Test-Path -LiteralPath $ninja)) {
@@ -34,9 +42,40 @@ function Enter-DevShell {
     $env:HAULETA_PWSH = (Get-Process -Id $PID).Path
 
     return [pscustomobject]@{
-        InstallationPath = $installation
         CMake = $cmake
+        CTest = $ctest
         Ninja = $ninja
-        PowerShell = $env:HAULETA_PWSH
     }
+}
+
+function Invoke-HaulETAConfigure {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][pscustomobject]$Shell,
+        [string]$Preset = 'default')
+
+    Push-Location $HaulETARoot
+    try {
+        & $Shell.CMake --preset $Preset 2>&1 | ForEach-Object { Write-Host $_ }
+    }
+    finally {
+        Pop-Location
+    }
+    if ($LASTEXITCODE -ne 0) { throw "CMake configure failed with exit code $LASTEXITCODE" }
+}
+
+function Invoke-HaulETABuild {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][pscustomobject]$Shell,
+        [Parameter(Mandatory)][string]$Preset)
+
+    Push-Location $HaulETARoot
+    try {
+        & $Shell.CMake --build $HaulETABinaryDirectory --preset $Preset 2>&1 | ForEach-Object { Write-Host $_ }
+    }
+    finally {
+        Pop-Location
+    }
+    if ($LASTEXITCODE -ne 0) { throw "CMake build failed with exit code $LASTEXITCODE" }
 }

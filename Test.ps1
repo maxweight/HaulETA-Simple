@@ -1,6 +1,7 @@
 $ErrorActionPreference = 'Stop'
-$root = Split-Path -Parent $MyInvocation.MyCommand.Path
-. (Join-Path $root 'Enter-DevShell.ps1')
+. (Join-Path $PSScriptRoot 'Enter-DevShell.ps1')
+$root = $HaulETARoot
+$binaryDirectory = $HaulETABinaryDirectory
 
 $header = Join-Path $root 'thirdparty\doctest\doctest.h'
 $expectedHash = 'CFD518A3EF90F67E1F3BA514DF23FB3627437DE1A2FEEBA78CF5062A40021421'
@@ -11,17 +12,12 @@ if ($actualHash -ne $expectedHash) { throw "doctest.h does not match the pinned 
 if ($LASTEXITCODE -ne 0) { throw 'The C++ rule gate harness failed.' }
 
 $shell = Enter-DevShell
-$binaryDirectory = Join-Path $root 'build\cmake'
+Invoke-HaulETAConfigure -Shell $shell
+Invoke-HaulETABuild -Shell $shell -Preset tests
 
 Push-Location $root
 try {
-    & $shell.CMake --preset default 2>&1 | ForEach-Object { Write-Host $_ }
-    if ($LASTEXITCODE -ne 0) { throw "CMake configure failed with exit code $LASTEXITCODE" }
-
-    & $shell.CMake --build $binaryDirectory --preset tests 2>&1 | ForEach-Object { Write-Host $_ }
-    if ($LASTEXITCODE -ne 0) { throw "CMake test build failed with exit code $LASTEXITCODE" }
-
-    & (Join-Path (Split-Path -Parent $shell.CMake) 'ctest.exe') --preset default 2>&1 | ForEach-Object { Write-Host $_ }
+    & $shell.CTest --preset default 2>&1 | ForEach-Object { Write-Host $_ }
     $testExitCode = $LASTEXITCODE
 }
 finally {

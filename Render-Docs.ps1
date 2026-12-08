@@ -1,22 +1,13 @@
 $ErrorActionPreference = 'Stop'
-$root = Split-Path -Parent $MyInvocation.MyCommand.Path
-. (Join-Path $root 'Enter-DevShell.ps1')
+. (Join-Path $PSScriptRoot 'Enter-DevShell.ps1')
+$root = $HaulETARoot
+$binaryDirectory = $HaulETABinaryDirectory
 
 $shell = Enter-DevShell
-$binaryDirectory = Join-Path $root 'build\cmake'
 $output = Join-Path $binaryDirectory 'Render-Docs.exe'
 
-Push-Location $root
-try {
-    & $shell.CMake --preset default 2>&1 | ForEach-Object { Write-Host $_ }
-    if ($LASTEXITCODE -ne 0) { throw "CMake configure failed with exit code $LASTEXITCODE" }
-
-    & $shell.CMake --build $binaryDirectory --preset render-docs 2>&1 | ForEach-Object { Write-Host $_ }
-    if ($LASTEXITCODE -ne 0) { throw "CMake build failed with exit code $LASTEXITCODE" }
-}
-finally {
-    Pop-Location
-}
+Invoke-HaulETAConfigure -Shell $shell
+Invoke-HaulETABuild -Shell $shell -Preset render-docs
 
 if (-not (Test-Path -LiteralPath $output)) { throw "The build produced no renderer at $output" }
 

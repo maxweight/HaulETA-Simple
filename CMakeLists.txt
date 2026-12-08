@@ -27,7 +27,12 @@ if(NOT HAULETA_TESTS_RULESET)
   set(HAULETA_TESTS_RULESET "${CMAKE_CURRENT_SOURCE_DIR}/rulesets/HaulETA.tests.ruleset")
 endif()
 
+cmake_path(NATIVE_PATH HAULETA_RULESET HAULETA_RULESET_NATIVE)
 cmake_path(NATIVE_PATH HAULETA_TESTS_RULESET HAULETA_TESTS_RULESET_NATIVE)
+
+if(NOT HAULETA_ANALYZE_FLAGS)
+  set(HAULETA_ANALYZE_FLAGS "/analyze;/analyze:plugin;EspXEngine.dll")
+endif()
 
 if(NOT HAULETA_PLUGIN_LIBRARIES)
   set(HAULETA_PLUGIN_LIBRARIES user32.lib gdi32.lib shell32.lib ole32.lib)
@@ -157,15 +162,15 @@ haul_eta_apply_compile_settings(Render-Docs HAULETA_EXTERNAL_INCLUDES)
 target_link_libraries(Render-Docs PRIVATE ${HAULETA_PLUGIN_LIBRARIES} windowscodecs.lib)
 add_dependencies(Render-Docs Gate.Comments Gate.CppRules)
 
-add_library(Analyze.Plugin OBJECT
+add_library(Analyze.Plugin OBJECT EXCLUDE_FROM_ALL
     HaulETA.cpp
     ${HAULETA_MODULE_SOURCES}
     tools/Render-Docs.cpp)
 target_include_directories(Analyze.Plugin PRIVATE ${HAULETA_PLUGIN_INCLUDES})
-haul_eta_apply_analysis_settings(Analyze.Plugin "${HAULETA_RULESET}" HAULETA_EXTERNAL_INCLUDES)
+haul_eta_apply_analysis_settings(Analyze.Plugin "${HAULETA_RULESET_NATIVE}" HAULETA_EXTERNAL_INCLUDES)
 add_dependencies(Analyze.Plugin Gate.Comments Gate.CppRules)
 
-add_library(Analyze.Tests OBJECT ${HAULETA_TEST_SOURCES})
+add_library(Analyze.Tests OBJECT EXCLUDE_FROM_ALL ${HAULETA_TEST_SOURCES})
 target_include_directories(Analyze.Tests PRIVATE
     ${HAULETA_PLUGIN_INCLUDES}
     "${CMAKE_CURRENT_SOURCE_DIR}/tests")
