@@ -38,7 +38,7 @@ function Invoke-BoundedTestRun {
 if ($LASTEXITCODE -ne 0) { throw 'The C++ rule gate harness failed.' }
 
 $output = Join-Path $root 'build\HaulETA.tests.exe'
-Invoke-MsvcBuild -Sources (Join-Path $root 'src\Telemetry.cpp'), (Join-Path $root 'src\Settings.cpp'), (Join-Path $root 'src\Overlay.cpp'), (Join-Path $root 'src\Drawing.cpp'), (Join-Path $root 'src\PanelCompositor.cpp'), (Join-Path $root 'src\SettingsMenu.cpp'), (Join-Path $root 'tests\HaulETA.tests.cpp') -Output $output -Ruleset (Join-Path $root 'rulesets\HaulETA.tests.ruleset') -ExtraExternalIncludes (Join-Path $root 'thirdparty') -Target 'Test build'
+Invoke-MsvcBuild -Sources (Join-Path $root 'src\Telemetry.cpp'), (Join-Path $root 'src\Settings.cpp'), (Join-Path $root 'src\Overlay.cpp'), (Join-Path $root 'src\Drawing.cpp'), (Join-Path $root 'src\PanelCompositor.cpp'), (Join-Path $root 'src\SettingsMenu.cpp'), (Join-Path $root 'tests\Telemetry.tests.cpp'), (Join-Path $root 'tests\MotionWindow.tests.cpp'), (Join-Path $root 'tests\Drawing.tests.cpp'), (Join-Path $root 'tests\PanelComposition.tests.cpp'), (Join-Path $root 'tests\Settings.tests.cpp'), (Join-Path $root 'tests\SettingsMenu.tests.cpp') -Output $output -Ruleset (Join-Path $root 'rulesets\HaulETA.tests.ruleset') -ExtraExternalIncludes (Join-Path $root 'thirdparty') -Target 'Test build'
 
 $exitCode = Invoke-BoundedTestRun -Executable $output -TimeoutSeconds $suiteTimeoutSeconds
 if ($null -eq $exitCode) { throw "The doctest suite exceeded the $suiteTimeoutSeconds second timeout." }
