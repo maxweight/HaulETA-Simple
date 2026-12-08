@@ -143,3 +143,15 @@ add_test(NAME HaulETA.Tests COMMAND HaulETA.Tests)
 set_tests_properties(HaulETA.Tests PROPERTIES
     TIMEOUT 120
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+
+add_executable(Render-Docs
+    tools/Render-Docs.cpp
+    HaulETA.rc
+    $<TARGET_OBJECTS:HaulETA.Modules>)
+set_target_properties(Render-Docs PROPERTIES
+    OUTPUT_NAME Render-Docs
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+target_include_directories(Render-Docs PRIVATE ${HAULETA_PLUGIN_INCLUDES})
+haul_eta_apply_strict_settings(Render-Docs)
+target_link_libraries(Render-Docs PRIVATE ${HAULETA_PLUGIN_LIBRARIES} windowscodecs.lib)
+add_dependencies(Render-Docs Gate.Comments Gate.CppRules)

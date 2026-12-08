@@ -81,6 +81,15 @@
       "targets": [
         "HaulETA.Tests"
       ]
+    },
+    {
+      "name": "render-docs",
+      "displayName": "Build the documentation renderer",
+      "description": "Links tools/Render-Docs.cpp against the shared plugin object library and the Windows Imaging Component.",
+      "configurePreset": "default",
+      "targets": [
+        "Render-Docs"
+      ]
     }
   ],
   "testPresets": [
