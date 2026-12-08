@@ -1,11 +1,27 @@
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
-. (Join-Path $root 'Invoke-MsvcBuild.ps1')
+. (Join-Path $root 'Enter-DevShell.ps1')
 
 foreach ($asset in 'carbon_788x104.bmp', 'diffuser_816x132.bmp', 'metal_62x62.bmp') {
     if (-not (Test-Path -LiteralPath (Join-Path $root "assets\$asset"))) { throw "Missing assets\$asset - run Prepare-Textures.ps1 first." }
 }
 
-$output = Join-Path $root 'build\HaulETA.dll'
-Invoke-MsvcBuild -Sources (Join-Path $root 'src\Telemetry.cpp'), (Join-Path $root 'src\Settings.cpp'), (Join-Path $root 'src\Overlay.cpp'), (Join-Path $root 'src\Drawing.cpp'), (Join-Path $root 'src\PanelCompositor.cpp'), (Join-Path $root 'src\SettingsMenu.cpp'), (Join-Path $root 'HaulETA.cpp') -Output $output -Ruleset (Join-Path $root 'rulesets\HaulETA.ruleset') -Dll -IncludeResource -Implib (Join-Path $root 'build\HaulETA.lib')
+$shell = Enter-DevShell
+$binaryDirectory = Join-Path $root 'build\cmake'
+
+Push-Location $root
+try {
+    & $shell.CMake --preset default 2>&1 | ForEach-Object { Write-Host $_ }
+    if ($LASTEXITCODE -ne 0) { throw "CMake configure failed with exit code $LASTEXITCODE" }
+
+    & $shell.CMake --build $binaryDirectory --preset default 2>&1 | ForEach-Object { Write-Host $_ }
+    if ($LASTEXITCODE -ne 0) { throw "CMake build failed with exit code $LASTEXITCODE" }
+}
+finally {
+    Pop-Location
+}
+
+$output = Join-Path $binaryDirectory 'HaulETA.dll'
+if (-not (Test-Path -LiteralPath $output)) { throw "The build produced no DLL at $output" }
 Write-Host "Built HaulETA Simple v0.2.0: $output"
+exit 0
