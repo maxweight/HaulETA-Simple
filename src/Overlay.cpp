@@ -17,29 +17,6 @@ constexpr double kGForceToStandardGravity = 1.0 / kGravity;
 
 constexpr long long kOverlayRefreshMs = 250;
 
-constexpr int kCompactGMeterColumnWidth = 128;
-constexpr int kDetailedGMeterColumnWidth = 176;
-constexpr int kGCardInset = 2;
-
-constexpr int GMeterColumnWidthFor(GMeterDisplayMode mode) {
-    if (mode == GMeterDisplayMode::Compact) return kCompactGMeterColumnWidth;
-    if (mode == GMeterDisplayMode::Detailed) return kDetailedGMeterColumnWidth;
-    return kGMeterColumnWidth;
-}
-
-constexpr PanelSize PanelSizeFor(int width) {
-    return PanelSize{width, kPanelHeight, kWindowMargin, width + 2 * kWindowMargin,
-        kPanelHeight + 2 * kWindowMargin};
-}
-
-constexpr PanelSize MainSizeFor(bool showGMeter, bool separate, GMeterDisplayMode mode) {
-    return PanelSizeFor(showGMeter && !separate ? kSpeedColumnWidth + GMeterColumnWidthFor(mode) : kSpeedColumnWidth);
-}
-
-constexpr PanelSize CardSizeFor(GMeterDisplayMode mode) {
-    return PanelSizeFor(GMeterColumnWidthFor(mode) - kGCardInset);
-}
-
 int ClampPanelAxis(int position, int origin, int extent, int size) {
     return std::clamp(position, origin, std::max(origin, origin + extent - size));
 }
@@ -120,11 +97,11 @@ OverlayController::OverlayController(OverlayController&&) noexcept = default;
 OverlayController& OverlayController::operator=(OverlayController&&) noexcept = default;
 
 PanelSize MainPanelRequest::MainSize() const {
-    return MainSizeFor(showGMeter, gMeterSeparate, gMeterDisplayMode);
+    return LayoutPanels(PanelLayoutChoice{showGMeter, gMeterSeparate, gMeterDisplayMode}).main;
 }
 
 PanelSize MainPanelRequest::CardSize() const {
-    return CardSizeFor(gMeterDisplayMode);
+    return LayoutPanels(PanelLayoutChoice{showGMeter, gMeterSeparate, gMeterDisplayMode}).card;
 }
 
 bool MainPanelRequest::CardShown() const {
@@ -211,8 +188,10 @@ OverlayActions OverlayController::Refresh(const TelemetrySnapshot& snapshot, con
     overlayVisible = placement.showMain;
     actions.gMeterTimer = SyncGMeterTimer(Live());
 
-    placement.main = MainSizeFor(settings.showGMeter, settings.gMeterSeparate, settings.gMeterDisplayMode);
-    placement.card = CardSizeFor(settings.gMeterDisplayMode);
+    const PanelGeometry geometry = LayoutPanels(
+        PanelLayoutChoice{settings.showGMeter, settings.gMeterSeparate, settings.gMeterDisplayMode});
+    placement.main = geometry.main;
+    placement.card = geometry.card;
     placement.mainX = settings.position.saved ? settings.position.x
         : viewport.left + static_cast<int>(viewport.width * 0.3125f);
     placement.mainY = settings.position.saved ? settings.position.y
@@ -221,9 +200,10 @@ OverlayActions OverlayController::Refresh(const TelemetrySnapshot& snapshot, con
         placement.mainX = ClampPanelAxis(placement.mainX, viewport.left, viewport.width, placement.main.width);
         placement.mainY = ClampPanelAxis(placement.mainY, viewport.top, viewport.height, placement.main.height);
     }
-    placement.cardX = settings.gMeterPosition.saved ? settings.gMeterPosition.x : placement.mainX + kGCardLeft;
+    placement.cardX = settings.gMeterPosition.saved ? settings.gMeterPosition.x
+        : placement.mainX + geometry.CardColumnLeft();
     placement.cardY = settings.gMeterPosition.saved ? settings.gMeterPosition.y
-        : placement.mainY - placement.main.height - kCardGap;
+        : placement.mainY - geometry.main.height - geometry.cardGap;
     if (placement.place) {
         placement.cardX = ClampPanelAxis(placement.cardX, viewport.left, viewport.width, placement.card.width);
         placement.cardY = ClampPanelAxis(placement.cardY, viewport.top, viewport.height, placement.card.height);
