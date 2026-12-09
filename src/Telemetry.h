@@ -32,7 +32,7 @@ struct ScsApi {
 
 class Telemetry {
 public:
-    explicit Telemetry();
+    Telemetry();
     ~Telemetry();
 
     bool Register(const ScsApi& api);

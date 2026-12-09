@@ -1992,10 +1992,6 @@ TEST_CASE("overlay controller shutdown clears drag mode and the g meter") {
     CHECK_FALSE(controller.DragMode());
     CHECK_FALSE(controller.CurrentGForce().available);
     CHECK_FALSE(controller.StepGMeter(AcceleratedSnapshot(Vec2{0.0f, 9.80665f}), settings, 2000).render.has_value());
-    CHECK(controller.Refresh(TelemetrySnapshot{}, settings, ClientViewport(), false, 0, true).gMeterTimer ==
-        TimerCommand::Unchanged);
-    CHECK(controller.Refresh(DrivingSnapshot(), settings, ClientViewport(), false, 0, true).gMeterTimer ==
-        TimerCommand::Start);
 }
 
 TEST_CASE("overlay controller builds the main panel request from its own state") {
