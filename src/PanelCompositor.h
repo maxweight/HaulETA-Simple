@@ -37,8 +37,8 @@ public:
     const uint32_t* Pixels() const { return pixelData; }
     int PanelWidth() const { return frameSize.width; }
     int PanelHeight() const { return frameSize.height; }
-    int WindowWidth() const { return frameSize.windowWidth; }
-    int WindowHeight() const { return frameSize.windowHeight; }
+    int WindowWidth() const { return frameSize.WindowWidth(); }
+    int WindowHeight() const { return frameSize.WindowHeight(); }
     int Margin() const { return frameSize.margin; }
     HDC Dc() const { return source; }
     bool Active() const { return shown; }

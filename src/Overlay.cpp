@@ -96,18 +96,6 @@ OverlayController::OverlayController(OverlayController&&) noexcept = default;
 
 OverlayController& OverlayController::operator=(OverlayController&&) noexcept = default;
 
-PanelSize MainPanelRequest::MainSize() const {
-    return LayoutPanels(PanelLayoutChoice{showGMeter, gMeterSeparate, gMeterDisplayMode}).main;
-}
-
-PanelSize MainPanelRequest::CardSize() const {
-    return LayoutPanels(PanelLayoutChoice{showGMeter, gMeterSeparate, gMeterDisplayMode}).card;
-}
-
-bool MainPanelRequest::CardShown() const {
-    return showGMeter && gMeterSeparate;
-}
-
 MainPanelRequest BaseMainPanelRequest(const TelemetrySnapshot& snapshot, const SettingsState& settings) {
     MainPanelRequest request;
     request.lightTheme = settings.lightTheme;

@@ -184,8 +184,8 @@ void PlaceWindow(HWND window, const PanelSize& size, int x, int y, bool place, b
         RECT current{};
         GetWindowRect(window, &current);
         if (current.left != windowX || current.top != windowY ||
-            current.right - current.left != size.windowWidth || current.bottom - current.top != size.windowHeight)
-            SetWindowPos(window, HWND_TOPMOST, windowX, windowY, size.windowWidth, size.windowHeight, SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+            current.right - current.left != size.WindowWidth() || current.bottom - current.top != size.WindowHeight())
+            SetWindowPos(window, HWND_TOPMOST, windowX, windowY, size.WindowWidth(), size.WindowHeight(), SWP_NOACTIVATE | SWP_NOOWNERZORDER);
     }
     if ((IsWindowVisible(window) != FALSE) != show) ShowWindow(window, show ? SW_SHOWNOACTIVATE : SW_HIDE);
 }
@@ -517,12 +517,12 @@ void WindowMain() {
         g_gWindow = CreateWindowExW(kLayeredStyle, cardClass.lpszClassName,
             WindowTitle(TextFor(g_settings)->showGMeter).c_str(), WS_POPUP,
             g_settings.gMeterPosition.x - card.margin, g_settings.gMeterPosition.y - card.margin,
-            card.windowWidth, card.windowHeight, nullptr, nullptr, g_module, nullptr);
+            card.WindowWidth(), card.WindowHeight(), nullptr, nullptr, g_module, nullptr);
     }
 
     HWND window = CreateWindowExW(kLayeredStyle,
         wc.lpszClassName, kVersionTitle, WS_POPUP, g_settings.position.x - main.margin,
-        g_settings.position.y - main.margin, main.windowWidth, main.windowHeight,
+        g_settings.position.y - main.margin, main.WindowWidth(), main.WindowHeight(),
         nullptr, nullptr, g_module, nullptr);
     if (window) {
         g_window = window;

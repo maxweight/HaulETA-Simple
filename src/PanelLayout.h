@@ -6,8 +6,8 @@ struct PanelSize {
     int width = 0;
     int height = 0;
     int margin = 0;
-    int windowWidth = 0;
-    int windowHeight = 0;
+    int WindowWidth() const { return width + 2 * margin; }
+    int WindowHeight() const { return height + 2 * margin; }
 };
 
 struct PanelLayoutChoice {
