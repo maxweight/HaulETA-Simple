@@ -229,7 +229,9 @@ std::vector<uint32_t> BuildPanelBackground(const PanelPaint& paint, int width) {
 }
 
 bool BuildPanelSurface(Surface& s, const PanelSize& size) {
-    if (s.size.width == size.width && s.size.height == size.height && !s.mask.empty()) return false;
+    if (s.size.width == size.width && s.size.height == size.height && s.size.margin == size.margin &&
+        !s.mask.empty())
+        return false;
     s.size = size;
     const int width = size.width;
     const int height = size.height;

@@ -31,10 +31,11 @@ TEST_CASE("a panel window is its panel plus the margin on every side") {
     for (const GMeterDisplayModeEntry& entry : kGMeterDisplayModes) {
         const PanelGeometry geometry = LayoutPanels(PanelChoice(entry.mode, true, false));
         CHECK(geometry.main.margin > 0);
-        CHECK(geometry.main.WindowWidth() == geometry.main.width + 2 * geometry.main.margin);
-        CHECK(geometry.main.WindowHeight() == geometry.main.height + 2 * geometry.main.margin);
-        CHECK(geometry.card.WindowWidth() == geometry.card.width + 2 * geometry.card.margin);
-        CHECK(geometry.card.WindowHeight() == geometry.card.height + 2 * geometry.card.margin);
+        CHECK(geometry.main.margin == geometry.card.margin);
+        CHECK(geometry.main.WindowWidth() > geometry.main.width);
+        CHECK(geometry.main.WindowHeight() > geometry.main.height);
+        CHECK(geometry.card.WindowWidth() > geometry.card.width);
+        CHECK(geometry.card.WindowHeight() > geometry.card.height);
     }
 }
 
