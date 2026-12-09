@@ -155,8 +155,8 @@ TEST_CASE("a light theme panel casts a shadow below the panel") {
         CHECK(VisibleIn(frame, BelowPanel(frame)) > 0);
         CHECK(MaxAlphaIn(frame, BelowPanel(frame)) < 255);
         const int cx = frame.WindowWidth() / 2;
-        constexpr int panelTop = kWindowMargin;
-        const int panelBottom = kWindowMargin + frame.PanelHeight();
+        const int panelTop = frame.Margin();
+        const int panelBottom = panelTop + frame.PanelHeight();
         const uint32_t* pixels = frame.Pixels();
         REQUIRE(pixels != nullptr);
         const int nearBelow = AlphaOf(pixels[PixelIndex(cx, panelBottom + 1, frame.WindowWidth())]);
@@ -356,8 +356,8 @@ TEST_CASE("the combined panel updates for a new g force reading") {
     request.gForce.trail = {Vec2{0.0f, 0.0f}, Vec2{-0.3f, 0.1f}};
     const PanelFrames reading = compositor.Render(request);
     CHECK(reading.main.Updated());
-    CHECK(ChangedPixels(firstPixels, reading.main, GMeterColumn(reading.main)) > 0);
-    CHECK(ChangedPixels(firstPixels, reading.main, SpeedColumn(reading.main)) == 0);
+    CHECK(ChangedPixels(firstPixels, reading.main, GMeterColumn(reading.geometry, reading.main)) > 0);
+    CHECK(ChangedPixels(firstPixels, reading.main, SpeedColumn(reading.geometry, reading.main)) == 0);
 
     request.showGMeter = false;
     const PanelFrames hidden = compositor.Render(request);
@@ -487,8 +487,8 @@ TEST_CASE("detailed mode renders signed lateral and longitudinal bars around a s
         request.gMeterDisplayMode = GMeterDisplayMode::Detailed;
         request.gForce.available = true;
         const PanelFrames empty = compositor.Render(request);
-        const PanelRegion column = GMeterColumn(empty.main);
-        const PanelRegion bars = BarSearch(empty.main);
+        const PanelRegion column = GMeterColumn(empty.geometry, empty.main);
+        const PanelRegion bars = BarSearch(empty.geometry, empty.main);
         const PixelSnapshot emptyPixels(empty.main);
 
         request.gForce.bodyG = Vec2{0.5f, 0.5f};
@@ -565,7 +565,7 @@ TEST_CASE("detailed mode renders signed lateral and longitudinal bars around a s
         request.accelerationUnit = AccelerationUnit::MetersPerSecondSquared;
         const PanelFrames inMetric = compositor.Render(request);
         CHECK(ChangedPixels(inGPixels, inMetric.main, aboveBars) > 0);
-        CHECK(ChangedPixels(inGPixels, inMetric.main, SpeedColumn(inMetric.main)) == 0);
+        CHECK(ChangedPixels(inGPixels, inMetric.main, SpeedColumn(inMetric.geometry, inMetric.main)) == 0);
         const ColumnSpan latitudeMetric =
             WidestInkSpan(inMetric.main, latitudeBand.MidRow(), column, IsLatitudeInk);
         const ColumnSpan longitudinalMetric =
@@ -585,7 +585,7 @@ TEST_CASE("the detailed centre tick is composited once") {
         request.gMeterDisplayMode = GMeterDisplayMode::Detailed;
         request.gForce.available = true;
         const PanelFrames empty = compositor.Render(request);
-        const PanelRegion bars = BarSearch(empty.main);
+        const PanelRegion bars = BarSearch(empty.geometry, empty.main);
         const PixelSnapshot emptyPixels(empty.main);
 
         request.gForce.bodyG = Vec2{0.5f, 0.0f};
@@ -641,7 +641,7 @@ TEST_CASE("the g meter dial renders identically in every display mode and theme"
         request.gForce.bodyG = Vec2{-0.25f, 0.18f};
         const PanelFrames classic = compositor.Render(request);
         const PixelSnapshot classicPixels(classic.main);
-        const PanelRegion column = GMeterColumn(classic.main);
+        const PanelRegion column = GMeterColumn(classic.geometry, classic.main);
 
         request.gForce.bodyG = Vec2{0.25f, -0.18f};
         const PanelFrames shifted = compositor.Render(request);
@@ -672,7 +672,7 @@ TEST_CASE("compact mode renders axis-coloured values in separate rows") {
         request.gForce.magnitude = 0.17;
         request.gForce.peak = 0.20;
         const PanelFrames frame = compositor.Render(request);
-        const PanelRegion column = GMeterColumn(frame.main);
+        const PanelRegion column = GMeterColumn(frame.geometry, frame.main);
         const PanelRegion tail = ValueTailSearch(frame.main);
         const PixelSnapshot inG(frame.main);
 
@@ -692,11 +692,12 @@ TEST_CASE("compact mode renders axis-coloured values in separate rows") {
         request.accelerationUnit = AccelerationUnit::MetersPerSecondSquared;
         const PanelFrames inMetric = compositor.Render(request);
         const auto headerInk = [light](uint32_t p) { return HasTextInk(p, light); };
-        const PanelRegion metricHeader = RegionOf(InkBounds(inMetric.main, HeaderSearch(inMetric.main), headerInk));
+        const PanelRegion metricHeader =
+            RegionOf(InkBounds(inMetric.main, HeaderSearch(inMetric.geometry, inMetric.main), headerInk));
         REQUIRE(metricHeader.right > metricHeader.left);
         CHECK(ChangedPixels(inG, inMetric.main, metricHeader) > 0);
         CHECK(ChangedPixels(inG, inMetric.main, column) > 0);
-        CHECK(ChangedPixels(inG, inMetric.main, SpeedColumn(inMetric.main)) == 0);
+        CHECK(ChangedPixels(inG, inMetric.main, SpeedColumn(inMetric.geometry, inMetric.main)) == 0);
     }
 }
 
@@ -716,13 +717,13 @@ TEST_CASE("compact mode renders every language header without overlap or clippin
             request.gForce.trail = {Vec2{0.0f, 0.0f}, Vec2{-1.5f, 1.5f}};
             const PanelFrames frame = compositor.Render(request);
             const auto headerInk = [light](uint32_t p) { return HasTextInk(p, light); };
-            const PanelRegion header = HeaderSearch(frame.main);
+            const PanelRegion header = HeaderSearch(frame.geometry, frame.main);
             const PixelBounds titleAndPeak = InkBounds(frame.main, header, headerInk);
             REQUIRE_FALSE(titleAndPeak.Empty());
             CHECK(titleAndPeak.right < frame.main.PanelWidth() - 1);
             CHECK(WidestEmptyGap(frame.main, header, headerInk).Width() >= 2);
 
-            const PanelRegion column = GMeterColumn(frame.main);
+            const PanelRegion column = GMeterColumn(frame.geometry, frame.main);
             const PanelRegion tail = ValueTailSearch(frame.main);
             const PixelSnapshot inMetric(frame.main);
             request.gForce.bodyG = Vec2{1.5f, -1.5f};
@@ -760,7 +761,7 @@ TEST_CASE("the detached g meter card reproduces the combined panel column for co
             REQUIRE(separated.main.PanelWidth() < separated.gCard.PanelWidth());
             const int inset = CornerInset(separated.gCard);
             REQUIRE(inset > 0);
-            CHECK(ParityMismatch(combinedPixels, separated.gCard, inset) == 0);
+            CHECK(ParityMismatch(combined.geometry, combinedPixels, separated.gCard, inset) == 0);
         }
     }
 }
@@ -782,7 +783,7 @@ TEST_CASE("injected panel textures paint the background and the dial bezel") {
     CHECK(MeanPanelBrightness(dressed.main, interior) >
         MeanPanelBrightness(plain.main, interior) + CarbonShiftFloor);
 
-    const PanelRegion band = PlateBrightRegion(plain.main);
+    const PanelRegion band = PlateBrightRegion(plain.geometry, plain.main);
     REQUIRE(band.right > band.left);
     PanelTextures brightMetal;
     brightMetal.metal = UniformTexture(Rgb{255, 255, 255});
@@ -842,7 +843,7 @@ TEST_CASE("the comfort tiers reach the dial marker and the classic value text") 
         const Vec2 markerAt{0.10f, -0.08f};
         const PanelFrames here = render(light, markerAt, cases[0].magnitude);
         const PixelSnapshot herePixels(here.main);
-        const PanelRegion column = GMeterColumn(here.main);
+        const PanelRegion column = GMeterColumn(here.geometry, here.main);
         const PanelFrames elsewhere = render(light, Vec2{-0.10f, 0.08f}, cases[0].magnitude);
         const PixelBounds sweep = ChangedBounds(herePixels, elsewhere.main, column);
         REQUIRE_FALSE(sweep.Empty());
@@ -884,14 +885,16 @@ TEST_CASE("the speed limit sign renders absent, two digit, and three digit limit
     auto readSign = [&](std::optional<float> limit, bool useMph) {
         const PanelFrames frames = renderSign(limit, useMph);
         SignReading reading;
-        reading.text = MeasureSignText(frames.main);
+        reading.text = MeasureSignText(frames.geometry, frames.main);
         reading.digits = SignDigitGroups(frames.main, reading.text);
         return reading;
     };
 
-    const PixelSnapshot absentKmh(renderSign(std::nullopt, false).main);
-    const PixelSnapshot absentMph(renderSign(std::nullopt, true).main);
-    const SignText absentText = MeasureSignText(renderSign(std::nullopt, false).main);
+    const PanelFrames absentKmhFrames = renderSign(std::nullopt, false);
+    const PanelFrames absentMphFrames = renderSign(std::nullopt, true);
+    const PixelSnapshot absentKmh(absentKmhFrames.main);
+    const PixelSnapshot absentMph(absentMphFrames.main);
+    const SignText absentText = MeasureSignText(absentKmhFrames.geometry, absentKmhFrames.main);
     REQUIRE(absentText.Rendered());
     CHECK(absentText.Centred());
     CHECK(PanelRegionsMatch(absentKmh, absentMph, RegionOf(absentText.ink)));
@@ -940,10 +943,10 @@ TEST_CASE("the speed limit sign renders absent, two digit, and three digit limit
     REQUIRE(sixtySevenKmh.main.PanelWidth() == sixtySevenMph.main.PanelWidth());
     const PixelSnapshot kmhPixels(sixtySevenKmh.main);
     const PixelSnapshot mphPixels(sixtySevenMph.main);
-    const SignText sixtySeven = MeasureSignText(sixtySevenKmh.main);
+    const SignText sixtySeven = MeasureSignText(sixtySevenKmh.geometry, sixtySevenKmh.main);
     CHECK(SignDigitGroups(sixtySevenKmh.main, sixtySeven) == 2);
     CHECK(PanelRegionsMatch(kmhPixels, mphPixels, RegionOf(sixtySeven.ink)));
-    CHECK_FALSE(PanelRegionsMatch(kmhPixels, mphPixels, SpeedUnitBand(sixtySevenKmh.main)));
+    CHECK_FALSE(PanelRegionsMatch(kmhPixels, mphPixels, SpeedUnitBand(sixtySevenKmh.geometry, sixtySevenKmh.main)));
 }
 
 TEST_CASE("the combined main panel has no vertical divider between the speed and g meter columns") {
@@ -961,12 +964,13 @@ TEST_CASE("the combined main panel has no vertical divider between the speed and
         REQUIRE(combined.main.Updated());
         const PanelRegion clearStrip = FindClearInteriorStrip(combined.main, 24, 10);
         const int baselineStep = MaxHorizontalStep(combined.main, clearStrip);
+        const int speedColumnRight = combined.geometry.speedColumnWidth;
         int widestGap = 0;
         for (int y = RimClearance; y < combined.main.PanelHeight() - RimClearance; ++y) {
-            const uint32_t seam = PanelPixel(combined.main, kSpeedColumnWidth, y);
+            const uint32_t seam = PanelPixel(combined.main, speedColumnRight, y);
             widestGap = std::max(widestGap,
-                std::max(ChannelGap(seam, PanelPixel(combined.main, kSpeedColumnWidth - 1, y)),
-                    ChannelGap(seam, PanelPixel(combined.main, kSpeedColumnWidth + 1, y))));
+                std::max(ChannelGap(seam, PanelPixel(combined.main, speedColumnRight - 1, y)),
+                    ChannelGap(seam, PanelPixel(combined.main, speedColumnRight + 1, y))));
         }
         CHECK(widestGap <= baselineStep);
     }
@@ -1269,14 +1273,18 @@ constexpr TelemetrySnapshot DrivingSnapshot() {
     return snapshot;
 }
 
-constexpr GameViewport ClientViewport() {
+constexpr GameViewport ClientArea(int left, int top, int width, int height) {
     GameViewport viewport;
     viewport.hasClient = true;
-    viewport.left = 100;
-    viewport.top = 50;
-    viewport.width = 1000;
-    viewport.height = 800;
+    viewport.left = left;
+    viewport.top = top;
+    viewport.width = width;
+    viewport.height = height;
     return viewport;
+}
+
+constexpr GameViewport ClientViewport() {
+    return ClientArea(100, 50, 1000, 800);
 }
 
 constexpr GameViewport MinimizedViewport() {
@@ -1472,20 +1480,32 @@ TEST_CASE("a none menu effect emits no overlay instruction on a live controller"
 TEST_CASE("overlay controller defaults the overlays relative to the game viewport") {
     const SettingsState settings;
     OverlayController controller;
-    const MainPanelRequest panels = BaseMainPanelRequest(TelemetrySnapshot{}, settings);
+    const GameViewport narrowClient = ClientArea(100, 50, 1024, 800);
+    const GameViewport wideClient = ClientArea(300, 200, 2048, 1600);
 
-    const OverlayPlacement refresh = Placement(controller.Refresh(DrivingSnapshot(), settings, ClientViewport(), false, 0, true));
+    const OverlayPlacement narrow =
+        Placement(controller.Refresh(DrivingSnapshot(), settings, narrowClient, false, 0, true));
+    const OverlayPlacement wide =
+        Placement(controller.Refresh(DrivingSnapshot(), settings, wideClient, false, 0, true));
 
-    CHECK(refresh.place);
-    CHECK(refresh.main.width == panels.MainSize().width);
-    CHECK(refresh.main.height == panels.MainSize().height);
-    CHECK(refresh.main.windowWidth == panels.MainSize().windowWidth);
-    CHECK(refresh.main.windowHeight == panels.MainSize().windowHeight);
-    CHECK(refresh.mainX == 412);
-    CHECK(refresh.mainY == 498);
-    CHECK(refresh.card.width == panels.CardSize().width);
-    CHECK(refresh.cardX == 412 + kGCardLeft);
-    CHECK(refresh.cardY == 498 - refresh.main.height - kCardGap);
+    CHECK(narrow.place);
+    CHECK(wide.place);
+    CHECK(narrow.main.windowWidth == narrow.main.width + 2 * narrow.main.margin);
+    CHECK(narrow.main.windowHeight == narrow.main.height + 2 * narrow.main.margin);
+    CHECK(narrow.card.windowWidth == narrow.card.width + 2 * narrow.card.margin);
+    CHECK(narrow.card.windowHeight == narrow.card.height + 2 * narrow.card.margin);
+    CHECK(narrow.card.height == narrow.main.height);
+    CHECK(narrow.card.width < narrow.main.width);
+
+    CHECK(wide.mainX - wideClient.left == 2 * (narrow.mainX - narrowClient.left));
+    CHECK(wide.mainY - wideClient.top == 2 * (narrow.mainY - narrowClient.top));
+
+    CHECK(narrow.cardX > narrow.mainX);
+    CHECK(narrow.cardX - narrow.mainX < narrow.main.width);
+    CHECK(narrow.cardY + narrow.card.height < narrow.mainY);
+    CHECK(wide.cardX - wide.mainX == narrow.cardX - narrow.mainX);
+    CHECK(wide.mainY - wide.cardY - wide.card.height ==
+        narrow.mainY - narrow.cardY - narrow.card.height);
 }
 
 TEST_CASE("overlay controller clamps a saved position that overflows both client axes") {
@@ -1516,11 +1536,16 @@ TEST_CASE("overlay controller clamps saved placement inside the game client area
     CHECK(placed.mainY == 400);
 
     settings.position = WindowPosition{-500, 5000, true};
-    const OverlayPlacement clamped = Placement(controller.Refresh(DrivingSnapshot(), settings, viewport, false, 1000, true));
-    CHECK(clamped.mainX == viewport.left);
-    CHECK(clamped.mainY == 746);
-    CHECK(clamped.cardX == clamped.mainX + kGCardLeft);
-    CHECK(clamped.cardY == clamped.mainY - clamped.main.height - kCardGap);
+    const GameViewport tallClient = ClientArea(100, 50, 1000, 1600);
+    for (const GameViewport& client : {viewport, tallClient}) {
+        const OverlayPlacement clamped =
+            Placement(controller.Refresh(DrivingSnapshot(), settings, client, false, 1000, true));
+        CHECK(clamped.mainX == client.left);
+        CHECK(clamped.mainY + clamped.main.height == client.top + client.height);
+        CHECK(clamped.cardX > clamped.mainX);
+        CHECK(clamped.cardX - clamped.mainX < clamped.main.width);
+        CHECK(clamped.cardY + clamped.card.height < clamped.mainY);
+    }
 
     GameViewport withoutClient = viewport;
     withoutClient.hasClient = false;
@@ -2078,11 +2103,12 @@ TEST_CASE("detailed mode renders dual independent pedal cursors on the LON bar")
         probe.gMeterDisplayMode = GMeterDisplayMode::Detailed;
         probe.gForce.available = true;
         const PanelFrames unfilled = compositor.Render(probe);
-        const PanelRegion column = GMeterColumn(unfilled.main);
+        const PanelRegion column = GMeterColumn(unfilled.geometry, unfilled.main);
         const PixelSnapshot unfilledPixels(unfilled.main);
         probe.gForce.bodyG = Vec2{0.0f, -0.5f};
         const PanelFrames filled = compositor.Render(probe);
-        const std::vector<RowBand> bands = FilledBands(unfilledPixels, filled.main, BarSearch(filled.main));
+        const std::vector<RowBand> bands =
+            FilledBands(unfilledPixels, filled.main, BarSearch(filled.geometry, filled.main));
         REQUIRE(bands.size() == 1);
         const RowBand longitudinalBand = bands.front();
         const PanelRegion longitudinalRows{column.left, longitudinalBand.top, column.right,
@@ -2143,9 +2169,9 @@ TEST_CASE("detailed mode renders dual independent pedal cursors on the LON bar")
     cardRequest.gForce.bodyG = Vec2{0.0f, -0.5f};
     const PanelFrames cardFilled = cardCompositor.Render(cardRequest);
     const std::vector<RowBand> cardBands =
-        FilledBands(cardUnfilledPixels, cardFilled.gCard, BarSearch(cardFilled.gCard));
+        FilledBands(cardUnfilledPixels, cardFilled.gCard, BarSearch(cardFilled.geometry, cardFilled.gCard));
     REQUIRE(cardBands.size() == 1);
-    const PanelRegion cardColumn = GMeterColumn(cardFilled.gCard);
+    const PanelRegion cardColumn = GMeterColumn(cardFilled.geometry, cardFilled.gCard);
     const PanelRegion cardRows{cardColumn.left, cardBands.front().top, cardColumn.right,
         cardBands.front().bottom};
 

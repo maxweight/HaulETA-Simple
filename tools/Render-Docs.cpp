@@ -106,7 +106,8 @@ bool RenderSurfaceSample(const TelemetrySnapshot& snapshot, const GForceReading&
 
     const PanelFrames frames = compositor.Render(request);
     if (!frames.main.Pixels() || (frames.gCard.Active() && !frames.gCard.Pixels())) return false;
-    frames.BlitPreview(out.data(), outW, outH, x + kWindowMargin, y + kWindowMargin, std::nullopt);
+    frames.BlitPreview(out.data(), outW, outH, x + frames.main.Margin(), y + frames.main.Margin(),
+        std::nullopt);
     return true;
 }
 
