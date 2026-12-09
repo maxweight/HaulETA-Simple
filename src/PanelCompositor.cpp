@@ -706,7 +706,8 @@ void BlendPremultiplied(PixelTarget target, const SurfaceFrame& source, int x, i
 }
 
 SurfaceFrame MakeSurfaceFrame(const Surface& surface, bool active, bool updated) {
-    const PanelSize size{surface.width, surface.height, surface.windowWidth, surface.windowHeight};
+    const PanelSize size{surface.width, surface.height, kWindowMargin, surface.windowWidth,
+        surface.windowHeight};
     return SurfaceFrame(surface.frame.Pixels(), size, surface.frame.Dc(), active, updated);
 }
 

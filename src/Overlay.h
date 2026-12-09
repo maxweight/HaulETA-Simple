@@ -11,6 +11,7 @@
 #include <utility>
 #include <vector>
 
+#include "PanelLayout.h"
 #include "Settings.h"
 #include "Telemetry.h"
 
@@ -42,13 +43,6 @@ constexpr int kGTrailLength = 36;
 constexpr int kWindowMargin = 14;
 constexpr int kCardGap = 24;
 constexpr int kPanelHeight = 104;
-
-struct PanelSize {
-    int width = 0;
-    int height = 0;
-    int windowWidth = 0;
-    int windowHeight = 0;
-};
 
 struct MainPanelRequest {
     bool lightTheme = false;
