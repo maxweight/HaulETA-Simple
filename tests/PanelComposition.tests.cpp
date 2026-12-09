@@ -1,5 +1,8 @@
 #include "TestFixtures.h"
 
+#include <type_traits>
+#include <utility>
+
 TEST_CASE("the compositor reports the frames it presents") {
     MainPanelCompositor compositor{PanelTextures{}};
     MainPanelRequest request;
@@ -365,6 +368,148 @@ TEST_CASE("the combined panel updates for a new g force reading") {
 
     const PanelFrames hiddenRepeat = compositor.Render(request);
     CHECK_FALSE(hiddenRepeat.main.Updated());
+}
+
+namespace {
+
+using FieldMutation = void (*)(MainPanelRequest&);
+
+struct RequestFieldProbe {
+    const char* field;
+    FieldMutation apply;
+    bool mainUpdates;
+    bool cardUpdates;
+};
+
+void ProbeLightTheme(MainPanelRequest& request) { request.lightTheme = true; }
+
+void ProbeHideGMeter(MainPanelRequest& request) { request.showGMeter = false; }
+
+void ProbeSeparateGMeter(MainPanelRequest& request) { request.gMeterSeparate = true; }
+
+void ProbeCarryGMeter(MainPanelRequest& request) { request.gMeterSeparate = false; }
+
+void ProbeSpeedUnit(MainPanelRequest& request) { request.useMph = true; }
+
+void ProbeAccelerationUnit(MainPanelRequest& request) {
+    request.accelerationUnit = AccelerationUnit::MetersPerSecondSquared;
+}
+
+void ProbeDisplayMode(MainPanelRequest& request) { request.gMeterDisplayMode = GMeterDisplayMode::Compact; }
+
+void ProbeLanguage(MainPanelRequest& request) { request.language = 1; }
+
+void ProbeDragMode(MainPanelRequest& request) { request.dragMode = true; }
+
+void ProbeSpeedLimit(MainPanelRequest& request) { request.speedLimitMps = 40.0f; }
+
+void ProbeReading(MainPanelRequest& request) {
+    request.gForce.magnitude = 0.33;
+    request.gForce.trail.push_back(Vec2{0.1f, -0.2f});
+}
+
+void ProbePedals(MainPanelRequest& request) { request.pedals = PedalInput{0.6f, 0.5f}; }
+
+MainPanelRequest ProbeRequest() {
+    MainPanelRequest request;
+    request.gMeterDisplayMode = GMeterDisplayMode::Detailed;
+    request.gForce.available = true;
+    request.gForce.bodyG = Vec2{-0.2f, 0.1f};
+    request.gForce.magnitude = 0.22;
+    request.gForce.peak = 0.4;
+    request.gForce.trail = {Vec2{0.0f, 0.0f}, Vec2{-0.2f, 0.1f}};
+    request.pedals = PedalInput{0.3f, 0.2f};
+    request.speedLimitMps = 25.0f;
+    return request;
+}
+
+constexpr RequestFieldProbe kCombinedFields[] = {
+    {"lightTheme", ProbeLightTheme, true, false},
+    {"showGMeter", ProbeHideGMeter, true, false},
+    {"gMeterSeparate", ProbeSeparateGMeter, true, true},
+    {"useMph", ProbeSpeedUnit, true, false},
+    {"accelerationUnit", ProbeAccelerationUnit, true, false},
+    {"gMeterDisplayMode", ProbeDisplayMode, true, false},
+    {"language", ProbeLanguage, true, false},
+    {"dragMode", ProbeDragMode, true, false},
+    {"speedLimitMps", ProbeSpeedLimit, true, false},
+    {"gForce", ProbeReading, true, false},
+    {"pedals", ProbePedals, true, false},
+};
+
+constexpr RequestFieldProbe kSeparatedFields[] = {
+    {"lightTheme", ProbeLightTheme, true, true},
+    {"showGMeter", ProbeHideGMeter, true, false},
+    {"gMeterSeparate", ProbeCarryGMeter, true, false},
+    {"useMph", ProbeSpeedUnit, true, true},
+    {"accelerationUnit", ProbeAccelerationUnit, false, true},
+    {"gMeterDisplayMode", ProbeDisplayMode, true, true},
+    {"language", ProbeLanguage, true, true},
+    {"dragMode", ProbeDragMode, true, true},
+    {"speedLimitMps", ProbeSpeedLimit, true, true},
+    {"gForce", ProbeReading, false, true},
+    {"pedals", ProbePedals, false, true},
+};
+
+struct AnyField {
+    template <typename T>
+    operator T() const;
+};
+
+template <typename Aggregate, typename Sequence, typename = void>
+struct BraceInitializable : std::false_type {};
+
+template <typename Aggregate, std::size_t... Index>
+struct BraceInitializable<Aggregate, std::index_sequence<Index...>,
+    std::void_t<decltype(Aggregate{(static_cast<void>(Index), AnyField{})...})>> : std::true_type {};
+
+template <typename Aggregate, std::size_t Count, typename = void>
+struct FieldCount : std::integral_constant<std::size_t, Count - 1> {};
+
+template <typename Aggregate, std::size_t Count>
+struct FieldCount<Aggregate, Count,
+    std::enable_if_t<BraceInitializable<Aggregate, std::make_index_sequence<Count>>::value>>
+    : FieldCount<Aggregate, Count + 1> {};
+
+constexpr std::size_t kCoveredFields = sizeof(kCombinedFields) / sizeof(kCombinedFields[0]);
+
+static_assert(sizeof(kSeparatedFields) / sizeof(kSeparatedFields[0]) == kCoveredFields,
+    "both framings enumerate the same request fields");
+static_assert(FieldCount<MainPanelRequest, 1>::value == kCoveredFields,
+    "every main panel request field has a probe and a stated frame outcome");
+
+}
+
+TEST_CASE("every main panel request field repaints the frames that draw it") {
+    for (const RequestFieldProbe& probe : kCombinedFields) {
+        MainPanelCompositor compositor{PanelTextures{}};
+        MainPanelRequest request = ProbeRequest();
+        const PanelFrames first = compositor.Render(request);
+        REQUIRE(first.main.Updated());
+        REQUIRE_FALSE(first.gCard.Active());
+
+        probe.apply(request);
+        const PanelFrames changed = compositor.Render(request);
+        INFO("field: " << probe.field);
+        CHECK(changed.main.Updated() == probe.mainUpdates);
+        CHECK(changed.gCard.Updated() == probe.cardUpdates);
+    }
+
+    for (const RequestFieldProbe& probe : kSeparatedFields) {
+        MainPanelCompositor compositor{PanelTextures{}};
+        MainPanelRequest request = ProbeRequest();
+        request.gMeterSeparate = true;
+        const PanelFrames first = compositor.Render(request);
+        REQUIRE(first.main.Updated());
+        REQUIRE(first.gCard.Active());
+        REQUIRE(first.gCard.Updated());
+
+        probe.apply(request);
+        const PanelFrames changed = compositor.Render(request);
+        INFO("field: " << probe.field);
+        CHECK(changed.main.Updated() == probe.mainUpdates);
+        CHECK(changed.gCard.Updated() == probe.cardUpdates);
+    }
 }
 
 TEST_CASE("switching acceleration units updates the g meter") {
