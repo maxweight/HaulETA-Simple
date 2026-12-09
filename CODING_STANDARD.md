@@ -2,13 +2,17 @@
 
 ## Compiler and static analysis baseline
 
-All project C++ targets (`HaulETA.cpp`, the `src\` modules, `tests\HaulETA.tests.cpp`, and `tools\Render-Docs.cpp`) compile with:
+All project C++ targets (`HaulETA.cpp`, the `src\` modules, the `tests\` translation units, and `tools\Render-Docs.cpp`) compile against the static C runtime with:
 
 - `/std:c++17 /W4 /WX /permissive- /sdl /GR- /EHsc`
-- `/analyze /analyze:plugin EspXEngine.dll` with `rulesets\HaulETA.ruleset` (or `rulesets\HaulETA.tests.ruleset` for unit tests)
-- `/external:W0 /analyze:external-` with `/external:I` isolating `thirdparty\`
+- `/external:W0` with `/external:I` isolating `thirdparty\`
 
-All compiler and analyzer warnings are treated as errors. RTTI is disabled (`/GR-`). Shared compiler flags live in `Invoke-MsvcBuild.ps1`.
+The static analysis targets (`Analyze.Plugin` and `Analyze.Tests`) additionally apply:
+
+- `/analyze /analyze:plugin EspXEngine.dll /analyze:external-`
+- `/analyze:ruleset` pointing at `rulesets\HaulETA.ruleset` for non-test translation units, or `rulesets\HaulETA.tests.ruleset` for test translation units
+
+All compiler and analyzer warnings are treated as errors. RTTI is disabled (`/GR-`). Compiler flags, analyzer flags, and rule set paths are centralized in `CMakePresets.json`.
 
 ## Language subset rules
 
@@ -53,8 +57,9 @@ Any new unavoidable directive must be added to `$macroWhitelist` in `Check-CppRu
 
 - `thirdparty\` is exempt from comment and lexical gates; `build\` is excluded as generated output.
 - `Check-Comments.ps1` and `Check-CppRules.ps1` print `<path>:<line>: <finding>` and exit `1` on any violation.
-- `Invoke-MsvcBuild.ps1` runs both gates before compiling and aborts on failure.
+- The `Gate.Comments` and `Gate.CppRules` CMake targets run both gates before any compilation target builds, aborting on any violation.
 - `Test.ps1` additionally executes `tests\CppRules.Tests.ps1`.
+- Static analysis runs separately via `Analyze.ps1` (`rulesets\HaulETA.ruleset` for non-test units; `rulesets\HaulETA.tests.ruleset` for tests). Because `Build.ps1`, `Test.ps1`, and `Render-Docs.ps1` do not run the analyzer, contributors MUST run `Analyze.ps1` before handing off a change.
 
 <!-- RFC 2119 / RFC 8174 Conformance Clause -->
 The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT", "SHOULD", "SHOULD NOT", "RECOMMENDED", "NOT RECOMMENDED", "MAY", and "OPTIONAL" in this document are to be interpreted as described in BCP 14 [RFC2119] [RFC8174] when, and only when, they appear in all capitals.
