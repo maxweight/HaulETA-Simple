@@ -49,11 +49,13 @@ set(HAULETA_TEST_SOURCES
     tests/Drawing.tests.cpp
     tests/PanelComposition.tests.cpp
     tests/Settings.tests.cpp
-    tests/SettingsMenu.tests.cpp)
+    tests/SettingsMenu.tests.cpp
+    tests/PanelLayout.tests.cpp)
 
 set(HAULETA_MODULE_SOURCES
     src/Telemetry.cpp
     src/Settings.cpp
+    src/PanelLayout.cpp
     src/Overlay.cpp
     src/Drawing.cpp
     src/PanelCompositor.cpp
