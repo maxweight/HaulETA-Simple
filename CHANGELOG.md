@@ -4,7 +4,7 @@
 
 - Added acceleration display unit selection (`g` or `m/s²`, `[appearance] acceleration_units`) with two-decimal formatting across all G-meter views.
 - Added G-meter display modes (`Classic`, `Compact`, and `Detailed`, `[layout] gmeter_display`), removed the vertical divider in the combined Main panel, and inverted the SCS longitudinal axis so forward acceleration is positive.
-- Consolidated vendored dependencies under `thirdparty\`, enabled a zero-warning `/analyze` C++ Core Check baseline with `Check-CppRules.ps1`, unified the MSVC build pipeline behind a single PowerShell driver, and split the codebase into `src\` modules (`Telemetry`, `Settings`, `Overlay`, `PanelCompositor`, `SettingsMenu`).
+- Consolidated vendored dependencies under `thirdparty\`, enabled a zero-warning `/analyze` C++ Core Check baseline with `Check-CppRules.ps1`, unified the MSVC build pipeline in `Invoke-MsvcBuild.ps1`, and split the codebase into `src\` modules (`Telemetry`, `Settings`, `Overlay`, `PanelCompositor`, `SettingsMenu`).
 
 ## 0.2.0-beta.1
 
