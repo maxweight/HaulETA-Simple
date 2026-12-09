@@ -407,7 +407,7 @@ uint32_t WindowPixel(const SurfaceFrame& frame, int x, int y) {
 }
 
 uint32_t PanelPixel(const SurfaceFrame& frame, int x, int y) {
-    return WindowPixel(frame, kGlowMargin + x, kGlowMargin + y);
+    return WindowPixel(frame, kWindowMargin + x, kWindowMargin + y);
 }
 
 struct PanelRegion {
@@ -454,7 +454,7 @@ struct PixelSnapshot {
     PixelSnapshot& operator=(const PixelSnapshot&) = delete;
 
     uint32_t At(int x, int y) const { return pixels[PixelIndex(x, y, width)]; }
-    uint32_t PanelAt(int x, int y) const { return At(kGlowMargin + x, kGlowMargin + y); }
+    uint32_t PanelAt(int x, int y) const { return At(kWindowMargin + x, kWindowMargin + y); }
 };
 
 bool SamePixels(const PixelSnapshot& snapshot, const SurfaceFrame& frame) {
@@ -477,8 +477,8 @@ PanelRegion InsideRim(const SurfaceFrame& frame) {
 }
 
 PanelRegion BelowPanel(const SurfaceFrame& frame) {
-    return PanelRegion{-kGlowMargin, frame.PanelHeight(), frame.PanelWidth() + kGlowMargin,
-        frame.PanelHeight() + kGlowMargin};
+    return PanelRegion{-kWindowMargin, frame.PanelHeight(), frame.PanelWidth() + kWindowMargin,
+        frame.PanelHeight() + kWindowMargin};
 }
 
 PanelRegion HeaderSearch(const SurfaceFrame& frame) {
@@ -526,8 +526,8 @@ int MaxBlueOverRed(const SurfaceFrame& frame, const PanelRegion& region) {
 }
 
 bool MarginPixel(const SurfaceFrame& frame, int x, int y) {
-    return x < kGlowMargin || y < kGlowMargin ||
-        x >= kGlowMargin + frame.PanelWidth() || y >= kGlowMargin + frame.PanelHeight();
+    return x < kWindowMargin || y < kWindowMargin ||
+        x >= kWindowMargin + frame.PanelWidth() || y >= kWindowMargin + frame.PanelHeight();
 }
 
 struct MarginMeasure {

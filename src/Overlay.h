@@ -50,7 +50,7 @@ constexpr int kGMeterColumnWidth = 116;
 constexpr int kPanelWidth = kSpeedColumnWidth + kGMeterColumnWidth;
 constexpr int kGCardLeft = kSpeedColumnWidth + 2;
 constexpr int kGTrailLength = 36;
-constexpr int kGlowMargin = 14;
+constexpr int kWindowMargin = 14;
 constexpr int kCardGap = 24;
 constexpr int kPanelHeight = 104;
 

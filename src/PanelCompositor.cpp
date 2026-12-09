@@ -256,8 +256,8 @@ bool BuildPanelSurface(Surface& s, int width, int height, const PanelPaint& pain
     if (s.width == width && s.height == height && !s.mask.empty()) return false;
     s.width = width;
     s.height = height;
-    s.windowWidth = width + 2 * kGlowMargin;
-    s.windowHeight = height + 2 * kGlowMargin;
+    s.windowWidth = width + 2 * kWindowMargin;
+    s.windowHeight = height + 2 * kWindowMargin;
     s.panel.assign(static_cast<size_t>(width) * height, 0);
     s.frame.Create(s.windowWidth, s.windowHeight);
 
@@ -276,14 +276,14 @@ bool BuildPanelSurface(Surface& s, int width, int height, const PanelPaint& pain
             const double inside = std::max(0.0, -d);
             if (inside <= 24.0) {
                 const double light = 0.85 * std::exp(-inside / 1.8) + 0.30 * std::exp(-inside / 6.0);
-                s.inner[i] = static_cast<float>(light * diffuse(x + kGlowMargin, y + kGlowMargin));
+                s.inner[i] = static_cast<float>(light * diffuse(x + kWindowMargin, y + kWindowMargin));
             }
         }
     s.halo.assign(static_cast<size_t>(s.windowWidth) * s.windowHeight, 0.0f);
     for (int wy = 0; wy < s.windowHeight; ++wy)
         for (int wx = 0; wx < s.windowWidth; ++wx) {
-            const double d = SdRoundRect(wx + 0.5, wy + 0.5, kGlowMargin, kGlowMargin,
-                kGlowMargin + static_cast<double>(width), kGlowMargin + static_cast<double>(height), kPanelRadius);
+            const double d = SdRoundRect(wx + 0.5, wy + 0.5, kWindowMargin, kWindowMargin,
+                kWindowMargin + static_cast<double>(width), kWindowMargin + static_cast<double>(height), kPanelRadius);
             if (d <= -1.0) continue;
             const double outside = std::max(d, 0.0);
             const double light = 1.0 * std::exp(-outside / 3.0) + 0.6 * std::exp(-outside / 7.0);
@@ -291,8 +291,8 @@ bool BuildPanelSurface(Surface& s, int width, int height, const PanelPaint& pain
             s.halo[static_cast<size_t>(wy) * s.windowWidth + wx] = static_cast<float>(light * edgeFade * diffuse(wx, wy));
         }
     auto shadowLayer = [width, height](int wx, int wy, double yOffset, double opacity, double spread) {
-        const double d = SdRoundRect(wx + 0.5, wy + 0.5, kGlowMargin, kGlowMargin + yOffset,
-            kGlowMargin + static_cast<double>(width), kGlowMargin + static_cast<double>(height) + yOffset, kPanelRadius);
+        const double d = SdRoundRect(wx + 0.5, wy + 0.5, kWindowMargin, kWindowMargin + yOffset,
+            kWindowMargin + static_cast<double>(width), kWindowMargin + static_cast<double>(height) + yOffset, kPanelRadius);
         return opacity * std::exp(-std::max(d, 0.0) / spread);
     };
     s.shadow.assign(static_cast<size_t>(s.windowWidth) * s.windowHeight, 0.0f);
@@ -307,7 +307,7 @@ bool BuildPanelSurface(Surface& s, int width, int height, const PanelPaint& pain
     s.leftSide.assign(s.windowWidth, 0.0f);
     s.rightSide.assign(s.windowWidth, 0.0f);
     for (int wx = 0; wx < s.windowWidth; ++wx) {
-        const double t = std::clamp((static_cast<double>(wx) - kGlowMargin - 0.28 * width) / (0.30 * width), 0.0, 1.0);
+        const double t = std::clamp((static_cast<double>(wx) - kWindowMargin - 0.28 * width) / (0.30 * width), 0.0, 1.0);
         const double fromLeft = 1.0 - t * t * (3.0 - 2.0 * t);
         s.leftSide[wx] = static_cast<float>(fromLeft);
         s.rightSide[static_cast<size_t>(s.windowWidth) - 1u - static_cast<size_t>(wx)] = static_cast<float>(fromLeft);
@@ -727,7 +727,7 @@ void FinishPanelSurface(Surface& s, const PanelPaint& paint, const GlowLevels& g
     if (s.glowActive) {
         for (int y = 0; y < s.height; ++y)
             for (int x = 0; x < s.width; ++x) {
-                const GlowColumn& c = s.columns[static_cast<size_t>(x) + kGlowMargin];
+                const GlowColumn& c = s.columns[static_cast<size_t>(x) + kWindowMargin];
                 const double light = s.inner[static_cast<size_t>(y) * s.width + x] * c.level;
                 if (light > 0.002)
                     BlendPixel(target, x, y, Rgb{static_cast<int>(c.rimR), static_cast<int>(c.rimG), static_cast<int>(c.rimB)},
@@ -749,7 +749,7 @@ void ComposePanelFrame(Surface& s, const PanelPaint& paint) {
     if (!s.frame.Pixels()) return;
     for (int wy = 0; wy < s.windowHeight; ++wy) {
         uint32_t* row = s.frame.Pixels() + static_cast<size_t>(wy) * s.windowWidth;
-        const int py = wy - kGlowMargin;
+        const int py = wy - kWindowMargin;
         for (int wx = 0; wx < s.windowWidth; ++wx) {
             uint32_t a = 0, r = 0, g = 0, b = 0;
             if (paint.palette.light)
@@ -767,7 +767,7 @@ void ComposePanelFrame(Surface& s, const PanelPaint& paint) {
                     b = static_cast<uint32_t>(std::lround(c.b * alpha)) + b * keep / 255;
                 }
             }
-            const int px = wx - kGlowMargin;
+            const int px = wx - kWindowMargin;
             if (px >= 0 && py >= 0 && px < s.width && py < s.height) {
                 const uint32_t p = s.panel[static_cast<size_t>(py) * s.width + px];
                 const uint32_t pa = p >> 24;
@@ -824,9 +824,9 @@ SurfaceFrame MakeSurfaceFrame(const Surface& surface, bool active, bool updated)
 void PanelFrames::BlitPreview(uint32_t* pixels, int width, int height, int panelX, int panelY,
     const std::optional<RECT>& clip) const {
     const PixelTarget target{pixels, width, height};
-    BlendPremultiplied(target, main, panelX - kGlowMargin, panelY - kGlowMargin, clip);
+    BlendPremultiplied(target, main, panelX - kWindowMargin, panelY - kWindowMargin, clip);
     if (!gCard.Active()) return;
-    BlendPremultiplied(target, gCard, panelX + main.PanelWidth() + kCardGap - kGlowMargin, panelY - kGlowMargin, clip);
+    BlendPremultiplied(target, gCard, panelX + main.PanelWidth() + kCardGap - kWindowMargin, panelY - kWindowMargin, clip);
 }
 
 struct MainPanelCompositor::CompositorState {

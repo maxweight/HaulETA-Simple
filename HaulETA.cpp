@@ -76,7 +76,7 @@ void SavePositions(SettingsState& settings) {
     auto capture = [](HWND window, WindowPosition fallback) {
         RECT r{};
         if (!window || !GetWindowRect(window, &r)) return fallback;
-        return WindowPosition{r.left + kGlowMargin, r.top + kGlowMargin, true};
+        return WindowPosition{r.left + kWindowMargin, r.top + kWindowMargin, true};
     };
     if (HWND main = g_window.load()) settings.position = capture(main, settings.position);
     if (GMeterCardShown(settings) && g_gWindow && IsWindowVisible(g_gWindow))
@@ -184,8 +184,8 @@ HWND FindGameWindow() {
 void PlaceWindow(HWND window, const PanelSize& size, int x, int y, bool place, bool show) {
     if (!window) return;
     if (place) {
-        const int windowX = x - kGlowMargin;
-        const int windowY = y - kGlowMargin;
+        const int windowX = x - kWindowMargin;
+        const int windowY = y - kWindowMargin;
         RECT current{};
         GetWindowRect(window, &current);
         if (current.left != windowX || current.top != windowY ||
@@ -537,13 +537,13 @@ void WindowMain() {
     if (cardClassRegistered) {
         g_gWindow = CreateWindowExW(kLayeredStyle, cardClass.lpszClassName,
             WindowTitle(TextFor(g_settings)->showGMeter).c_str(), WS_POPUP,
-            g_settings.gMeterPosition.x - kGlowMargin, g_settings.gMeterPosition.y - kGlowMargin,
+            g_settings.gMeterPosition.x - kWindowMargin, g_settings.gMeterPosition.y - kWindowMargin,
             card.windowWidth, card.windowHeight, nullptr, nullptr, g_module, nullptr);
     }
 
     HWND window = CreateWindowExW(kLayeredStyle,
-        wc.lpszClassName, kVersionTitle, WS_POPUP, g_settings.position.x - kGlowMargin,
-        g_settings.position.y - kGlowMargin, main.windowWidth, main.windowHeight,
+        wc.lpszClassName, kVersionTitle, WS_POPUP, g_settings.position.x - kWindowMargin,
+        g_settings.position.y - kWindowMargin, main.windowWidth, main.windowHeight,
         nullptr, nullptr, g_module, nullptr);
     if (window) {
         g_window = window;

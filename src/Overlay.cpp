@@ -37,7 +37,7 @@ constexpr int GMeterColumnWidthFor(GMeterDisplayMode mode) {
 }
 
 constexpr PanelSize PanelSizeFor(int width) {
-    return PanelSize{width, kPanelHeight, width + 2 * kGlowMargin, kPanelHeight + 2 * kGlowMargin};
+    return PanelSize{width, kPanelHeight, width + 2 * kWindowMargin, kPanelHeight + 2 * kWindowMargin};
 }
 
 constexpr PanelSize MainSizeFor(bool showGMeter, bool separate, GMeterDisplayMode mode) {

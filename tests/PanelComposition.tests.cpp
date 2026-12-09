@@ -173,8 +173,8 @@ TEST_CASE("a light theme panel casts a shadow below the panel") {
         CHECK(VisibleIn(frame, BelowPanel(frame)) > 0);
         CHECK(MaxAlphaIn(frame, BelowPanel(frame)) < 255);
         const int cx = frame.WindowWidth() / 2;
-        constexpr int panelTop = kGlowMargin;
-        const int panelBottom = kGlowMargin + frame.PanelHeight();
+        constexpr int panelTop = kWindowMargin;
+        const int panelBottom = kWindowMargin + frame.PanelHeight();
         const uint32_t* pixels = frame.Pixels();
         REQUIRE(pixels != nullptr);
         const int nearBelow = AlphaOf(pixels[PixelIndex(cx, panelBottom + 1, frame.WindowWidth())]);
