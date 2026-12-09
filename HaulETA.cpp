@@ -318,28 +318,28 @@ LRESULT CALLBACK OpacityMenuProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
             TRACKMOUSEEVENT track{sizeof(track), TME_LEAVE, hwnd, 0};
             menu.SetTracking(TrackMouseEvent(&track) != FALSE);
         }
-        const int x = GET_X_LPARAM(lParam), y = GET_Y_LPARAM(lParam);
-        ApplyMenuAction(hwnd, menu.OnMouseMove(g_settings, x, y), g_settings);
+        const MenuTarget target = menu.TargetAt(g_settings, GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam));
+        ApplyMenuAction(hwnd, menu.OnPointerMove(g_settings, target), g_settings);
         return 0;
     }
     case WM_MOUSELEAVE:
-        ApplyMenuAction(hwnd, menu.OnMouseLeave(g_settings), g_settings);
+        ApplyMenuAction(hwnd, menu.OnPointerLeave(g_settings), g_settings);
         return 0;
-    case WM_LBUTTONDOWN:
-        ApplyMenuAction(hwnd, menu.OnLButtonDown(g_settings, GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)), g_settings);
-        return 0;
-    case WM_LBUTTONUP:
-        ApplyMenuAction(hwnd, menu.OnLButtonUp(g_settings), g_settings);
-        return 0;
-    case WM_CAPTURECHANGED:
-        ApplyMenuAction(hwnd, menu.OnCaptureChanged(g_settings), g_settings);
-        return 0;
-    case WM_KEYDOWN: {
-        const MenuAction action = menu.OnKeyDown(g_settings, static_cast<int>(wParam));
-        if (!action.repaint && !action.closeRequested) break;
-        ApplyMenuAction(hwnd, action, g_settings);
+    case WM_LBUTTONDOWN: {
+        const MenuTarget target = menu.TargetAt(g_settings, GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam));
+        ApplyMenuAction(hwnd, menu.OnPointerDown(g_settings, target), g_settings);
         return 0;
     }
+    case WM_LBUTTONUP:
+        ApplyMenuAction(hwnd, menu.OnPointerUp(g_settings), g_settings);
+        return 0;
+    case WM_CAPTURECHANGED:
+        ApplyMenuAction(hwnd, menu.OnCaptureLost(g_settings), g_settings);
+        return 0;
+    case WM_KEYDOWN:
+        if (wParam != VK_ESCAPE) break;
+        ApplyMenuAction(hwnd, menu.OnCancel(g_settings), g_settings);
+        return 0;
     case WM_ACTIVATE:
         if (LOWORD(wParam) == WA_INACTIVE) ApplyMenuAction(hwnd, menu.OnDeactivate(g_settings), g_settings);
         break;
@@ -348,9 +348,7 @@ LRESULT CALLBACK OpacityMenuProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
     case WM_PAINT: {
         PAINTSTRUCT ps{};
         HDC dc = BeginPaint(hwnd, &ps);
-        const GForceReading live = g_overlay.CurrentGForce();
-        const MenuView view = menu.Render(g_settings, g_telemetry.Read(),
-            live.available ? live : DemoGForceReading());
+        const MenuView view = menu.Render(g_settings, g_telemetry.Read(), g_overlay.CurrentGForce());
         if (view.Valid()) BitBlt(dc, 0, 0, view.Width(), view.Height(), view.Dc(), 0, 0, SRCCOPY);
         EndPaint(hwnd, &ps);
         return 0;

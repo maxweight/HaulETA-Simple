@@ -959,9 +959,6 @@ int SignDigitGroups(const SurfaceFrame& frame, const SignText& text) {
     return CountInkGroups(frame, RegionOf(text.ink), IsSignInk);
 }
 
-int CenterX(const RECT& r) { return (r.left + r.right) / 2; }
-int CenterY(const RECT& r) { return (r.top + r.bottom) / 2; }
-
 std::wstring TemporaryFilePath(const wchar_t* name) {
     wchar_t tempDir[MAX_PATH]{};
     const DWORD length = GetTempPathW(MAX_PATH, tempDir);
@@ -988,15 +985,6 @@ private:
 
 std::function<std::wstring()> AtPath(std::wstring path) {
     return [path] { return path; };
-}
-
-std::vector<uint32_t> RegionPixels(const std::vector<uint32_t>& pixels, int width, const RECT& region) {
-    std::vector<uint32_t> out;
-    if (pixels.empty()) return out;
-    for (int y = region.top; y < region.bottom; ++y)
-        for (int x = region.left; x < region.right; ++x)
-            out.push_back(pixels[static_cast<size_t>(y) * width + x]);
-    return out;
 }
 
 int DeltaFrom(const std::vector<uint32_t>& before, const std::vector<uint32_t>& after) {

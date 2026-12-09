@@ -45,3 +45,11 @@ _Avoid_: widget, popup, side panel
 **Panel layer**:
 One of the four visual layers a panel is composited from: `background` (the theme weave or micro-dot backdrop), `base` (the speed limit sign, G-meter dial, and unit labels), `dynamic` (the needle, trail, readings, and pedal cursors), and `surface` (the panel mask, shadow, and rim).
 _Avoid_: paint pass, cache tier, dirty set
+
+**Settings menu**:
+The window opened with Ctrl+F12 where the player sets transparency, language, units and the G-meter controls.
+_Avoid_: options dialog, preferences, config window
+
+**Menu field**:
+One setting inside the `Settings menu`, carrying a label, a set of options and the currently selected one.
+_Avoid_: dropdown, combo box, selector

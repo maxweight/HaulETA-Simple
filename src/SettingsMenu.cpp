@@ -19,14 +19,51 @@ constexpr Rgb kMenuText{242, 242, 242};
 constexpr Rgb kMenuMuted{163, 163, 163};
 constexpr Rgb kMenuInk{10, 10, 10};
 
-constexpr int kMenuOptionStep = 42;
+constexpr int kMenuPad = 24;
+constexpr int kMenuColumnWidth = 340;
+constexpr int kMenuRightX = kOpacityMenuWidth - kMenuPad - kMenuColumnWidth;
+constexpr int kMenuHeaderHeight = 72;
+constexpr int kMenuFooterTop = 640;
+
 constexpr int kFieldCount = 5;
+constexpr int kMenuCheckCount = 2;
+constexpr int kMenuFirstFieldTop = 190;
+constexpr int kMenuFieldStep = 92;
+constexpr int kMenuFieldHeight = 48;
 constexpr int kMenuShowLabelY = 88;
+constexpr int kMenuShowCheckTop = 114;
+constexpr int kMenuCheckStep = 44;
+constexpr int kMenuSectionGap = 16;
+constexpr int kMenuLabelLead = 26;
+constexpr int kMenuGMeterDisplayTop = kMenuShowCheckTop + kMenuCheckStep + kMenuSectionGap + kMenuLabelLead;
+constexpr int kMenuSeparateCheckTop = kMenuGMeterDisplayTop + kMenuFieldHeight + kMenuSectionGap + kMenuLabelLead;
+constexpr int kMenuSeparateLabelY = kMenuSeparateCheckTop - kMenuLabelLead;
+constexpr int kMenuPreviewLabelY = kMenuSeparateCheckTop + kMenuCheckStep + kMenuSectionGap;
+constexpr int kMenuTileTop = kMenuPreviewLabelY + 28;
+constexpr int kMenuTileBottom = kMenuTileTop + 156;
+constexpr int kMenuOptionStep = 42;
 
-constexpr int kHitNone = -1, kHitClose = 0, kHitSlider = 1, kHitDone = 2, kHitList = 3;
-constexpr int kHitField = 10, kHitCheck = 20, kHitOption = 100;
+struct MenuCheckSpec {
+    int top;
+    bool SettingsState::* value;
+    const wchar_t* UiText::* label;
+};
 
-constexpr RECT MenuBadgeRect() { return {kOpacityMenuWidth - 76 - 96, 24, kOpacityMenuWidth - 76, 48}; }
+constexpr MenuCheckSpec kMenuChecks[kMenuCheckCount] = {
+    {kMenuShowCheckTop, &SettingsState::showGMeter, &UiText::showGMeter},
+    {kMenuSeparateCheckTop, &SettingsState::gMeterSeparate, &UiText::gMeterSeparate},
+};
+static_assert(static_cast<size_t>(MenuCheck::SeparateG) == kMenuCheckCount - 1,
+    "one menu check descriptor per check, laid out in check order");
+
+constexpr const MenuCheckSpec& CheckSpec(MenuCheck check) { return kMenuChecks[static_cast<size_t>(check)]; }
+
+constexpr int FieldIndex(MenuField field) { return static_cast<int>(field); }
+constexpr MenuField FieldAt(int index) { return static_cast<MenuField>(index); }
+constexpr MenuCheck CheckAt(int index) { return static_cast<MenuCheck>(index); }
+
+static_assert(FieldIndex(MenuField::GMeterDisplay) == kFieldCount - 1,
+    "the g meter display field is laid out in its own row below the other fields");
 
 bool InRect(const RECT& r, int x, int y) { return x >= r.left && x < r.right && y >= r.top && y < r.bottom; }
 
@@ -101,41 +138,113 @@ constexpr MenuFieldSpec kMenuFields[] = {
 static_assert(sizeof(kMenuFields) / sizeof(kMenuFields[0]) == static_cast<size_t>(kFieldCount),
     "one menu field descriptor per field");
 
-const MenuFieldSpec& MenuField(int f) { return kMenuFields[f]; }
-int MenuOptionCount(int f) { return MenuField(f).optionCount; }
-bool MenuFieldEnabled(const SettingsState& settings, int f) { return MenuField(f).enabled(settings); }
+const MenuFieldSpec& FieldSpec(MenuField field) { return kMenuFields[static_cast<size_t>(field)]; }
 
-const wchar_t* MenuFieldLabel(const UiText* text, int f) { return text->*(MenuField(f).label); }
-const wchar_t* MenuOptionText(const UiText* text, int f, int i) { return MenuField(f).optionText(*text, i); }
-int MenuSelected(const SettingsState& settings, int f) { return MenuField(f).selected(settings); }
-bool MenuCheckValue(const SettingsState& settings, int c) {
-    return c == kCheckShowG ? settings.showGMeter : settings.gMeterSeparate;
+int MenuOptionCount(MenuField field) { return FieldSpec(field).optionCount; }
+bool MenuFieldEnabled(const SettingsState& settings, MenuField field) { return FieldSpec(field).enabled(settings); }
+const wchar_t* MenuFieldLabel(const UiText* text, MenuField field) { return text->*(FieldSpec(field).label); }
+const wchar_t* MenuOptionText(const UiText* text, MenuField field, int option) {
+    return FieldSpec(field).optionText(*text, option);
 }
-const wchar_t* MenuCheckText(const SettingsState& settings, int c) {
-    const UiText* text = TextFor(settings);
-    return c == kCheckShowG ? text->showGMeter : text->gMeterSeparate;
+int MenuSelected(const SettingsState& settings, MenuField field) { return FieldSpec(field).selected(settings); }
+bool MenuCheckValue(const SettingsState& settings, MenuCheck check) {
+    return settings.*(CheckSpec(check).value);
+}
+const wchar_t* MenuCheckText(const SettingsState& settings, MenuCheck check) {
+    return TextFor(settings)->*(CheckSpec(check).label);
 }
 
-struct MenuHitTest {
-    const SettingsState& settings;
-    int open;
+constexpr RECT MenuCloseRect() { return {kOpacityMenuWidth - 64, 14, kOpacityMenuWidth - 20, 58}; }
 
-    int operator()(int x, int y) const {
-        if (open >= 0 && MenuFieldEnabled(settings, open) && InRect(MenuListRect(open), x, y)) {
-            for (int i = 0; i < MenuOptionCount(open); ++i)
-                if (InRect(MenuOptionRect(open, i), x, y)) return kHitOption + i;
-            return kHitList;
-        }
-        if (InRect(MenuCloseRect(), x, y)) return kHitClose;
-        if (InRect(MenuSliderRect(), x, y)) return kHitSlider;
-        for (int f = 0; f < kFieldCount; ++f)
-            if (MenuFieldEnabled(settings, f) && InRect(MenuFieldRect(f), x, y)) return kHitField + f;
-        for (int c = 0; c < kCheckCount; ++c)
-            if (InRect(MenuCheckRect(c), x, y)) return kHitCheck + c;
-        if (InRect(MenuDoneRect(), x, y)) return kHitDone;
-        return kHitNone;
+constexpr RECT MenuSliderRect() { return {kMenuPad, 116, kMenuPad + kMenuColumnWidth, 148}; }
+
+constexpr RECT MenuCheckRect(MenuCheck check) {
+    const int top = CheckSpec(check).top;
+    return {kMenuRightX, top, kMenuRightX + kMenuColumnWidth, top + kMenuCheckStep};
+}
+
+constexpr RECT MenuDoneRect() {
+    return {kOpacityMenuWidth - kMenuPad - 120, kMenuFooterTop + 14, kOpacityMenuWidth - kMenuPad, kMenuFooterTop + 58};
+}
+
+constexpr RECT MenuFieldRect(MenuField field) {
+    if (field == MenuField::GMeterDisplay)
+        return {kMenuRightX, kMenuGMeterDisplayTop, kMenuRightX + kMenuColumnWidth, kMenuGMeterDisplayTop + kMenuFieldHeight};
+    const int top = kMenuFirstFieldTop + kMenuFieldStep * FieldIndex(field);
+    return {kMenuPad, top, kMenuPad + kMenuColumnWidth, top + kMenuFieldHeight};
+}
+
+RECT MenuListRect(MenuField field) {
+    const RECT box = MenuFieldRect(field);
+    return {box.left, box.bottom + 6, box.right, box.bottom + 6 + 12 + MenuOptionCount(field) * kMenuOptionStep - 2};
+}
+
+RECT MenuOptionRect(MenuField field, int option) {
+    const RECT list = MenuListRect(field);
+    const int top = list.top + 6 + option * kMenuOptionStep;
+    return {list.left + 6, top, list.right - 6, top + kMenuOptionStep - 2};
+}
+
+constexpr RECT MenuBadgeRect() { return {kOpacityMenuWidth - 76 - 96, 24, kOpacityMenuWidth - 76, 48}; }
+
+int TransparencyAt(int x) {
+    const RECT slider = MenuSliderRect();
+    const double trackL = slider.left + 10.0, trackR = slider.right - 10.0;
+    return std::clamp(static_cast<int>(std::lround((x - trackL) / (trackR - trackL) * kMaxTransparency)),
+        0, kMaxTransparency);
+}
+
+bool MenuTargetActionable(const SettingsState& settings, const MenuTarget& target) {
+    switch (target.kind) {
+    case MenuTargetKind::Field:
+    case MenuTargetKind::List:
+    case MenuTargetKind::Option:
+        return MenuFieldEnabled(settings, target.field);
+    default:
+        return true;
     }
-};
+}
+
+MenuTarget HitTarget(const SettingsState& settings, const std::optional<MenuField>& open, int x, int y) {
+    if (open.has_value() && MenuTargetActionable(settings, MenuTarget::List(*open)) &&
+        InRect(MenuListRect(*open), x, y)) {
+        for (int option = 0; option < MenuOptionCount(*open); ++option)
+            if (InRect(MenuOptionRect(*open, option), x, y)) return MenuTarget::Option(*open, option);
+        return MenuTarget::List(*open);
+    }
+    if (InRect(MenuCloseRect(), x, y)) return MenuTarget::Close();
+    if (InRect(MenuSliderRect(), x, y)) return MenuTarget::Slider(TransparencyAt(x));
+    for (int index = 0; index < kFieldCount; ++index) {
+        const MenuField field = FieldAt(index);
+        if (InRect(MenuFieldRect(field), x, y)) return MenuTarget::Field(field);
+    }
+    for (int index = 0; index < kMenuCheckCount; ++index) {
+        const MenuCheck check = CheckAt(index);
+        if (InRect(MenuCheckRect(check), x, y)) return MenuTarget::Check(check);
+    }
+    if (InRect(MenuDoneRect(), x, y)) return MenuTarget::Done();
+    return MenuTarget::None();
+}
+
+OverlayEffect ApplyOption(SettingsState& settings, MenuField field, int option) {
+    return FieldSpec(field).apply(settings, option);
+}
+
+bool SameHighlight(const MenuTarget& a, const MenuTarget& b) {
+    if (a.kind != b.kind) return false;
+    if (a.kind == MenuTargetKind::Slider) return true;
+    return a.field == b.field && a.check == b.check && a.option == b.option;
+}
+
+GForceReading DemoGForceReading() {
+    GForceReading demo;
+    demo.available = true;
+    demo.bodyG = Vec2{-0.16f, 0.06f};
+    demo.magnitude = 0.17;
+    demo.peak = 0.20;
+    demo.trail = {Vec2{0.0f, 0.0f}, Vec2{-0.06f, 0.02f}, Vec2{-0.11f, 0.04f}, Vec2{-0.16f, 0.06f}};
+    return demo;
+}
 
 std::wstring MenuUpper(const wchar_t* locale, const wchar_t* text) {
     constexpr DWORD flags = LCMAP_UPPERCASE | LCMAP_LINGUISTIC_CASING;
@@ -177,155 +286,137 @@ void MenuTick(PixelTarget target, double x, double y, double size, Rgb c) {
     MenuStroke(target, x + 0.38 * size, y + 0.88 * size, x + size, y + 0.12 * size, 2.2, c);
 }
 
-void MenuLabel(HDC dc, const Fonts& fonts, const wchar_t* locale, const wchar_t* text, RECT r,
-    Rgb color = kMenuMuted) {
+void MenuLabel(HDC dc, HFONT font, const wchar_t* locale, const wchar_t* text, RECT r, Rgb color = kMenuMuted) {
     const int previous = SetTextCharacterExtra(dc, 1);
-    DrawTextIn(dc, fonts.menuSmall, Ref(color), MenuUpper(locale, text).c_str(), r, DT_LEFT | DT_END_ELLIPSIS);
+    DrawTextIn(dc, font, Ref(color), MenuUpper(locale, text).c_str(), r, DT_LEFT | DT_END_ELLIPSIS);
     SetTextCharacterExtra(dc, previous);
 }
 
-}
-
-void Fonts::Create() {
-    menuTitle = MakeFont(20, true);
-    menuLabel = MakeFont(16, false);
-    menuValue = MakeFont(16, true);
-    menuSmall = MakeFont(13, true);
-    menuHint = MakeFont(14, false);
-}
-
-void Fonts::Destroy() {
-    HFONT* all[] = {&menuTitle, &menuLabel, &menuValue, &menuSmall, &menuHint};
-    for (HFONT* font : all) {
-        if (*font) DeleteObject(*font);
-        *font = nullptr;
-    }
-}
-
-RECT MenuFieldRect(int f) {
-    if (f == kFieldGMeterDisplay)
-        return {kMenuRightX, kMenuGMeterDisplayTop, kMenuRightX + kMenuColumnWidth, kMenuGMeterDisplayTop + kMenuFieldHeight};
-    const int top = 190 + 92 * f;
-    return {kMenuPad, top, kMenuPad + kMenuColumnWidth, top + kMenuFieldHeight};
-}
-
-RECT MenuListRect(int f) {
-    const RECT box = MenuFieldRect(f);
-    return {box.left, box.bottom + 6, box.right, box.bottom + 6 + 12 + MenuOptionCount(f) * kMenuOptionStep - 2};
-}
-RECT MenuOptionRect(int f, int i) {
-    const RECT list = MenuListRect(f);
-    const int top = list.top + 6 + i * kMenuOptionStep;
-    return {list.left + 6, top, list.right - 6, top + kMenuOptionStep - 2};
-}
-
-GForceReading DemoGForceReading() {
-    GForceReading demo;
-    demo.available = true;
-    demo.bodyG = Vec2{-0.16f, 0.06f};
-    demo.magnitude = 0.17;
-    demo.peak = 0.20;
-    demo.trail = {Vec2{0.0f, 0.0f}, Vec2{-0.06f, 0.02f}, Vec2{-0.11f, 0.04f}, Vec2{-0.16f, 0.06f}};
-    return demo;
 }
 
 PedalInput DemoPedalInput() {
     return PedalInput{std::nullopt, 0.28f};
 }
 
-SettingsMenu::SettingsMenu(HINSTANCE module) : previewCompositor(module), openField(kHitNone), hotTarget(kHitNone) {
-    fonts.Create();
+struct SettingsMenu::Fonts {
+    HFONT menuTitle = MakeFont(20, true);
+    HFONT menuLabel = MakeFont(16, false);
+    HFONT menuValue = MakeFont(16, true);
+    HFONT menuSmall = MakeFont(13, true);
+    HFONT menuHint = MakeFont(14, false);
+
+    Fonts() = default;
+    Fonts(const Fonts&) = delete;
+    Fonts& operator=(const Fonts&) = delete;
+    Fonts(Fonts&&) = delete;
+    Fonts& operator=(Fonts&&) = delete;
+    ~Fonts();
+};
+
+SettingsMenu::Fonts::~Fonts() {
+    HFONT* all[] = {&menuTitle, &menuLabel, &menuValue, &menuSmall, &menuHint};
+    for (HFONT* font : all)
+        if (*font) DeleteObject(*font);
 }
 
+SettingsMenu::SettingsMenu(HINSTANCE module) : previewCompositor(module), fonts(std::make_unique<Fonts>()) {}
+
+SettingsMenu::~SettingsMenu() = default;
+
 void SettingsMenu::ResetForOpen() {
-    openField = kHitNone;
-    hotTarget = kHitNone;
+    openField.reset();
+    hotTarget = MenuTarget::None();
 }
 
 bool SettingsMenu::InCaptionRegion(int x, int y) const {
-    return y < kMenuHeaderHeight && openField < 0 && !InRect(MenuCloseRect(), x, y);
+    return y < kMenuHeaderHeight && !openField.has_value() && !InRect(MenuCloseRect(), x, y);
 }
 
-int SettingsMenu::TransparencyAt(int x) {
-    const RECT slider = MenuSliderRect();
-    const double trackL = slider.left + 10.0, trackR = slider.right - 10.0;
-    return std::clamp(static_cast<int>(std::lround((x - trackL) / (trackR - trackL) * kMaxTransparency)),
-        0, kMaxTransparency);
+MenuTarget SettingsMenu::TargetAt(const SettingsState& settings, int x, int y) const {
+    if (sliding) return MenuTarget::Slider(TransparencyAt(x));
+    const MenuTarget target = HitTarget(settings, openField, x, y);
+    return MenuTargetActionable(settings, target) ? target : MenuTarget::None();
 }
 
-OverlayEffect SettingsMenu::Choose(SettingsState& settings, int field, int option) {
-    return MenuField(field).apply(settings, option);
-}
-
-MenuAction SettingsMenu::OnMouseMove(SettingsState& settings, int x, int y) {
+MenuAction SettingsMenu::OnPointerMove(SettingsState& settings, MenuTarget target) {
     MenuAction action;
-    if (sliding) {
-        const int value = TransparencyAt(x);
-        if (value != settings.transparency) {
-            settings.transparency = value;
-            action.applyLiveTransparency = true;
-            action.repaint = true;
-        }
+    if (!MenuTargetActionable(settings, target)) target = MenuTarget::None();
+    if (sliding && target.kind == MenuTargetKind::Slider && target.transparency != settings.transparency) {
+        settings.transparency = target.transparency;
+        action.applyLiveTransparency = true;
+        action.repaint = true;
     }
-    const int hot = sliding ? kHitSlider : MenuHitTest{settings, openField}(x, y);
-    if (hot != hotTarget) {
-        hotTarget = hot;
+    if (!SameHighlight(target, hotTarget)) {
+        hotTarget = target;
         action.repaint = true;
     }
     return action;
 }
 
-MenuAction SettingsMenu::OnMouseLeave(SettingsState&) {
+MenuAction SettingsMenu::OnPointerLeave(SettingsState&) {
     MenuAction action;
     tracking = false;
-    if (hotTarget != kHitNone && !sliding) {
-        hotTarget = kHitNone;
+    if (hotTarget.kind != MenuTargetKind::None && !sliding) {
+        hotTarget = MenuTarget::None();
         action.repaint = true;
     }
     return action;
 }
 
-MenuAction SettingsMenu::OnLButtonDown(SettingsState& settings, int x, int y) {
+MenuAction SettingsMenu::OnPointerDown(SettingsState& settings, MenuTarget target) {
     MenuAction action;
-    const int hit = MenuHitTest{settings, openField}(x, y);
-    if (openField >= 0 && MenuFieldEnabled(settings, openField)) {
-        const int open = openField;
-        if (hit == kHitList) return action;
-        openField = kHitNone;
-        if (hit >= kHitOption) {
-            action.overlay = Choose(settings, open, hit - kHitOption);
+    if (!MenuTargetActionable(settings, target)) return action;
+    if (openField.has_value() && MenuFieldEnabled(settings, *openField)) {
+        const MenuField open = *openField;
+        if (target.kind == MenuTargetKind::List) return action;
+        if (target.kind == MenuTargetKind::Option) {
+            if (target.field != open) return action;
+            openField.reset();
+            action.overlay = ApplyOption(settings, open, target.option);
             action.commitSettings = true;
-        } else if (hit >= kHitField && hit < kHitField + kFieldCount && hit - kHitField != open) {
-            openField = hit - kHitField;
+            action.repaint = true;
+            return action;
         }
+        openField.reset();
+        if (target.kind == MenuTargetKind::Field && target.field != open) openField = target.field;
         action.repaint = true;
         return action;
     }
-    if (hit == kHitClose || hit == kHitDone) {
+    switch (target.kind) {
+    case MenuTargetKind::Close:
+    case MenuTargetKind::Done:
         action.closeRequested = true;
-    } else if (hit == kHitSlider) {
+        break;
+    case MenuTargetKind::Slider:
         sliding = true;
         action.captureMouse = true;
-        const int value = TransparencyAt(x);
-        if (value != settings.transparency) {
-            settings.transparency = value;
+        if (target.transparency != settings.transparency) {
+            settings.transparency = target.transparency;
             action.applyLiveTransparency = true;
         }
-    } else if (hit >= kHitField && hit < kHitField + kFieldCount) {
-        openField = hit - kHitField;
-    } else if (hit >= kHitCheck && hit < kHitCheck + kCheckCount) {
-        const int check = hit - kHitCheck;
-        bool& flag = check == kCheckShowG ? settings.showGMeter : settings.gMeterSeparate;
+        break;
+    case MenuTargetKind::Field:
+        openField = target.field;
+        break;
+    case MenuTargetKind::Check: {
+        bool& flag = settings.*(CheckSpec(target.check).value);
         flag = !flag;
-        if (!settings.showGMeter && openField == kFieldGMeterDisplay) openField = kHitNone;
+        if (!settings.showGMeter && openField == MenuField::GMeterDisplay) openField.reset();
         action.overlay = OverlayEffect::RelayoutAndRaise;
         action.commitSettings = true;
+        break;
+    }
+    case MenuTargetKind::None:
+        break;
+    case MenuTargetKind::List:
+    case MenuTargetKind::Option:
+        return action;
     }
     action.repaint = true;
     return action;
 }
 
-MenuAction SettingsMenu::OnLButtonUp(SettingsState&) {
+MenuAction SettingsMenu::OnPointerUp(SettingsState&) {
     MenuAction action;
     if (!sliding) return action;
     sliding = false;
@@ -335,7 +426,7 @@ MenuAction SettingsMenu::OnLButtonUp(SettingsState&) {
     return action;
 }
 
-MenuAction SettingsMenu::OnCaptureChanged(SettingsState&) {
+MenuAction SettingsMenu::OnCaptureLost(SettingsState&) {
     MenuAction action;
     if (!sliding) return action;
     sliding = false;
@@ -343,10 +434,9 @@ MenuAction SettingsMenu::OnCaptureChanged(SettingsState&) {
     return action;
 }
 
-MenuAction SettingsMenu::OnKeyDown(SettingsState&, int virtualKey) {
+MenuAction SettingsMenu::OnCancel(SettingsState&) {
     MenuAction action;
-    if (virtualKey != VK_ESCAPE) return action;
-    if (openField >= 0) openField = kHitNone;
+    if (openField.has_value()) openField.reset();
     else action.closeRequested = true;
     action.repaint = true;
     return action;
@@ -354,8 +444,8 @@ MenuAction SettingsMenu::OnKeyDown(SettingsState&, int virtualKey) {
 
 MenuAction SettingsMenu::OnDeactivate(SettingsState&) {
     MenuAction action;
-    if (openField < 0) return action;
-    openField = kHitNone;
+    if (!openField.has_value()) return action;
+    openField.reset();
     action.repaint = true;
     return action;
 }
@@ -379,7 +469,7 @@ MenuView SettingsMenu::Render(const SettingsState& settings, const TelemetrySnap
     const RECT badge = MenuBadgeRect();
     MenuBox(target, badge, 6, kMenuYellow, kMenuGround);
     const RECT close = MenuCloseRect();
-    if (hotTarget == kHitClose) MenuFill(target, close, 8, kMenuHover);
+    if (hotTarget.kind == MenuTargetKind::Close) MenuFill(target, close, 8, kMenuHover);
     {
         const double cx = (static_cast<double>(close.left) + close.right) / 2.0, cy = (static_cast<double>(close.top) + close.bottom) / 2.0;
         MenuStroke(target, cx - 7, cy - 7, cx + 7, cy + 7, 2.0, kMenuText);
@@ -392,31 +482,35 @@ MenuView SettingsMenu::Render(const SettingsState& settings, const TelemetrySnap
     const double thumbX = trackL + (trackR - trackL) * settings.transparency / static_cast<double>(kMaxTransparency);
     MenuFill(target, trackL - 3, trackY - 3, trackR + 3, trackY + 3, 3, kMenuBorder);
     MenuFill(target, trackL - 3, trackY - 3, thumbX + 3, trackY + 3, 3, kMenuYellow);
-    const double thumbR = sliding || hotTarget == kHitSlider ? 10.5 : 9.0;
+    const double thumbR = sliding || hotTarget.kind == MenuTargetKind::Slider ? 10.5 : 9.0;
     FillShape(target, thumbX - thumbR - 1, trackY - thumbR - 1, thumbX + thumbR + 1, trackY + thumbR + 1,
         [=](double px, double py) { return SdCircle(px, py, thumbX, trackY, thumbR); }, Solid(kMenuYellow));
     FillShape(target, thumbX - 4, trackY - 4, thumbX + 4, trackY + 4,
         [=](double px, double py) { return SdCircle(px, py, thumbX, trackY, 3.0); }, Solid(kMenuInk));
 
-    for (int f = 0; f < kFieldCount; ++f) {
-        const RECT box = MenuFieldRect(f);
-        const bool enabled = MenuFieldEnabled(settings, f);
-        const bool open = enabled && openField == f;
-        const Rgb border = !enabled ? kMenuLine : (open || hotTarget == kHitField + f ? kMenuYellow : kMenuBorder);
+    for (int index = 0; index < kFieldCount; ++index) {
+        const MenuField field = FieldAt(index);
+        const RECT box = MenuFieldRect(field);
+        const bool enabled = MenuFieldEnabled(settings, field);
+        const bool open = enabled && openField == field;
+        const bool hot = hotTarget.kind == MenuTargetKind::Field && hotTarget.field == field;
+        const Rgb border = !enabled ? kMenuLine : (open || hot ? kMenuYellow : kMenuBorder);
         const Rgb chevron = enabled ? kMenuYellow : Mix(kMenuMuted, kMenuGround, 0.5);
         MenuBox(target, box, 10, border, kMenuField);
         MenuChevron(target, box.right - 22.0, (static_cast<double>(box.top) + box.bottom) / 2.0, open, chevron);
     }
 
-    for (int c = 0; c < kCheckCount; ++c) {
-        const RECT row = MenuCheckRect(c);
+    for (int index = 0; index < kMenuCheckCount; ++index) {
+        const MenuCheck check = CheckAt(index);
+        const RECT row = MenuCheckRect(check);
         const int top = (row.top + row.bottom) / 2 - 10;
         const RECT box{row.left, top, row.left + 20, top + 20};
-        if (MenuCheckValue(settings, c)) {
-            MenuFill(target, box, 4, hotTarget == kHitCheck + c ? kMenuYellowHot : kMenuYellow);
+        const bool hot = hotTarget.kind == MenuTargetKind::Check && hotTarget.check == check;
+        if (MenuCheckValue(settings, check)) {
+            MenuFill(target, box, 4, hot ? kMenuYellowHot : kMenuYellow);
             MenuTick(target, box.left + 4.0, box.top + 4.0, 12.0, kMenuInk);
         } else {
-            MenuBox(target, box, 4, hotTarget == kHitCheck + c ? kMenuYellow : kMenuMuted, kMenuField);
+            MenuBox(target, box, 4, hot ? kMenuYellow : kMenuMuted, kMenuField);
         }
     }
 
@@ -426,11 +520,11 @@ MenuView SettingsMenu::Render(const SettingsState& settings, const TelemetrySnap
 
     MenuFill(target, 0, kMenuFooterTop, W, kMenuFooterTop + 1.0, 0, kMenuLine);
     const RECT done = MenuDoneRect();
-    MenuFill(target, done, 10, hotTarget == kHitDone ? kMenuYellowHot : kMenuYellow);
+    MenuFill(target, done, 10, hotTarget.kind == MenuTargetKind::Done ? kMenuYellowHot : kMenuYellow);
     GdiFlush();
 
     MainPanelRequest previewReq = BaseMainPanelRequest(snapshot, settings);
-    previewReq.gForce = gForce;
+    previewReq.gForce = gForce.available ? gForce : DemoGForceReading();
     if (!snapshot.effectiveThrottle.has_value() && !snapshot.effectiveBrake.has_value())
         previewReq.pedals = DemoPedalInput();
     const PanelFrames previewFrames = previewCompositor.Render(previewReq);
@@ -439,65 +533,71 @@ MenuView SettingsMenu::Render(const SettingsState& settings, const TelemetrySnap
     const RECT previewClip{previewBox.left + 2, previewBox.top + 2, previewBox.right - 2, previewBox.bottom - 2};
     previewFrames.BlitPreview(target.pixels, target.width, target.height, panelX, panelY, previewClip);
 
-    DrawTextIn(dc, fonts.menuTitle, Ref(kMenuText), MenuUpper(locale, text->settingsTitle).c_str(),
+    DrawTextIn(dc, fonts->menuTitle, Ref(kMenuText), MenuUpper(locale, text->settingsTitle).c_str(),
         RECT{kMenuPad + 22, 14, badge.left - 12, 38}, DT_LEFT | DT_END_ELLIPSIS);
-    DrawTextIn(dc, fonts.menuHint, Ref(kMenuMuted), kVersionTitle, RECT{kMenuPad + 22, 38, badge.left - 12, 58}, DT_LEFT | DT_END_ELLIPSIS);
-    DrawTextIn(dc, fonts.menuSmall, Ref(kMenuYellow), L"CTRL+F12", badge, DT_CENTER);
+    DrawTextIn(dc, fonts->menuHint, Ref(kMenuMuted), kVersionTitle, RECT{kMenuPad + 22, 38, badge.left - 12, 58}, DT_LEFT | DT_END_ELLIPSIS);
+    DrawTextIn(dc, fonts->menuSmall, Ref(kMenuYellow), L"CTRL+F12", badge, DT_CENTER);
 
-    MenuLabel(dc, fonts, locale, text->transparencyTitle, RECT{kMenuPad, 88, kMenuPad + kMenuColumnWidth - 80, 112});
+    MenuLabel(dc, fonts->menuSmall, locale, text->transparencyTitle, RECT{kMenuPad, 88, kMenuPad + kMenuColumnWidth - 80, 112});
     wchar_t amount[16]{};
     _snwprintf_s(amount, _countof(amount), _TRUNCATE, L"%d %%", settings.transparency);
-    DrawTextIn(dc, fonts.menuTitle, Ref(kMenuYellow), amount, RECT{kMenuPad + kMenuColumnWidth - 80, 86, kMenuPad + kMenuColumnWidth, 114}, DT_RIGHT);
+    DrawTextIn(dc, fonts->menuTitle, Ref(kMenuYellow), amount, RECT{kMenuPad + kMenuColumnWidth - 80, 86, kMenuPad + kMenuColumnWidth, 114}, DT_RIGHT);
 
-    for (int f = 0; f < kFieldCount; ++f) {
-        const RECT box = MenuFieldRect(f);
-        const bool enabled = MenuFieldEnabled(settings, f);
+    for (int index = 0; index < kFieldCount; ++index) {
+        const MenuField field = FieldAt(index);
+        const RECT box = MenuFieldRect(field);
+        const bool enabled = MenuFieldEnabled(settings, field);
         const Rgb labelColor = enabled ? kMenuMuted : Mix(kMenuMuted, kMenuGround, 0.5);
         const Rgb valueColor = enabled ? kMenuText : Mix(kMenuMuted, kMenuGround, 0.5);
-        MenuLabel(dc, fonts, locale, MenuFieldLabel(text, f), RECT{box.left, box.top - 26, box.right, box.top - 6}, labelColor);
-        DrawTextIn(dc, fonts.menuLabel, Ref(valueColor), MenuOptionText(text, f, MenuSelected(settings, f)),
+        MenuLabel(dc, fonts->menuSmall, locale, MenuFieldLabel(text, field), RECT{box.left, box.top - 26, box.right, box.top - 6}, labelColor);
+        DrawTextIn(dc, fonts->menuLabel, Ref(valueColor), MenuOptionText(text, field, MenuSelected(settings, field)),
             RECT{box.left + 16, box.top, box.right - 40, box.bottom}, DT_LEFT | DT_END_ELLIPSIS);
     }
 
-    MenuLabel(dc, fonts, locale, text->showTitle, RECT{kMenuRightX, kMenuShowLabelY, kMenuRightX + kMenuColumnWidth, kMenuShowLabelY + 24});
-    MenuLabel(dc, fonts, locale, text->separateTitle, RECT{kMenuRightX, kMenuSeparateLabelY, kMenuRightX + kMenuColumnWidth, kMenuSeparateLabelY + 24});
-    MenuLabel(dc, fonts, locale, text->preview, RECT{kMenuRightX, kMenuPreviewLabelY, kMenuRightX + kMenuColumnWidth, kMenuPreviewLabelY + 22});
-    for (int c = 0; c < kCheckCount; ++c) {
-        const RECT row = MenuCheckRect(c);
-        DrawTextIn(dc, fonts.menuLabel, Ref(kMenuText), MenuCheckText(settings, c), RECT{row.left + 32, row.top, row.right, row.bottom},
+    MenuLabel(dc, fonts->menuSmall, locale, text->showTitle, RECT{kMenuRightX, kMenuShowLabelY, kMenuRightX + kMenuColumnWidth, kMenuShowLabelY + 24});
+    MenuLabel(dc, fonts->menuSmall, locale, text->separateTitle, RECT{kMenuRightX, kMenuSeparateLabelY, kMenuRightX + kMenuColumnWidth, kMenuSeparateLabelY + 24});
+    MenuLabel(dc, fonts->menuSmall, locale, text->preview, RECT{kMenuRightX, kMenuPreviewLabelY, kMenuRightX + kMenuColumnWidth, kMenuPreviewLabelY + 22});
+    for (int index = 0; index < kMenuCheckCount; ++index) {
+        const MenuCheck check = CheckAt(index);
+        const RECT row = MenuCheckRect(check);
+        DrawTextIn(dc, fonts->menuLabel, Ref(kMenuText), MenuCheckText(settings, check), RECT{row.left + 32, row.top, row.right, row.bottom},
             DT_LEFT | DT_END_ELLIPSIS);
     }
 
-    DrawTextIn(dc, fonts.menuHint, Ref(kMenuMuted), text->moveHint, RECT{kMenuPad, kMenuFooterTop + 14, done.left - 16, kMenuFooterTop + 58},
+    DrawTextIn(dc, fonts->menuHint, Ref(kMenuMuted), text->moveHint, RECT{kMenuPad, kMenuFooterTop + 14, done.left - 16, kMenuFooterTop + 58},
         DT_LEFT | DT_END_ELLIPSIS);
     {
         const int previous = SetTextCharacterExtra(dc, 1);
-        DrawTextIn(dc, fonts.menuValue, Ref(kMenuInk), MenuUpper(locale, text->done).c_str(), done, DT_CENTER);
+        DrawTextIn(dc, fonts->menuValue, Ref(kMenuInk), MenuUpper(locale, text->done).c_str(), done, DT_CENTER);
         SetTextCharacterExtra(dc, previous);
     }
 
-    if (openField >= 0 && MenuFieldEnabled(settings, openField)) {
+    if (openField.has_value() && MenuFieldEnabled(settings, *openField)) {
+        const MenuField open = *openField;
         GdiFlush();
-        const RECT list = MenuListRect(openField);
+        const RECT list = MenuListRect(open);
         FillShape(target, list.left - 14.0, list.top - 8.0, list.right + 14.0, list.bottom + 22.0,
             [=](double px, double py) { return SdRoundRect(px, py, list.left, list.top + 4.0, list.right, list.bottom + 4.0, 10); },
             Solid(kMenuInk), 0.6, 12.0);
         MenuBox(target, list, 10, kMenuYellow, kMenuField);
-        const int selected = MenuSelected(settings, openField);
-        for (int i = 0; i < MenuOptionCount(openField); ++i) {
-            const RECT o = MenuOptionRect(openField, i);
-            if (i == selected) {
+        const int selected = MenuSelected(settings, open);
+        for (int option = 0; option < MenuOptionCount(open); ++option) {
+            const RECT o = MenuOptionRect(open, option);
+            const bool hot = hotTarget.kind == MenuTargetKind::Option && hotTarget.field == open &&
+                hotTarget.option == option;
+            if (option == selected) {
                 MenuFill(target, o, 7, kMenuYellow);
                 MenuTick(target, o.right - 26.0, (static_cast<double>(o.top) + o.bottom) / 2.0 - 6.0, 12.0, kMenuInk);
-            } else if (hotTarget == kHitOption + i) {
+            } else if (hot) {
                 MenuFill(target, o, 7, kMenuHover);
             }
         }
         GdiFlush();
-        for (int i = 0; i < MenuOptionCount(openField); ++i) {
-            const RECT o = MenuOptionRect(openField, i);
-            DrawTextIn(dc, i == selected ? fonts.menuValue : fonts.menuLabel, Ref(i == selected ? kMenuInk : kMenuText),
-                MenuOptionText(text, openField, i), RECT{o.left + 12, o.top, o.right - 36, o.bottom}, DT_LEFT | DT_END_ELLIPSIS);
+        for (int option = 0; option < MenuOptionCount(open); ++option) {
+            const RECT o = MenuOptionRect(open, option);
+            DrawTextIn(dc, option == selected ? fonts->menuValue : fonts->menuLabel,
+                Ref(option == selected ? kMenuInk : kMenuText), MenuOptionText(text, open, option),
+                RECT{o.left + 12, o.top, o.right - 36, o.bottom}, DT_LEFT | DT_END_ELLIPSIS);
         }
     }
     GdiFlush();

@@ -5,6 +5,8 @@
 #include <windows.h>
 
 #include <cstdint>
+#include <memory>
+#include <optional>
 
 #include "Drawing.h"
 #include "Overlay.h"
@@ -16,67 +18,7 @@ constexpr wchar_t kVersionTitle[] = L"HaulETA Simple 0.2.0";
 
 constexpr int kOpacityMenuWidth = 760;
 constexpr int kOpacityMenuHeight = 712;
-constexpr int kMenuPad = 24;
-constexpr int kMenuColumnWidth = 340;
-constexpr int kMenuRightX = kOpacityMenuWidth - kMenuPad - kMenuColumnWidth;
-constexpr int kMenuHeaderHeight = 72;
-constexpr int kMenuFooterTop = 640;
 
-constexpr int kFieldTheme = 0;
-constexpr int kFieldLanguage = 1;
-constexpr int kFieldUnits = 2;
-constexpr int kFieldAccelerationUnits = 3;
-constexpr int kFieldGMeterDisplay = 4;
-constexpr int kCheckShowG = 0;
-constexpr int kCheckSeparateG = 1;
-constexpr int kCheckCount = 2;
-constexpr int kMenuCheckTop = 114;
-constexpr int kMenuCheckStep = 44;
-constexpr int kMenuSectionGap = 16;
-constexpr int kMenuLabelLead = 26;
-constexpr int kMenuFieldHeight = 48;
-constexpr int kMenuShowRows = kCheckSeparateG - kCheckShowG;
-constexpr int kMenuGMeterDisplayLabelY = kMenuCheckTop + kMenuShowRows * kMenuCheckStep + kMenuSectionGap;
-constexpr int kMenuGMeterDisplayTop = kMenuGMeterDisplayLabelY + kMenuLabelLead;
-constexpr int kMenuSeparateLabelY = kMenuGMeterDisplayTop + kMenuFieldHeight + kMenuSectionGap;
-constexpr int kMenuSeparateTop = kMenuSeparateLabelY + kMenuLabelLead;
-constexpr int kMenuSeparateRows = kCheckCount - kCheckSeparateG;
-constexpr int kMenuPreviewLabelY = kMenuSeparateTop + kMenuSeparateRows * kMenuCheckStep + kMenuSectionGap;
-constexpr int kMenuTileTop = kMenuPreviewLabelY + 28;
-constexpr int kMenuTileBottom = kMenuTileTop + 156;
-
-constexpr RECT MenuCloseRect() { return {kOpacityMenuWidth - 64, 14, kOpacityMenuWidth - 20, 58}; }
-
-constexpr RECT MenuSliderRect() { return {kMenuPad, 116, kMenuPad + kMenuColumnWidth, 148}; }
-
-constexpr RECT MenuCheckRect(int c) {
-    const int top = c < kCheckSeparateG ? kMenuCheckTop + kMenuCheckStep * (c - kCheckShowG)
-        : kMenuSeparateTop + kMenuCheckStep * (c - kCheckSeparateG);
-    return {kMenuRightX, top, kMenuRightX + kMenuColumnWidth, top + kMenuCheckStep};
-}
-
-constexpr RECT MenuDoneRect() {
-    return {kOpacityMenuWidth - kMenuPad - 120, kMenuFooterTop + 14, kOpacityMenuWidth - kMenuPad, kMenuFooterTop + 58};
-}
-
-RECT MenuFieldRect(int f);
-
-RECT MenuListRect(int f);
-
-RECT MenuOptionRect(int f, int i);
-
-struct Fonts {
-    HFONT menuTitle = nullptr;
-    HFONT menuLabel = nullptr;
-    HFONT menuValue = nullptr;
-    HFONT menuSmall = nullptr;
-    HFONT menuHint = nullptr;
-
-    void Create();
-    void Destroy();
-};
-
-GForceReading DemoGForceReading();
 PedalInput DemoPedalInput();
 
 struct MenuAction {
@@ -107,10 +49,59 @@ private:
     HDC dc = nullptr;
 };
 
+enum class MenuField { Theme, Language, SpeedUnits, AccelerationUnits, GMeterDisplay };
+
+enum class MenuCheck { ShowG, SeparateG };
+
+enum class MenuTargetKind { None, Close, Done, Slider, List, Field, Check, Option };
+
+struct MenuTarget {
+    MenuTargetKind kind = MenuTargetKind::None;
+    MenuField field = MenuField::Theme;
+    MenuCheck check = MenuCheck::ShowG;
+    int option = 0;
+    int transparency = 0;
+
+    static constexpr MenuTarget None() { return MenuTarget{}; }
+    static constexpr MenuTarget Close() { return MenuTarget{MenuTargetKind::Close}; }
+    static constexpr MenuTarget Done() { return MenuTarget{MenuTargetKind::Done}; }
+    static constexpr MenuTarget Slider(int transparency) {
+        MenuTarget target;
+        target.kind = MenuTargetKind::Slider;
+        target.transparency = transparency;
+        return target;
+    }
+    static constexpr MenuTarget List(MenuField field) {
+        MenuTarget target;
+        target.kind = MenuTargetKind::List;
+        target.field = field;
+        return target;
+    }
+    static constexpr MenuTarget Field(MenuField field) {
+        MenuTarget target;
+        target.kind = MenuTargetKind::Field;
+        target.field = field;
+        return target;
+    }
+    static constexpr MenuTarget Check(MenuCheck check) {
+        MenuTarget target;
+        target.kind = MenuTargetKind::Check;
+        target.check = check;
+        return target;
+    }
+    static constexpr MenuTarget Option(MenuField field, int option) {
+        MenuTarget target;
+        target.kind = MenuTargetKind::Option;
+        target.field = field;
+        target.option = option;
+        return target;
+    }
+};
+
 class SettingsMenu {
 public:
     explicit SettingsMenu(HINSTANCE module = nullptr);
-    ~SettingsMenu() { fonts.Destroy(); }
+    ~SettingsMenu();
     SettingsMenu(const SettingsMenu&) = delete;
     SettingsMenu& operator=(const SettingsMenu&) = delete;
     SettingsMenu(SettingsMenu&&) = delete;
@@ -121,23 +112,23 @@ public:
     bool InCaptionRegion(int x, int y) const;
     bool Tracking() const { return tracking; }
     void SetTracking(bool value) { tracking = value; }
-    MenuAction OnMouseMove(SettingsState& settings, int x, int y);
-    MenuAction OnMouseLeave(SettingsState& settings);
-    MenuAction OnLButtonDown(SettingsState& settings, int x, int y);
-    MenuAction OnLButtonUp(SettingsState& settings);
-    MenuAction OnCaptureChanged(SettingsState& settings);
-    MenuAction OnKeyDown(SettingsState& settings, int virtualKey);
+    MenuTarget TargetAt(const SettingsState& settings, int x, int y) const;
+    MenuAction OnPointerMove(SettingsState& settings, MenuTarget target);
+    MenuAction OnPointerLeave(SettingsState& settings);
+    MenuAction OnPointerDown(SettingsState& settings, MenuTarget target);
+    MenuAction OnPointerUp(SettingsState& settings);
+    MenuAction OnCaptureLost(SettingsState& settings);
+    MenuAction OnCancel(SettingsState& settings);
     MenuAction OnDeactivate(SettingsState& settings);
 
 private:
-    static int TransparencyAt(int x);
-    static OverlayEffect Choose(SettingsState& settings, int field, int option);
+    struct Fonts;
 
     Canvas canvas;
     MainPanelCompositor previewCompositor;
-    Fonts fonts;
-    int openField;
-    int hotTarget;
+    std::unique_ptr<Fonts> fonts;
+    std::optional<MenuField> openField;
+    MenuTarget hotTarget;
     bool sliding = false;
     bool tracking = false;
 };
