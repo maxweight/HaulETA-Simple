@@ -147,7 +147,7 @@ int wmain(int argc, const wchar_t* const* argv) {
     const bool previewOk = SavePng(argv[1], kPreviewW, kPreviewH, preview);
 
     SettingsMenu menu(module);
-    const MenuView view = menu.Render(menuState, snapshot, DemoGForceReading());
+    const MenuView view = menu.Render(menuState, snapshot, GForceReading{});
     bool settingsOk = false;
     if (view.Valid()) {
         std::vector<uint32_t> settings(static_cast<size_t>(view.Width()) * view.Height());

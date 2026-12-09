@@ -42,3 +42,11 @@ _Avoid_: g-meter area, right panel, dial column
 The detached overlay that carries the G-meter when the G-meter is separated from the `Main panel`.
 _Avoid_: widget, popup, side panel
 
+**Settings menu**:
+The window opened with Ctrl+F12 where the player sets transparency, language, units and the G-meter controls.
+_Avoid_: options dialog, preferences, config window
+
+**Menu field**:
+One setting inside the `Settings menu`, carrying a label, a set of options and the currently selected one.
+_Avoid_: dropdown, combo box, selector
+
