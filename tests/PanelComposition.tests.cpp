@@ -1490,10 +1490,10 @@ TEST_CASE("overlay controller defaults the overlays relative to the game viewpor
 
     CHECK(narrow.place);
     CHECK(wide.place);
-    CHECK(narrow.main.windowWidth == narrow.main.width + 2 * narrow.main.margin);
-    CHECK(narrow.main.windowHeight == narrow.main.height + 2 * narrow.main.margin);
-    CHECK(narrow.card.windowWidth == narrow.card.width + 2 * narrow.card.margin);
-    CHECK(narrow.card.windowHeight == narrow.card.height + 2 * narrow.card.margin);
+    CHECK(narrow.main.WindowWidth() == narrow.main.width + 2 * narrow.main.margin);
+    CHECK(narrow.main.WindowHeight() == narrow.main.height + 2 * narrow.main.margin);
+    CHECK(narrow.card.WindowWidth() == narrow.card.width + 2 * narrow.card.margin);
+    CHECK(narrow.card.WindowHeight() == narrow.card.height + 2 * narrow.card.margin);
     CHECK(narrow.card.height == narrow.main.height);
     CHECK(narrow.card.width < narrow.main.width);
 

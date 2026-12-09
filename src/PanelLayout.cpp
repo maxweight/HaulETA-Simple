@@ -18,8 +18,7 @@ int GMeterColumnWidthFor(GMeterDisplayMode mode) {
 }
 
 constexpr PanelSize PanelSizeFor(int width) {
-    return PanelSize{width, kPanelHeight, kWindowMargin, width + 2 * kWindowMargin,
-        kPanelHeight + 2 * kWindowMargin};
+    return PanelSize{width, kPanelHeight, kWindowMargin};
 }
 
 bool GMeterCarried(const PanelLayoutChoice& choice) {

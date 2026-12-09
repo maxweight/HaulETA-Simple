@@ -202,7 +202,7 @@ Rgb LightCardPixel(int x, int y) {
 
 double WindowEdgeFade(const Surface& s, int wx, int wy, double fade) {
     return std::clamp(std::min({static_cast<double>(wx), static_cast<double>(wy),
-        static_cast<double>(s.size.windowWidth) - 1.0 - wx, static_cast<double>(s.size.windowHeight) - 1.0 - wy})
+        static_cast<double>(s.size.WindowWidth()) - 1.0 - wx, static_cast<double>(s.size.WindowHeight()) - 1.0 - wy})
         / fade, 0.0, 1.0);
 }
 
@@ -235,7 +235,7 @@ bool BuildPanelSurface(Surface& s, const PanelSize& size) {
     const int height = size.height;
     const int margin = size.margin;
     s.panel.assign(static_cast<size_t>(width) * height, 0);
-    s.frame.Create(size.windowWidth, size.windowHeight);
+    s.frame.Create(size.WindowWidth(), size.WindowHeight());
 
     s.mask.assign(static_cast<size_t>(width) * height, 0);
     for (int y = 0; y < height; ++y)
@@ -249,13 +249,13 @@ bool BuildPanelSurface(Surface& s, const PanelSize& size) {
             margin + static_cast<double>(width), margin + static_cast<double>(height) + yOffset, kPanelRadius);
         return opacity * std::exp(-std::max(d, 0.0) / spread);
     };
-    s.shadow.assign(static_cast<size_t>(s.size.windowWidth) * s.size.windowHeight, 0.0f);
-    for (int wy = 0; wy < s.size.windowHeight; ++wy)
-        for (int wx = 0; wx < s.size.windowWidth; ++wx) {
+    s.shadow.assign(static_cast<size_t>(s.size.WindowWidth()) * s.size.WindowHeight(), 0.0f);
+    for (int wy = 0; wy < s.size.WindowHeight(); ++wy)
+        for (int wx = 0; wx < s.size.WindowWidth(); ++wx) {
             const double farAlpha = shadowLayer(wx, wy, kShadowFarOffset, kShadowFarAlpha, kShadowFarSpread);
             const double nearAlpha = shadowLayer(wx, wy, kShadowNearOffset, kShadowNearAlpha, kShadowNearSpread);
             const double combined = 1.0 - (1.0 - farAlpha) * (1.0 - nearAlpha);
-            s.shadow[static_cast<size_t>(wy) * s.size.windowWidth + wx] =
+            s.shadow[static_cast<size_t>(wy) * s.size.WindowWidth() + wx] =
                 static_cast<float>(combined * WindowEdgeFade(s, wx, wy, kShadowEdgeFade));
         }
     return true;
@@ -666,13 +666,13 @@ void FinishPanelSurface(Surface& s, const PanelPaint& paint) {
 void ComposePanelFrame(Surface& s, const PanelPaint& paint) {
     if (!s.frame.Pixels()) return;
     const int margin = s.size.margin;
-    for (int wy = 0; wy < s.size.windowHeight; ++wy) {
-        uint32_t* row = s.frame.Pixels() + static_cast<size_t>(wy) * s.size.windowWidth;
+    for (int wy = 0; wy < s.size.WindowHeight(); ++wy) {
+        uint32_t* row = s.frame.Pixels() + static_cast<size_t>(wy) * s.size.WindowWidth();
         const int py = wy - margin;
-        for (int wx = 0; wx < s.size.windowWidth; ++wx) {
+        for (int wx = 0; wx < s.size.WindowWidth(); ++wx) {
             uint32_t a = 0, r = 0, g = 0, b = 0;
             if (paint.palette.light)
-                a = static_cast<uint32_t>(std::lround(s.shadow[static_cast<size_t>(wy) * s.size.windowWidth + wx] * 255.0));
+                a = static_cast<uint32_t>(std::lround(s.shadow[static_cast<size_t>(wy) * s.size.WindowWidth() + wx] * 255.0));
             const int px = wx - margin;
             if (px >= 0 && py >= 0 && px < s.size.width && py < s.size.height) {
                 const uint32_t p = s.panel[static_cast<size_t>(py) * s.size.width + px];
