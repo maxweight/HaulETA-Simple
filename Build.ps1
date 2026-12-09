@@ -1,7 +1,7 @@
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'Enter-DevShell.ps1')
 
-foreach ($asset in 'carbon_788x104.bmp', 'diffuser_816x132.bmp', 'metal_62x62.bmp') {
+foreach ($asset in 'carbon_788x104.bmp', 'metal_62x62.bmp') {
     if (-not (Test-Path -LiteralPath (Join-Path $HaulETARoot "assets\$asset"))) { throw "Missing assets\$asset - run Prepare-Textures.ps1 first." }
 }
 
