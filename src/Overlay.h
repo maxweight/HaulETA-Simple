@@ -34,17 +34,6 @@ struct GForceReading {
     }
 };
 
-struct GlowLevels {
-    double white = 0.0;
-    double blue = 0.0;
-    double left = 0.0;
-    double right = 0.0;
-    bool operator==(const GlowLevels& other) const {
-        return white == other.white && blue == other.blue && left == other.left && right == other.right;
-    }
-    bool Active() const { return white > 0.0 || blue > 0.0 || left > 0.0 || right > 0.0; }
-};
-
 constexpr int kSpeedColumnWidth = 72;
 constexpr int kGMeterColumnWidth = 116;
 constexpr int kPanelWidth = kSpeedColumnWidth + kGMeterColumnWidth;
@@ -73,7 +62,6 @@ struct MainPanelRequest {
     std::optional<float> speedLimitMps;
     GForceReading gForce;
     PedalInput pedals;
-    GlowLevels glow;
 
     PanelSize MainSize() const;
     PanelSize CardSize() const;
@@ -102,7 +90,6 @@ struct OverlayActions {
     bool persistPositions = false;
     bool retitle = false;
     bool raiseMenu = false;
-    TimerCommand glowTimer = TimerCommand::Unchanged;
     TimerCommand gMeterTimer = TimerCommand::Unchanged;
     std::optional<MainPanelRequest> render;
 };
@@ -132,8 +119,6 @@ public:
         const GameViewport& viewport, bool onFoot, long long nowMs);
     OverlayActions Shutdown();
     OverlayActions StepGMeter(const TelemetrySnapshot& snapshot, const SettingsState& settings, long long nowMs);
-    OverlayActions WakeGlow(const TelemetrySnapshot& snapshot, long long nowMs);
-    OverlayActions StepGlow(const TelemetrySnapshot& snapshot, const SettingsState& settings, long long nowMs);
     OverlayActions ApplyMenuEffect(OverlayEffect effect, const TelemetrySnapshot& snapshot,
         const SettingsState& settings, const GameViewport& viewport, bool onFoot, long long nowMs);
     GForceReading CurrentGForce() const;
@@ -156,9 +141,6 @@ private:
     long long refreshMs = 0;
     bool refreshed = false;
     long long meterMs = 0;
-    long long glowMs = 0;
-    bool glowRunning = false;
-    bool glowStartPending = false;
     bool gMeterTimerArmed = false;
     bool gMeterStartPending = false;
     bool meterAvailable = false;
@@ -167,7 +149,6 @@ private:
     double meterPeakWallSeconds = 0.0;
     double meterWallSeconds = 0.0;
     std::vector<Vec2> meterTrail;
-    GlowLevels glow;
 };
 
 class GameLogWatcher {

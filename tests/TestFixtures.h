@@ -350,7 +350,6 @@ void DriveFrame(const FakeScsApi& fake, const MotionStep& step) {
 
 constexpr int BarRunFloor = 16;
 constexpr int RimClearance = 4;
-constexpr int AmberOverBlue = 20;
 constexpr int InkChannelSeparation = 25;
 constexpr int DominantChannelFloor = 150;
 constexpr int PlateHighlightFloor = 400;
@@ -523,32 +522,6 @@ int MaxBlueOverRed(const SurfaceFrame& frame, const PanelRegion& region) {
         for (int x = region.left; x < region.right; ++x)
             widest = std::max(widest, BlueOf(PanelPixel(frame, x, y)) - RedOf(PanelPixel(frame, x, y)));
     return widest;
-}
-
-bool MarginPixel(const SurfaceFrame& frame, int x, int y) {
-    return x < kWindowMargin || y < kWindowMargin ||
-        x >= kWindowMargin + frame.PanelWidth() || y >= kWindowMargin + frame.PanelHeight();
-}
-
-struct MarginMeasure {
-    int visible;
-    int tinted;
-    long long alpha;
-};
-
-MarginMeasure MeasureMargin(const SurfaceFrame& frame, int fromX, int toX) {
-    MarginMeasure measure{0, 0, 0};
-    for (int y = 0; y < frame.WindowHeight(); ++y) {
-        for (int x = fromX; x < toX; ++x) {
-            if (!MarginPixel(frame, x, y)) continue;
-            const uint32_t p = WindowPixel(frame, x, y);
-            measure.alpha += AlphaOf(p);
-            if (AlphaOf(p) == 0) continue;
-            ++measure.visible;
-            if (RedOf(p) > BlueOf(p) + AmberOverBlue) ++measure.tinted;
-        }
-    }
-    return measure;
 }
 
 int ChangedPixels(const PixelSnapshot& before, const SurfaceFrame& after, const PanelRegion& region) {
@@ -951,17 +924,6 @@ Texture UniformTexture(Rgb color) {
     texture.width = 4;
     texture.height = 4;
     texture.pixels.assign(16, Pack(color));
-    return texture;
-}
-
-Texture SplitTexture(int width, int height, Rgb leftHalf, Rgb rightHalf) {
-    Texture texture;
-    texture.width = width;
-    texture.height = height;
-    texture.pixels.resize(static_cast<size_t>(width) * height);
-    for (int y = 0; y < height; ++y)
-        for (int x = 0; x < width; ++x)
-            texture.pixels[PixelIndex(x, y, width)] = Pack(x < width / 2 ? leftHalf : rightHalf);
     return texture;
 }
 

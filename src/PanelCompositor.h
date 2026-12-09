@@ -68,7 +68,6 @@ struct PanelFrames {
 struct PanelTextures {
     Texture carbon;
     Texture metal;
-    Texture diffuser;
 };
 
 class MainPanelCompositor {

@@ -15,15 +15,6 @@ constexpr double kGMaxSmoothingStepSeconds = 0.5;
 constexpr double kTwoPi = 6.283185307179586;
 constexpr double kGForceToStandardGravity = 1.0 / kGravity;
 
-constexpr double kParkingGlow = 0.32;
-constexpr double kLowBeamGlow = 0.78;
-constexpr double kHighBeamGlow = 0.90;
-constexpr double kLightRiseSeconds = 0.18;
-constexpr double kLightFallSeconds = 0.35;
-constexpr double kBlinkerRiseSeconds = 0.06;
-constexpr double kBlinkerFallSeconds = 0.22;
-constexpr double kGlowMaxStepSeconds = 0.10;
-
 constexpr long long kOverlayRefreshMs = 250;
 
 constexpr int kCompactGMeterColumnWidth = 128;
@@ -50,21 +41,6 @@ constexpr PanelSize CardSizeFor(GMeterDisplayMode mode) {
 
 int ClampPanelAxis(int position, int origin, int extent, int size) {
     return std::clamp(position, origin, std::max(origin, origin + extent - size));
-}
-
-GlowLevels GlowTargets(const TelemetrySnapshot& snapshot) {
-    GlowLevels targets;
-    if (snapshot.highBeam) targets.blue = kHighBeamGlow;
-    else if (snapshot.lowBeam) targets.white = kLowBeamGlow;
-    else if (snapshot.parkingLights) targets.white = kParkingGlow;
-    targets.left = snapshot.leftBlinker ? 1.0 : 0.0;
-    targets.right = snapshot.rightBlinker ? 1.0 : 0.0;
-    return targets;
-}
-
-void StepGlowLevel(double& level, double target, double riseSeconds, double fallSeconds, double dt) {
-    if (level < target) level = std::min(target, level + dt / riseSeconds);
-    else if (level > target) level = std::max(target, level - dt / fallSeconds);
 }
 
 double OneEuroBlend(double cutoffHz, double stepSeconds) {
@@ -222,7 +198,7 @@ bool OverlayController::Throttled(long long nowMs, bool force) const {
 
 OverlayActions OverlayController::Refresh(const TelemetrySnapshot& snapshot, const SettingsState& settings,
     const GameViewport& viewport, bool onFoot, long long nowMs, bool force) {
-    OverlayActions actions = WakeGlow(snapshot, nowMs);
+    OverlayActions actions;
     if (Throttled(nowMs, force)) return actions;
     refreshMs = nowMs;
     refreshed = true;
@@ -269,7 +245,6 @@ OverlayActions OverlayController::Shutdown() {
     OverlayActions actions;
     actions.persistPositions = dragMode;
     actions.gMeterTimer = SyncGMeterTimer(false);
-    if (glowRunning) actions.glowTimer = TimerCommand::Stop;
     ResetAll();
     return actions;
 }
@@ -320,45 +295,10 @@ OverlayActions OverlayController::StepGMeter(const TelemetrySnapshot& snapshot, 
     return actions;
 }
 
-OverlayActions OverlayController::WakeGlow(const TelemetrySnapshot& snapshot, long long nowMs) {
-    OverlayActions actions;
-    if (glowRunning) {
-        if (glowStartPending) actions.glowTimer = TimerCommand::Start;
-        return actions;
-    }
-    if (glow == GlowTargets(snapshot)) return actions;
-    glowRunning = true;
-    glowStartPending = true;
-    glowMs = nowMs;
-    actions.glowTimer = TimerCommand::Start;
-    return actions;
-}
-
-OverlayActions OverlayController::StepGlow(const TelemetrySnapshot& snapshot, const SettingsState& settings,
-    long long nowMs) {
-    OverlayActions actions;
-    if (!glowRunning) return actions;
-    glowStartPending = false;
-    const double dt = std::clamp(static_cast<double>(nowMs - glowMs) / 1000.0, 0.0, kGlowMaxStepSeconds);
-    glowMs = nowMs;
-    const GlowLevels target = GlowTargets(snapshot);
-    StepGlowLevel(glow.white, target.white, kLightRiseSeconds, kLightFallSeconds, dt);
-    StepGlowLevel(glow.blue, target.blue, kLightRiseSeconds, kLightFallSeconds, dt);
-    StepGlowLevel(glow.left, target.left, kBlinkerRiseSeconds, kBlinkerFallSeconds, dt);
-    StepGlowLevel(glow.right, target.right, kBlinkerRiseSeconds, kBlinkerFallSeconds, dt);
-    if (glow == target) {
-        glowRunning = false;
-        actions.glowTimer = TimerCommand::Stop;
-    }
-    if (Live()) actions.render = BuildRequest(snapshot, settings);
-    return actions;
-}
-
 MainPanelRequest OverlayController::BuildRequest(const TelemetrySnapshot& snapshot, const SettingsState& settings) const {
     MainPanelRequest request = BaseMainPanelRequest(snapshot, settings);
     request.dragMode = dragMode;
     request.gForce = ReadMeter();
-    request.glow = glow;
     return request;
 }
 
@@ -368,16 +308,12 @@ GForceReading OverlayController::CurrentGForce() const {
 
 void OverlayController::ResetAll() {
     ClearMeter();
-    glow = GlowLevels{};
     dragMode = false;
     overlayVisible = false;
     refreshMs = 0;
     refreshed = false;
     meterMs = 0;
     meterWallSeconds = 0.0;
-    glowMs = 0;
-    glowRunning = false;
-    glowStartPending = false;
     gMeterTimerArmed = false;
     gMeterStartPending = false;
 }

@@ -26,9 +26,6 @@ namespace {
 constexpr UINT_PTR kGMeterTimerId = 3;
 constexpr UINT kGMeterIntervalMs = 33;
 
-constexpr UINT kGlowMessage = WM_APP + 1;
-constexpr UINT_PTR kGlowTimerId = 2;
-
 constexpr UINT_PTR kTimerId = 1;
 constexpr UINT kMoveHotkeyId = 1;
 constexpr UINT kOpacityHotkeyId = 2;
@@ -84,11 +81,7 @@ void SavePositions(SettingsState& settings) {
     HostSettingsStore().Save(settings);
 }
 
-void WakeGlowAnimation() {
-    if (HWND window = g_window.load()) PostMessageW(window, kGlowMessage, 0, 0);
-}
-
-Telemetry g_telemetry(WakeGlowAnimation);
+Telemetry g_telemetry;
 
 std::unique_ptr<MainPanelCompositor> g_compositor;
 std::unique_ptr<SettingsMenu> g_menu;
@@ -276,12 +269,6 @@ void ApplyOverlayActions(HWND window, const OverlayActions& actions, const Setti
     }
     if (actions.raiseMenu && g_opacityMenu)
         SetWindowPos(g_opacityMenu, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-    if (actions.glowTimer == TimerCommand::Start) {
-        if (window && !SetTimer(window, kGlowTimerId, 16, nullptr))
-            LogWarning("HaulETA: the panel glow timer could not be armed.");
-    } else if (actions.glowTimer == TimerCommand::Stop) {
-        if (window) KillTimer(window, kGlowTimerId);
-    }
     if (actions.gMeterTimer == TimerCommand::Start) {
         if (window && !SetTimer(window, kGMeterTimerId, kGMeterIntervalMs, nullptr))
             LogWarning("HaulETA: the G-meter timer could not be armed.");
@@ -436,10 +423,6 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     case WM_NCHITTEST:
         return g_overlay.DragMode() ? HTCAPTION : HTTRANSPARENT;
     case WM_TIMER:
-        if (wParam == kGlowTimerId) {
-            ApplyOverlayActions(hwnd, g_overlay.StepGlow(g_telemetry.Read(), g_settings, SteadyMillis()), g_settings);
-            return 0;
-        }
         if (wParam == kGMeterTimerId) {
             ApplyOverlayActions(hwnd, g_overlay.StepGMeter(g_telemetry.Read(), g_settings, SteadyMillis()), g_settings);
             return 0;
@@ -449,9 +432,6 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             SetWindowPos(g_opacityMenu, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
             InvalidateRect(g_opacityMenu, nullptr, FALSE);
         }
-        return 0;
-    case kGlowMessage:
-        ApplyOverlayActions(hwnd, g_overlay.WakeGlow(g_telemetry.Read(), SteadyMillis()), g_settings);
         return 0;
     case WM_ERASEBKGND:
         return 1;
@@ -463,7 +443,6 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     }
     case WM_DESTROY:
         KillTimer(hwnd, kTimerId);
-        KillTimer(hwnd, kGlowTimerId);
         KillTimer(hwnd, kGMeterTimerId);
         UnregisterHotKey(hwnd, kMoveHotkeyId);
         UnregisterHotKey(hwnd, kOpacityHotkeyId);
