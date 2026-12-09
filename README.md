@@ -113,35 +113,21 @@ The panels render as layered Windows windows with GDI into 32-bit bitmaps (anti-
 
 ## Building from source
 
-Requirements: **Visual Studio** with the *Desktop development with C++* workload. CMake and Ninja ship inside that installation and are resolved from it, so neither needs a separate install. The SCS Telemetry SDK headers are included in `thirdparty\scs_sdk_include\`.
-
-Four PowerShell scripts are the entry points. Each one dots `Enter-DevShell.ps1`, which locates the Visual Studio installation with `vswhere.exe`, imports the `Microsoft.VisualStudio.DevShell` module, enters the x64 developer shell with `-SkipAutomaticLocation` so the caller's working directory survives, and exports the `cmake.exe`, `ctest.exe`, and `ninja.exe` paths it found, together with the repository root, the binary directory, and the configure, build, and process helpers the entry points share. The project scripts invoke no `cmd.exe`, and the `cmd.exe` invocation the removed build driver performed is gone. A command shell remains at two points outside the project scripts: the DevShell module itself runs `VsDevCmd.bat` through `cmd.exe`, and CMake's Ninja generator wraps each custom command in `cmd.exe /C`.
+Requirements: **Visual Studio** with the *Desktop development with C++* workload (CMake and Ninja are included and resolved automatically). The SCS Telemetry SDK headers are included in `thirdparty\scs_sdk_include\`.
 
 | Entry point | What it does |
-|---|---|
-| `.\Build.ps1` | Configures preset `default` and builds target `HaulETA`, the plugin DLL. |
-| `.\Test.ps1` | Verifies the vendored doctest header digest, runs the gate harness, builds target `HaulETA.Tests`, and runs the suite through CTest. |
-| `.\Render-Docs.ps1` | Builds target `Render-Docs` and regenerates `docs\preview.png` and `docs\settings.png`. |
-| `.\Analyze.ps1` | Builds target `Analyze`, the two static analysis object libraries. |
+| --- | --- |
+| `.\Build.ps1` | Configures preset `default` and builds the plugin DLL (`build\cmake\HaulETA.dll`). |
+| `.\Test.ps1` | Verifies the vendored doctest checksum, runs source gates, and executes `build\cmake\HaulETA.tests.exe` via CTest. |
+| `.\Render-Docs.ps1` | Builds `build\cmake\Render-Docs.exe` and regenerates `docs\preview.png` and `docs\settings.png`. |
+| `.\Analyze.ps1` | Runs MSVC `/analyze` static analysis across all plugin and test translation units. |
 
 ```powershell
 .\Build.ps1
 .\Test.ps1
 ```
 
-The output is `build\cmake\HaulETA.dll`, with `build\cmake\HaulETA.lib` as the import library. The test executable is `build\cmake\HaulETA.tests.exe` and the renderer is `build\cmake\Render-Docs.exe`. Every compiler and linker output stays under `build\`, which is not tracked. The documentation step is the one writer outside that tree: `Render-Docs.ps1` rewrites the tracked files `docs\preview.png` and `docs\settings.png`.
-
-The six plugin modules under `src\` compile once for the default consumers into the `HaulETA.Modules` object library. The plugin DLL, the test executable, and the documentation renderer each link that library rather than recompiling the modules, so a `Build.ps1` followed by `Test.ps1` on an unchanged tree compiles nothing the earlier run already produced. The analysis step deliberately compiles every translation unit a second time under the analyser, the six modules included in `Analyze.Plugin`; that second compile is the cost the separation buys. The `Gate.Comments` and `Gate.CppRules` targets run `Check-Comments.ps1` and `Check-CppRules.ps1` and every compilation target depends on both, so a violating source fails before it produces an object file. The textures in `assets\` are compiled into the DLL as resources by `HaulETA.rc`. `Build.ps1` requires them to be present and points at `Prepare-Textures.ps1` when they are not.
-
-`Test.ps1` exits non-zero when CTest reports a failing case, and names the suite executable and the exit code CTest reported; the suite timeout of 120 s is a CTest test property. The doctest header is vendored in `thirdparty\doctest\` and checked against a pinned SHA-256 digest before every run. The gate harness `tests\CppRules.Tests.ps1` runs ahead of the suite, so a gate regression fails the test run.
-
-Regenerate documentation screenshots with:
-
-```powershell
-.\Render-Docs.ps1
-```
-
-Only if textures or panel dimensions change, regenerate the texture assets first:
+All compiler and linker outputs are placed under `build\cmake\`. `Build.ps1` compiles the textures in `assets\` into the DLL as resources; if textures or panel dimensions change, regenerate them first with:
 
 ```powershell
 .\Prepare-Textures.ps1
@@ -149,34 +135,26 @@ Only if textures or panel dimensions change, regenerate the texture assets first
 
 ### Static analysis
 
-Analysis is a separate, explicit step. `Build.ps1`, `Test.ps1`, and `Render-Docs.ps1` do not run the analyser, so the routine edit-compile-test cycle pays neither the path-sensitive traversal nor the analysis portion of a compile.
+Static analysis is decoupled from `Build.ps1`, `Test.ps1`, and `Render-Docs.ps1` to keep local iteration fast. Run it explicitly before submitting changes:
 
 ```powershell
 .\Analyze.ps1
 ```
 
-`Analyze.ps1` builds the `Analyze` aggregate target, which pulls in two object libraries. `Analyze.Plugin` analyses every non-test translation unit — `HaulETA.cpp`, the six `src\` modules, and `tools\Render-Docs.cpp` — under the stricter rule set. `Analyze.Tests` analyses the test translation units under the relaxed rule set. The plugin modules are analysed only in `Analyze.Plugin`: the relaxed rule set includes the stricter one and removes a single rule they already satisfy, so analysing them twice would add cost and no coverage.
-
-Analysis is slower than compilation and is the expensive part of a full verification cycle. Run it before handing off a change, not between every edit. A local iteration that skips it can still produce a warning-free build, because warnings-as-errors covers the compiler and not the analyser; the analyser's findings appear only when the analysis targets build.
-
 ### Strict compiler configuration
 
-Every target compiles with `/W4 /WX /permissive- /sdl /GR- /EHsc`: every compiler warning fails the build, C++17 conformance and security checks are on, and RTTI is unavailable. Windows SDK and STL headers are isolated with `/external:W0`, and the vendored directories are additionally marked with `/external:I`, so third-party header warnings neither appear in the output nor fail the build. The DLL links the static C runtime, so it needs no Visual C++ redistributable.
+Every target compiles with `/W4 /WX /permissive- /sdl /GR- /EHsc` against the static C runtime, with Windows SDK, STL, and vendored headers isolated via `/external:W0` and `/external:I`. All compiler flags, analyzer flags, rule set paths, and target dependencies are centralized in `CMakePresets.json` and enforced by `CMakeLists.txt`.
 
-The analysis targets add `/analyze /analyze:plugin EspXEngine.dll /analyze:external-` and select their rules with `/analyze:ruleset`. `rulesets\HaulETA.ruleset` covers `HaulETA.cpp`, the `src\` modules, and `tools\Render-Docs.cpp`; `rulesets\HaulETA.tests.ruleset` covers the test translation units, includes the first rule set, and relaxes one further rule for doctest test registration. Both rule sets include `NativeRecommendedRules` and `CppCoreCheckRules`.
+Static analysis adds `/analyze /analyze:plugin EspXEngine.dll /analyze:external-` using `rulesets\HaulETA.ruleset` for plugin and renderer sources (`rulesets\HaulETA.tests.ruleset` for unit tests). Both rule sets include `NativeRecommendedRules` and `CppCoreCheckRules`.
 
-`CMakePresets.json` is the single home of the flag, rule-set, include, and library data: the shared compiler flag list, the analyser flags, both rule set paths, the external include lists, and the per-target include and library lists. `CMakeLists.txt` holds the target graph, the analysis target definitions, and the gate wiring, and it refuses to configure when any of those preset variables is undefined, naming the preset as the way to configure. A plain `cmake` configure without the presets therefore fails immediately instead of building with missing flags. `Enter-DevShell.ps1` supplies the toolchain those presets run against and the helpers the entry points share. Changing a flag or a rule set path is therefore a change to the preset.
+Thirteen Core Check rules are excluded because their suggested fixes are structurally unavailable here:
 
-Thirteen Core Check rules are excluded, each because its suggested fix is structurally unavailable here rather than because the diagnostic is tolerated:
+| Excluded rules | Category | Reason |
+| --- | --- | --- |
+| `C26429`, `C26430`, `C26446`, `C26459`, `C26472`, `C26481`, `C26482`, `C26485`, `C26490`, `C26491` | GSL idioms | Guidelines Support Library is not vendored; Win32/SCS boundaries establish these contracts and banned casts are enforced lexically. |
+| `C26440`, `C26447`, `C26455` | `noexcept` adoption | Conflicts between functions that could be `noexcept` and existing `noexcept` functions calling throwing STL allocations. |
 
-| Rules | Family | Reason for exclusion |
-|---|---|---|
-| `C26429`, `C26430`, `C26446`, `C26459`, `C26472`, `C26481`, `C26482`, `C26485`, `C26490`, `C26491` | GSL idioms: non-null contracts, span and bounds access, narrow casts, pointer casts | The suggested replacements come from the Guidelines Support Library, which is not vendored; the Win32 and SCS boundaries establish these contracts and the banned casts are enforced lexically instead. |
-| `C26440`, `C26447`, `C26455` | `noexcept` adoption | The analyzer reports both functions that could be `noexcept` and existing `noexcept` functions whose STL allocations are considered throwing; resolving the pair needs a separate exception-safety design. |
-
-The tests rule set additionally excludes `C26426` (global initializer): doctest's `TEST_CASE` macro registers a global object per test, and the analyzer attributes the third-party expansion to the invoking test file. `Analyze.Plugin`, which covers the plugin and the documentation renderer, keeps that rule enabled.
-
-Native buffer-overrun and null-pointer checks (`C6001`, `C6385`, `C6386`) remain enabled through `NativeRecommendedRules`.
+The test rule set additionally excludes `C26426` (global initializer) due to doctest's `TEST_CASE` macro expansion. Native buffer-overrun and null-pointer checks (`C6001`, `C6385`, `C6386`) remain enabled.
 
 ### Restricted C++ source rules
 
@@ -185,29 +163,29 @@ Native buffer-overrun and null-pointer checks (`C6001`, `C6385`, `C6386`) remain
 ### Repository layout
 
 | Path | Content |
-|---|---|
+| --- | --- |
 | `HaulETA.cpp` | SCS telemetry entry points and Win32 overlay host |
 | `src\` | Plugin modules |
 | `HaulETA.rc` | Texture resources |
-| `CMakeLists.txt` | Target graph, analysis targets, gate wiring, and the refusal to configure without the preset variables |
-| `CMakePresets.json` | Configure, build, and test presets: binary directory, shared compiler flag list, analyser flags, rule set paths, include and library lists |
-| `Enter-DevShell.ps1` | Visual Studio discovery, DevShell entry, CMake, CTest, and Ninja resolution, and the process and build helpers used by all four entry points |
+| `CMakeLists.txt` | CMake targets, analysis targets, and source gate dependencies |
+| `CMakePresets.json` | Configure, build, and test presets with centralized compiler and analyzer flags |
+| `Enter-DevShell.ps1` | Visual Studio DevShell initialization and shared build helpers |
 | `Build.ps1` | Builds the plugin DLL |
-| `Test.ps1` | Builds and runs the doctest suite through CTest |
-| `Render-Docs.ps1` | Builds the renderer and regenerates the documentation screenshots |
-| `Analyze.ps1` | Builds the two static analysis object libraries |
-| `Check-Comments.ps1` | Comment gate for project `.cpp`, `.h`, `.rc` and `.ps1` files |
+| `Test.ps1` | Builds and runs the doctest suite via CTest |
+| `Render-Docs.ps1` | Builds the renderer and regenerates documentation screenshots |
+| `Analyze.ps1` | Runs static analysis across plugin and test targets |
+| `Check-Comments.ps1` | Comment gate for project `.cpp`, `.h`, `.rc`, and `.ps1` files |
 | `Check-CppRules.ps1` | Lexical C++ rule gate and macro whitelist |
-| `Scan-CppSource.ps1` | Shared comment and literal scanner, path and file enumeration helpers |
-| `Prepare-Textures.ps1` | Regenerates the texture bitmaps from `textures_src\` |
-| `tests\` | Doctest suite split by plugin module, its shared fixtures header, and the `CppRules.Tests.ps1` gate harness |
+| `Scan-CppSource.ps1` | Shared comment and literal scanner helpers |
+| `Prepare-Textures.ps1` | Regenerates texture bitmaps from `textures_src\` |
+| `tests\` | Doctest suite split by plugin module, shared test fixtures, and `CppRules.Tests.ps1` |
 | `tools\` | Off-screen screenshot renderer (`Render-Docs.cpp`) |
-| `bin\` | The built plugin DLL distributed with the repository |
+| `bin\` | Built plugin DLL distributed with the repository |
 | `assets\` | Pre-sized texture bitmaps |
 | `textures_src\` | Source texture maps |
-| `thirdparty\` | Vendored dependencies: SCS Telemetry SDK headers and doctest |
+| `thirdparty\` | Vendored dependencies (SCS Telemetry SDK headers and doctest) |
 | `rulesets\` | MSVC static analysis rule sets |
-| `docs\` | Documentation images, architecture decision records (`adr\`), and agent notes (`agents\`) |
+| `docs\` | Documentation images, ADRs (`adr\`), and agent notes (`agents\`) |
 
 ## Credits & licenses
 
