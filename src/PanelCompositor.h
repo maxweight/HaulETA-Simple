@@ -39,6 +39,7 @@ public:
     int PanelHeight() const { return frameSize.height; }
     int WindowWidth() const { return frameSize.windowWidth; }
     int WindowHeight() const { return frameSize.windowHeight; }
+    int Margin() const { return frameSize.margin; }
     HDC Dc() const { return source; }
     bool Active() const { return shown; }
     bool Updated() const { return changed; }
