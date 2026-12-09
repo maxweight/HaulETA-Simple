@@ -42,3 +42,6 @@ _Avoid_: g-meter area, right panel, dial column
 The detached overlay that carries the G-meter when the G-meter is separated from the `Main panel`.
 _Avoid_: widget, popup, side panel
 
+**Panel layer**:
+One of the four visual layers a panel is composited from: `background` (the theme weave or micro-dot backdrop), `base` (the speed limit sign, G-meter dial, and unit labels), `dynamic` (the needle, trail, readings, and pedal cursors), and `surface` (the panel mask, shadow, and rim).
+_Avoid_: paint pass, cache tier, dirty set
