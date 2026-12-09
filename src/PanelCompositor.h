@@ -52,11 +52,12 @@ private:
 };
 
 struct PanelFrames {
+    PanelGeometry geometry;
     SurfaceFrame main;
     SurfaceFrame gCard;
 
     int PanelWidth() const {
-        return gCard.Active() ? main.PanelWidth() + kCardGap + gCard.PanelWidth() : main.PanelWidth();
+        return gCard.Active() ? main.PanelWidth() + geometry.cardGap + gCard.PanelWidth() : main.PanelWidth();
     }
 
     int PanelHeight() const { return main.PanelHeight(); }
