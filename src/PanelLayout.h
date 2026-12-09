@@ -8,6 +8,9 @@ struct PanelSize {
     int margin = 0;
     int WindowWidth() const { return width + 2 * margin; }
     int WindowHeight() const { return height + 2 * margin; }
+    bool operator==(const PanelSize& other) const {
+        return width == other.width && height == other.height && margin == other.margin;
+    }
 };
 
 struct PanelLayoutChoice {
