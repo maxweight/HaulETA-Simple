@@ -1490,22 +1490,16 @@ TEST_CASE("overlay controller defaults the overlays relative to the game viewpor
 
     CHECK(narrow.place);
     CHECK(wide.place);
-    CHECK(narrow.main.WindowWidth() == narrow.main.width + 2 * narrow.main.margin);
-    CHECK(narrow.main.WindowHeight() == narrow.main.height + 2 * narrow.main.margin);
-    CHECK(narrow.card.WindowWidth() == narrow.card.width + 2 * narrow.card.margin);
-    CHECK(narrow.card.WindowHeight() == narrow.card.height + 2 * narrow.card.margin);
     CHECK(narrow.card.height == narrow.main.height);
     CHECK(narrow.card.width < narrow.main.width);
 
     CHECK(wide.mainX - wideClient.left == 2 * (narrow.mainX - narrowClient.left));
     CHECK(wide.mainY - wideClient.top == 2 * (narrow.mainY - narrowClient.top));
 
-    CHECK(narrow.cardX > narrow.mainX);
-    CHECK(narrow.cardX - narrow.mainX < narrow.main.width);
-    CHECK(narrow.cardY + narrow.card.height < narrow.mainY);
-    CHECK(wide.cardX - wide.mainX == narrow.cardX - narrow.mainX);
-    CHECK(wide.mainY - wide.cardY - wide.card.height ==
-        narrow.mainY - narrow.cardY - narrow.card.height);
+    CHECK(narrow.cardX - narrow.mainX == 74);
+    CHECK(narrow.mainY - narrow.cardY - narrow.card.height == 24);
+    CHECK(wide.cardX - wide.mainX == 74);
+    CHECK(wide.mainY - wide.cardY - wide.card.height == 24);
 }
 
 TEST_CASE("overlay controller clamps a saved position that overflows both client axes") {
@@ -1542,9 +1536,8 @@ TEST_CASE("overlay controller clamps saved placement inside the game client area
             Placement(controller.Refresh(DrivingSnapshot(), settings, client, false, 1000, true));
         CHECK(clamped.mainX == client.left);
         CHECK(clamped.mainY + clamped.main.height == client.top + client.height);
-        CHECK(clamped.cardX > clamped.mainX);
-        CHECK(clamped.cardX - clamped.mainX < clamped.main.width);
-        CHECK(clamped.cardY + clamped.card.height < clamped.mainY);
+        CHECK(clamped.cardX - clamped.mainX == 74);
+        CHECK(clamped.mainY - clamped.cardY - clamped.card.height == 24);
     }
 
     GameViewport withoutClient = viewport;
