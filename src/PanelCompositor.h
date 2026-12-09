@@ -37,8 +37,9 @@ public:
     const uint32_t* Pixels() const { return pixelData; }
     int PanelWidth() const { return frameSize.width; }
     int PanelHeight() const { return frameSize.height; }
-    int WindowWidth() const { return frameSize.windowWidth; }
-    int WindowHeight() const { return frameSize.windowHeight; }
+    int WindowWidth() const { return frameSize.WindowWidth(); }
+    int WindowHeight() const { return frameSize.WindowHeight(); }
+    int Margin() const { return frameSize.margin; }
     HDC Dc() const { return source; }
     bool Active() const { return shown; }
     bool Updated() const { return changed; }
@@ -52,11 +53,12 @@ private:
 };
 
 struct PanelFrames {
+    PanelGeometry geometry;
     SurfaceFrame main;
     SurfaceFrame gCard;
 
     int PanelWidth() const {
-        return gCard.Active() ? main.PanelWidth() + kCardGap + gCard.PanelWidth() : main.PanelWidth();
+        return gCard.Active() ? main.PanelWidth() + geometry.cardGap + gCard.PanelWidth() : main.PanelWidth();
     }
 
     int PanelHeight() const { return main.PanelHeight(); }

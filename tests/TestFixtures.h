@@ -340,7 +340,7 @@ uint32_t WindowPixel(const SurfaceFrame& frame, int x, int y) {
 }
 
 uint32_t PanelPixel(const SurfaceFrame& frame, int x, int y) {
-    return WindowPixel(frame, kWindowMargin + x, kWindowMargin + y);
+    return WindowPixel(frame, frame.Margin() + x, frame.Margin() + y);
 }
 
 struct PanelRegion {
@@ -377,17 +377,19 @@ struct PixelSnapshot {
     std::vector<uint32_t> pixels;
     int width;
     int height;
+    int margin;
 
     explicit PixelSnapshot(const SurfaceFrame& frame)
         : pixels(frame.Pixels(),
             frame.Pixels() + static_cast<size_t>(frame.WindowWidth()) * frame.WindowHeight()),
           width(frame.WindowWidth()),
-          height(frame.WindowHeight()) {}
+          height(frame.WindowHeight()),
+          margin(frame.Margin()) {}
     PixelSnapshot(const PixelSnapshot&) = delete;
     PixelSnapshot& operator=(const PixelSnapshot&) = delete;
 
     uint32_t At(int x, int y) const { return pixels[PixelIndex(x, y, width)]; }
-    uint32_t PanelAt(int x, int y) const { return At(kWindowMargin + x, kWindowMargin + y); }
+    uint32_t PanelAt(int x, int y) const { return At(margin + x, margin + y); }
 };
 
 bool SamePixels(const PixelSnapshot& snapshot, const SurfaceFrame& frame) {
@@ -396,12 +398,12 @@ bool SamePixels(const PixelSnapshot& snapshot, const SurfaceFrame& frame) {
         std::equal(snapshot.pixels.begin(), snapshot.pixels.end(), frame.Pixels());
 }
 
-PanelRegion SpeedColumn(const SurfaceFrame& frame) {
-    return PanelRegion{0, 0, kSpeedColumnWidth, frame.PanelHeight()};
+PanelRegion SpeedColumn(const PanelGeometry& geometry, const SurfaceFrame& frame) {
+    return PanelRegion{0, 0, geometry.speedColumnWidth, frame.PanelHeight()};
 }
 
-PanelRegion GMeterColumn(const SurfaceFrame& frame) {
-    return PanelRegion{kSpeedColumnWidth, 0, frame.PanelWidth(), frame.PanelHeight()};
+PanelRegion GMeterColumn(const PanelGeometry& geometry, const SurfaceFrame& frame) {
+    return PanelRegion{geometry.speedColumnWidth, 0, frame.PanelWidth(), frame.PanelHeight()};
 }
 
 PanelRegion InsideRim(const SurfaceFrame& frame) {
@@ -410,17 +412,17 @@ PanelRegion InsideRim(const SurfaceFrame& frame) {
 }
 
 PanelRegion BelowPanel(const SurfaceFrame& frame) {
-    return PanelRegion{-kWindowMargin, frame.PanelHeight(), frame.PanelWidth() + kWindowMargin,
-        frame.PanelHeight() + kWindowMargin};
+    return PanelRegion{-frame.Margin(), frame.PanelHeight(), frame.PanelWidth() + frame.Margin(),
+        frame.PanelHeight() + frame.Margin()};
 }
 
-PanelRegion HeaderSearch(const SurfaceFrame& frame) {
-    return PanelRegion{kSpeedColumnWidth, RimClearance, frame.PanelWidth() - RimClearance,
+PanelRegion HeaderSearch(const PanelGeometry& geometry, const SurfaceFrame& frame) {
+    return PanelRegion{geometry.speedColumnWidth, RimClearance, frame.PanelWidth() - RimClearance,
         frame.PanelHeight() / 4};
 }
 
-PanelRegion BarSearch(const SurfaceFrame& frame) {
-    return PanelRegion{kSpeedColumnWidth + (frame.PanelWidth() - kSpeedColumnWidth) / 2, 0,
+PanelRegion BarSearch(const PanelGeometry& geometry, const SurfaceFrame& frame) {
+    return PanelRegion{geometry.speedColumnWidth + (frame.PanelWidth() - geometry.speedColumnWidth) / 2, 0,
         frame.PanelWidth(), frame.PanelHeight()};
 }
 
@@ -744,11 +746,12 @@ PanelRegion PanelInterior(const SurfaceFrame& frame) {
     return PanelRegion{inset, inset, frame.PanelWidth() - inset, frame.PanelHeight() - inset};
 }
 
-int ParityMismatch(const PixelSnapshot& combined, const SurfaceFrame& card, int inset) {
+int ParityMismatch(const PanelGeometry& geometry, const PixelSnapshot& combined, const SurfaceFrame& card,
+    int inset) {
     int mismatch = 0;
     for (int y = inset; y < card.PanelHeight() - inset; ++y)
         for (int x = inset; x < card.PanelWidth() - inset; ++x)
-            if (PanelPixel(card, x, y) != combined.PanelAt(kGCardLeft + x, y)) ++mismatch;
+            if (PanelPixel(card, x, y) != combined.PanelAt(geometry.CardColumnLeft() + x, y)) ++mismatch;
     return mismatch;
 }
 
@@ -872,20 +875,20 @@ PanelRegion RegionOf(const PixelBounds& bounds) {
     return PanelRegion{bounds.left, bounds.top, bounds.right + 1, bounds.bottom + 1};
 }
 
-PanelRegion SignFace(const SurfaceFrame& frame) {
-    return RegionOf(InkBounds(frame, SpeedColumn(frame), FaceInkPixel));
+PanelRegion SignFace(const PanelGeometry& geometry, const SurfaceFrame& frame) {
+    return RegionOf(InkBounds(frame, SpeedColumn(geometry, frame), FaceInkPixel));
 }
 
-PanelRegion PlateBrightRegion(const SurfaceFrame& frame) {
-    const PanelRegion column = GMeterColumn(frame);
+PanelRegion PlateBrightRegion(const PanelGeometry& geometry, const SurfaceFrame& frame) {
+    const PanelRegion column = GMeterColumn(geometry, frame);
     const PixelBounds lit = InkBounds(frame, column, PlateHighlight);
     if (lit.Empty()) return column;
     return RegionOf(lit);
 }
 
-PanelRegion SpeedUnitBand(const SurfaceFrame& frame) {
-    const PanelRegion face = SignFace(frame);
-    const PanelRegion below{0, face.bottom, kSpeedColumnWidth, frame.PanelHeight()};
+PanelRegion SpeedUnitBand(const PanelGeometry& geometry, const SurfaceFrame& frame) {
+    const PanelRegion face = SignFace(geometry, frame);
+    const PanelRegion below{0, face.bottom, geometry.speedColumnWidth, frame.PanelHeight()};
     return RegionOf(InkBounds(frame, below, UnitInkPixel));
 }
 
@@ -926,9 +929,9 @@ struct SignText {
     }
 };
 
-SignText MeasureSignText(const SurfaceFrame& frame) {
+SignText MeasureSignText(const PanelGeometry& geometry, const SurfaceFrame& frame) {
     SignText text;
-    const PanelRegion face = SignFace(frame);
+    const PanelRegion face = SignFace(geometry, frame);
     if (face.right <= face.left || face.bottom <= face.top) return text;
     text.centreX = face.left + (face.right - face.left) / 2;
     text.centreY = face.top + (face.bottom - face.top) / 2;

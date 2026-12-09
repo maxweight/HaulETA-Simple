@@ -11,6 +11,7 @@
 #include <utility>
 #include <vector>
 
+#include "PanelLayout.h"
 #include "Settings.h"
 #include "Telemetry.h"
 
@@ -34,21 +35,7 @@ struct GForceReading {
     }
 };
 
-constexpr int kSpeedColumnWidth = 72;
-constexpr int kGMeterColumnWidth = 116;
-constexpr int kPanelWidth = kSpeedColumnWidth + kGMeterColumnWidth;
-constexpr int kGCardLeft = kSpeedColumnWidth + 2;
 constexpr int kGTrailLength = 36;
-constexpr int kWindowMargin = 14;
-constexpr int kCardGap = 24;
-constexpr int kPanelHeight = 104;
-
-struct PanelSize {
-    int width = 0;
-    int height = 0;
-    int windowWidth = 0;
-    int windowHeight = 0;
-};
 
 struct MainPanelRequest {
     bool lightTheme = false;
@@ -62,10 +49,6 @@ struct MainPanelRequest {
     std::optional<float> speedLimitMps;
     GForceReading gForce;
     PedalInput pedals;
-
-    PanelSize MainSize() const;
-    PanelSize CardSize() const;
-    bool CardShown() const;
 };
 
 MainPanelRequest BaseMainPanelRequest(const TelemetrySnapshot& snapshot, const SettingsState& settings);

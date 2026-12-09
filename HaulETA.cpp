@@ -70,14 +70,16 @@ SettingsStore& HostSettingsStore() {
 }
 
 void SavePositions(SettingsState& settings) {
-    auto capture = [](HWND window, WindowPosition fallback) {
+    const PanelGeometry geometry = LayoutPanels(
+        PanelLayoutChoice{settings.showGMeter, settings.gMeterSeparate, settings.gMeterDisplayMode});
+    auto capture = [](HWND window, WindowPosition fallback, int margin) {
         RECT r{};
         if (!window || !GetWindowRect(window, &r)) return fallback;
-        return WindowPosition{r.left + kWindowMargin, r.top + kWindowMargin, true};
+        return WindowPosition{r.left + margin, r.top + margin, true};
     };
-    if (HWND main = g_window.load()) settings.position = capture(main, settings.position);
+    if (HWND main = g_window.load()) settings.position = capture(main, settings.position, geometry.main.margin);
     if (GMeterCardShown(settings) && g_gWindow && IsWindowVisible(g_gWindow))
-        settings.gMeterPosition = capture(g_gWindow, settings.gMeterPosition);
+        settings.gMeterPosition = capture(g_gWindow, settings.gMeterPosition, geometry.card.margin);
     HostSettingsStore().Save(settings);
 }
 
@@ -177,13 +179,13 @@ HWND FindGameWindow() {
 void PlaceWindow(HWND window, const PanelSize& size, int x, int y, bool place, bool show) {
     if (!window) return;
     if (place) {
-        const int windowX = x - kWindowMargin;
-        const int windowY = y - kWindowMargin;
+        const int windowX = x - size.margin;
+        const int windowY = y - size.margin;
         RECT current{};
         GetWindowRect(window, &current);
         if (current.left != windowX || current.top != windowY ||
-            current.right - current.left != size.windowWidth || current.bottom - current.top != size.windowHeight)
-            SetWindowPos(window, HWND_TOPMOST, windowX, windowY, size.windowWidth, size.windowHeight, SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+            current.right - current.left != size.WindowWidth() || current.bottom - current.top != size.WindowHeight())
+            SetWindowPos(window, HWND_TOPMOST, windowX, windowY, size.WindowWidth(), size.WindowHeight(), SWP_NOACTIVATE | SWP_NOOWNERZORDER);
     }
     if ((IsWindowVisible(window) != FALSE) != show) ShowWindow(window, show ? SW_SHOWNOACTIVATE : SW_HIDE);
 }
@@ -464,12 +466,10 @@ void WindowMain() {
     g_retainedMain = RetainedFrame{};
     g_retainedCard = RetainedFrame{};
 
-    MainPanelRequest panelLayout;
-    panelLayout.showGMeter = g_settings.showGMeter;
-    panelLayout.gMeterSeparate = g_settings.gMeterSeparate;
-    panelLayout.gMeterDisplayMode = g_settings.gMeterDisplayMode;
-    const PanelSize main = panelLayout.MainSize();
-    const PanelSize card = panelLayout.CardSize();
+    const PanelGeometry layout = LayoutPanels(
+        PanelLayoutChoice{g_settings.showGMeter, g_settings.gMeterSeparate, g_settings.gMeterDisplayMode});
+    const PanelSize main = layout.main;
+    const PanelSize card = layout.card;
 
     WNDCLASSEXW wc{};
     wc.cbSize = sizeof(wc);
@@ -516,13 +516,13 @@ void WindowMain() {
     if (cardClassRegistered) {
         g_gWindow = CreateWindowExW(kLayeredStyle, cardClass.lpszClassName,
             WindowTitle(TextFor(g_settings)->showGMeter).c_str(), WS_POPUP,
-            g_settings.gMeterPosition.x - kWindowMargin, g_settings.gMeterPosition.y - kWindowMargin,
-            card.windowWidth, card.windowHeight, nullptr, nullptr, g_module, nullptr);
+            g_settings.gMeterPosition.x - card.margin, g_settings.gMeterPosition.y - card.margin,
+            card.WindowWidth(), card.WindowHeight(), nullptr, nullptr, g_module, nullptr);
     }
 
     HWND window = CreateWindowExW(kLayeredStyle,
-        wc.lpszClassName, kVersionTitle, WS_POPUP, g_settings.position.x - kWindowMargin,
-        g_settings.position.y - kWindowMargin, main.windowWidth, main.windowHeight,
+        wc.lpszClassName, kVersionTitle, WS_POPUP, g_settings.position.x - main.margin,
+        g_settings.position.y - main.margin, main.WindowWidth(), main.WindowHeight(),
         nullptr, nullptr, g_module, nullptr);
     if (window) {
         g_window = window;

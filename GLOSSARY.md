@@ -30,6 +30,14 @@ _Avoid_: physics time, simulation time, render time, wall clock
 The plugin's main overlay, carrying the speed limit and, unless the G-meter is separated or hidden, the G-meter.
 _Avoid_: dashboard, HUD, widget
 
+**Speed column**:
+The left-hand part of the `Main panel`, carrying the speed limit sign and its unit.
+_Avoid_: speed area, left panel, speed widget
+
+**G-meter column**:
+The part of the `Main panel` beside the `Speed column`, carrying the G-meter; the `G-meter card` reproduces it when the G-meter is detached.
+_Avoid_: g-meter area, right panel, dial column
+
 **G-meter card**:
 The detached overlay that carries the G-meter when the G-meter is separated from the `Main panel`.
 _Avoid_: widget, popup, side panel
