@@ -13,17 +13,13 @@
 
 #include "doctest/doctest.h"
 
-#include <common/scssdk_telemetry_truck_common_channels.h>
-
 #include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <functional>
-#include <future>
 #include <optional>
 #include <string>
-#include <thread>
 #include <utility>
 #include <vector>
 
@@ -146,26 +142,6 @@ bool RegisterTelemetry(FakeScsApi& fake, Telemetry& telemetry) {
     return telemetry.Register(fake.Value());
 }
 
-constexpr scs_value_t BoolValue(bool value) {
-    scs_value_t result{};
-    result.type = SCS_VALUE_TYPE_bool;
-    result.value_bool.value = value ? 1 : 0;
-    return result;
-}
-
-struct LampChannel {
-    const char* name;
-    bool TelemetrySnapshot::*field;
-};
-
-const LampChannel kLampChannels[] = {
-    {"truck.light.lblinker", &TelemetrySnapshot::leftBlinker},
-    {"truck.light.rblinker", &TelemetrySnapshot::rightBlinker},
-    {"truck.light.parking", &TelemetrySnapshot::parkingLights},
-    {"truck.light.beam.low", &TelemetrySnapshot::lowBeam},
-    {"truck.light.beam.high", &TelemetrySnapshot::highBeam},
-};
-
 struct ChannelExpectation {
     std::string name;
     scs_value_type_t type = SCS_VALUE_TYPE_INVALID;
@@ -174,7 +150,7 @@ struct ChannelExpectation {
 };
 
 std::vector<ChannelExpectation> ExpectedChannels() {
-    std::vector<ChannelExpectation> expected = {
+    return {
         {"truck.navigation.speed.limit", SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_no_value, true},
         {"truck.local.velocity.linear", SCS_VALUE_TYPE_fvector,
             SCS_TELEMETRY_CHANNEL_FLAG_each_frame | SCS_TELEMETRY_CHANNEL_FLAG_no_value, true},
@@ -183,9 +159,6 @@ std::vector<ChannelExpectation> ExpectedChannels() {
         {"truck.effective.throttle", SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_no_value, true},
         {"truck.effective.brake", SCS_VALUE_TYPE_float, SCS_TELEMETRY_CHANNEL_FLAG_no_value, true},
     };
-    for (const LampChannel& lamp : kLampChannels)
-        expected.push_back(ChannelExpectation{lamp.name, SCS_VALUE_TYPE_bool, SCS_TELEMETRY_CHANNEL_FLAG_none, false});
-    return expected;
 }
 
 const ChannelExpectation* FindExpectedChannel(const std::vector<ChannelExpectation>& expected, const std::string& name) {
@@ -204,45 +177,6 @@ constexpr scs_event_t kSubscribedEvents[] = {
     SCS_TELEMETRY_EVENT_paused,
     SCS_TELEMETRY_EVENT_frame_start,
     SCS_TELEMETRY_EVENT_frame_end,
-};
-
-struct LampGroupExpectation {
-    std::vector<const char*> channels;
-};
-
-const std::vector<LampGroupExpectation> kLampGroups = {
-    {{"truck.light.lblinker", "truck.light.rblinker"}},
-    {{"truck.light.parking", "truck.light.beam.low", "truck.light.beam.high"}},
-};
-
-constexpr std::chrono::milliseconds kSnapshotReadBound{5000};
-
-bool ReadSnapshotWithinBound(const Telemetry& telemetry, TelemetrySnapshot& observed) {
-    std::packaged_task<TelemetrySnapshot()> read{[&telemetry] { return telemetry.Read(); }};
-    std::future<TelemetrySnapshot> pending = read.get_future();
-    std::thread worker{std::move(read)};
-    if (pending.wait_for(kSnapshotReadBound) == std::future_status::timeout) {
-        worker.detach();
-        return false;
-    }
-    observed = pending.get();
-    worker.join();
-    return true;
-}
-
-struct LampObserver {
-    int calls = 0;
-    bool readInsideCallback = false;
-    bool readTimedOut = false;
-    TelemetrySnapshot observedInsideCallback;
-    Telemetry* telemetry = nullptr;
-
-    void operator()() {
-        ++calls;
-        if (!telemetry) return;
-        readTimedOut = !ReadSnapshotWithinBound(*telemetry, observedInsideCallback);
-        readInsideCallback = true;
-    }
 };
 
 struct MotionStep {
@@ -350,7 +284,6 @@ void DriveFrame(const FakeScsApi& fake, const MotionStep& step) {
 
 constexpr int BarRunFloor = 16;
 constexpr int RimClearance = 4;
-constexpr int AmberOverBlue = 20;
 constexpr int InkChannelSeparation = 25;
 constexpr int DominantChannelFloor = 150;
 constexpr int PlateHighlightFloor = 400;
@@ -407,7 +340,7 @@ uint32_t WindowPixel(const SurfaceFrame& frame, int x, int y) {
 }
 
 uint32_t PanelPixel(const SurfaceFrame& frame, int x, int y) {
-    return WindowPixel(frame, kGlowMargin + x, kGlowMargin + y);
+    return WindowPixel(frame, kWindowMargin + x, kWindowMargin + y);
 }
 
 struct PanelRegion {
@@ -454,7 +387,7 @@ struct PixelSnapshot {
     PixelSnapshot& operator=(const PixelSnapshot&) = delete;
 
     uint32_t At(int x, int y) const { return pixels[PixelIndex(x, y, width)]; }
-    uint32_t PanelAt(int x, int y) const { return At(kGlowMargin + x, kGlowMargin + y); }
+    uint32_t PanelAt(int x, int y) const { return At(kWindowMargin + x, kWindowMargin + y); }
 };
 
 bool SamePixels(const PixelSnapshot& snapshot, const SurfaceFrame& frame) {
@@ -477,8 +410,8 @@ PanelRegion InsideRim(const SurfaceFrame& frame) {
 }
 
 PanelRegion BelowPanel(const SurfaceFrame& frame) {
-    return PanelRegion{-kGlowMargin, frame.PanelHeight(), frame.PanelWidth() + kGlowMargin,
-        frame.PanelHeight() + kGlowMargin};
+    return PanelRegion{-kWindowMargin, frame.PanelHeight(), frame.PanelWidth() + kWindowMargin,
+        frame.PanelHeight() + kWindowMargin};
 }
 
 PanelRegion HeaderSearch(const SurfaceFrame& frame) {
@@ -523,32 +456,6 @@ int MaxBlueOverRed(const SurfaceFrame& frame, const PanelRegion& region) {
         for (int x = region.left; x < region.right; ++x)
             widest = std::max(widest, BlueOf(PanelPixel(frame, x, y)) - RedOf(PanelPixel(frame, x, y)));
     return widest;
-}
-
-bool MarginPixel(const SurfaceFrame& frame, int x, int y) {
-    return x < kGlowMargin || y < kGlowMargin ||
-        x >= kGlowMargin + frame.PanelWidth() || y >= kGlowMargin + frame.PanelHeight();
-}
-
-struct MarginMeasure {
-    int visible;
-    int tinted;
-    long long alpha;
-};
-
-MarginMeasure MeasureMargin(const SurfaceFrame& frame, int fromX, int toX) {
-    MarginMeasure measure{0, 0, 0};
-    for (int y = 0; y < frame.WindowHeight(); ++y) {
-        for (int x = fromX; x < toX; ++x) {
-            if (!MarginPixel(frame, x, y)) continue;
-            const uint32_t p = WindowPixel(frame, x, y);
-            measure.alpha += AlphaOf(p);
-            if (AlphaOf(p) == 0) continue;
-            ++measure.visible;
-            if (RedOf(p) > BlueOf(p) + AmberOverBlue) ++measure.tinted;
-        }
-    }
-    return measure;
 }
 
 int ChangedPixels(const PixelSnapshot& before, const SurfaceFrame& after, const PanelRegion& region) {
@@ -951,17 +858,6 @@ Texture UniformTexture(Rgb color) {
     texture.width = 4;
     texture.height = 4;
     texture.pixels.assign(16, Pack(color));
-    return texture;
-}
-
-Texture SplitTexture(int width, int height, Rgb leftHalf, Rgb rightHalf) {
-    Texture texture;
-    texture.width = width;
-    texture.height = height;
-    texture.pixels.resize(static_cast<size_t>(width) * height);
-    for (int y = 0; y < height; ++y)
-        for (int x = 0; x < width; ++x)
-            texture.pixels[PixelIndex(x, y, width)] = Pack(x < width / 2 ? leftHalf : rightHalf);
     return texture;
 }
 

@@ -1,6 +1,5 @@
 #pragma once
 
-#include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -23,11 +22,6 @@ struct TelemetrySnapshot {
     std::optional<float> effectiveBrake;
     std::optional<Vec2> acceleration;
     bool driverActive = false;
-    bool leftBlinker = false;
-    bool rightBlinker = false;
-    bool parkingLights = false;
-    bool lowBeam = false;
-    bool highBeam = false;
 };
 
 struct ScsApi {
@@ -38,7 +32,7 @@ struct ScsApi {
 
 class Telemetry {
 public:
-    explicit Telemetry(std::function<void()> onLampsChanged = {});
+    Telemetry();
     ~Telemetry();
 
     bool Register(const ScsApi& api);
@@ -64,17 +58,12 @@ private:
         const scs_context_t context);
     static void SCSAPIFUNC StoreFrameEnd(const scs_event_t event, const void* eventInfo,
         const scs_context_t context);
-    template <bool TelemetrySnapshot::*Field>
-    static void SCSAPIFUNC StoreLamp(const scs_string_t, const scs_u32_t index,
-        const scs_value_t* value, const scs_context_t context);
 
-    void SetLamp(bool TelemetrySnapshot::*field, bool lit);
     void SetDriverActive(bool active);
     void PublishSpeedLimit(std::optional<float> speedLimitMps);
     void PublishOptionalFloat(std::optional<float> TelemetrySnapshot::*field, std::optional<float> value);
 
     mutable std::mutex mutex;
-    std::function<void()> onLampsChanged;
     TelemetrySnapshot snapshot;
     std::unique_ptr<MotionState> motionState;
 };

@@ -6,7 +6,7 @@
 
 This repository (`maxweight/HaulETA-Simple`) is an independent, heavily customized fork of [Sosan992/HaulETA-Simple](https://github.com/Sosan992/HaulETA-Simple) and does not track upstream releases.
 
-HaulETA Simple displays the current speed limit and the G-forces acting on the cab in one compact main panel. The panel edge reacts to headlights and indicators with a back-lit edge glow, supports dark and light themes, allows separating the G-meter into a separate card, and provides six languages.
+HaulETA Simple displays the current speed limit and the G-forces acting on the cab in one compact main panel. The panel supports dark and light themes, allows separating the G-meter into a separate card, and provides six languages.
 
 ![HaulETA Simple preview](docs/preview.png)
 
@@ -20,8 +20,6 @@ HaulETA Simple displays the current speed limit and the G-forces acting on the c
 |---|---|
 | **Speed limit** | Current speed limit from the GPS as a road-sign style speed limit badge. |
 | **G-meter** | Displays cab lateral and longitudinal forces computed from `VehicleBodyVelocity`, orientation, and physics timestamps (including turning centripetal acceleration) in `Classic` (dial), `Compact`, or `Detailed` (bidirectional bars) mode, in `g` or `m/s²`. |
-| **Headlight edge glow** | The panel edge glows faint white with parking lights, brighter white with low beam, and blue with high beam. |
-| **Indicator edge glow** | The left or right side of the panel pulses amber in step with the indicator (both sides for hazard lights). |
 | **Themes** | *Dark (carbon)*: carbon fibre and brushed metal. *Light*: micro-dot card with soft shadow, violet accents, and a violet frame around the G-meter face. |
 | **Separate G-meter** | Show the G-meter as a separate card anywhere on screen; the main panel shrinks to the speed limit column. |
 | **Show / hide** | Show or hide the G-meter; the main panel adapts automatically. |
@@ -106,8 +104,6 @@ HaulETA Simple is a native plugin for the official **SCS Telemetry SDK**. The pl
 |---|---|
 | `truck.navigation.speed.limit` | Speed limit badge |
 | `truck.local.velocity.linear`, `truck.world.placement`, `frame_start` / `frame_end` | G-meter (`VehicleBodyAcceleration` computed from `VehicleBodyVelocity`, orientation, and physics timestamps to include turning centripetal acceleration) |
-| `truck.light.parking`, `truck.light.beam.low`, `truck.light.beam.high` | Headlight edge glow |
-| `truck.light.lblinker`, `truck.light.rblinker` | Indicator edge glow |
 
 The panels render as layered Windows windows with GDI into 32-bit bitmaps (anti-aliased signed-distance shapes and per-pixel alpha via `UpdateLayeredWindow`).
 
@@ -191,7 +187,7 @@ The test rule set additionally excludes `C26426` (global initializer) due to doc
 
 - **Built with an LLM.**
 - **SCS Telemetry SDK** © SCS Software – see `thirdparty\scs_sdk_include\SCS-SDK-LICENSE.txt`.
-- **Textures** – free CC0 materials from [ambientCG](https://ambientcg.com): Fabric004 (carbon weave), Metal009 (brushed metal), Plastic004 (frosted plastic diffuser).
+- **Textures** – free CC0 materials from [ambientCG](https://ambientcg.com): Fabric004 (carbon weave) and Metal009 (brushed metal).
 - **Fonts** – Bahnschrift / Segoe UI, as installed with Windows (not bundled).
 
 Euro Truck Simulator 2 and American Truck Simulator are trademarks of SCS Software. This is an unofficial fan project and is not affiliated with or endorsed by SCS Software.

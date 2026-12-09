@@ -3,7 +3,6 @@
 #include <cmath>
 #include <cstddef>
 #include <optional>
-#include <utility>
 #include <vector>
 
 #include <common/scssdk_telemetry_truck_common_channels.h>
@@ -146,17 +145,6 @@ struct ChannelRegistration {
     const char* failureMessage;
 };
 
-struct LampGroup {
-    const char* failureMessage;
-    bool failed = false;
-};
-
-struct LampRegistration {
-    const char* name;
-    scs_telemetry_channel_callback_t callback;
-    LampGroup* group;
-};
-
 template <typename T, typename Convert>
 std::optional<T> ReadOptional(const scs_value_t* value, scs_value_type_t type, Convert convert) {
     if (!value || value->type != type) return std::nullopt;
@@ -209,8 +197,8 @@ void Telemetry::MotionState::Reset() {
     pendingFrame = MotionFrame{};
 }
 
-Telemetry::Telemetry(std::function<void()> lampsChanged)
-    : onLampsChanged(std::move(lampsChanged)), motionState(std::make_unique<MotionState>()) {}
+Telemetry::Telemetry()
+    : motionState(std::make_unique<MotionState>()) {}
 
 Telemetry::~Telemetry() = default;
 
@@ -231,17 +219,6 @@ bool Telemetry::Register(const ScsApi& api) {
             StoreOptionalFloat<&TelemetrySnapshot::effectiveBrake>, "HaulETA: effective brake channel is unavailable."},
     };
     bool coreChannelsRegistered = true;
-    LampGroup blinkerGroup{
-        "HaulETA: blinker lamp channels are unavailable; the panel edge will not light up with the indicators."};
-    LampGroup headLampGroup{
-        "HaulETA: head lamp channels are unavailable; the frame will not light up with the headlights."};
-    const LampRegistration lamps[] = {
-        {SCS_TELEMETRY_TRUCK_CHANNEL_light_lblinker, &Telemetry::StoreLamp<&TelemetrySnapshot::leftBlinker>, &blinkerGroup},
-        {SCS_TELEMETRY_TRUCK_CHANNEL_light_rblinker, &Telemetry::StoreLamp<&TelemetrySnapshot::rightBlinker>, &blinkerGroup},
-        {SCS_TELEMETRY_TRUCK_CHANNEL_light_parking, &Telemetry::StoreLamp<&TelemetrySnapshot::parkingLights>, &headLampGroup},
-        {SCS_TELEMETRY_TRUCK_CHANNEL_light_low_beam, &Telemetry::StoreLamp<&TelemetrySnapshot::lowBeam>, &headLampGroup},
-        {SCS_TELEMETRY_TRUCK_CHANNEL_light_high_beam, &Telemetry::StoreLamp<&TelemetrySnapshot::highBeam>, &headLampGroup},
-    };
     for (const ChannelRegistration& channel : channels) {
         if (api.registerForChannel(channel.name, channel.index, channel.type, channel.flags,
                 channel.callback, this) != SCS_RESULT_ok) {
@@ -249,13 +226,6 @@ bool Telemetry::Register(const ScsApi& api) {
             if (api.log) api.log(SCS_LOG_TYPE_warning, channel.failureMessage);
         }
     }
-    for (const LampRegistration& lamp : lamps) {
-        if (api.registerForChannel(lamp.name, SCS_U32_NIL, SCS_VALUE_TYPE_bool,
-                SCS_TELEMETRY_CHANNEL_FLAG_none, lamp.callback, this) != SCS_RESULT_ok)
-            lamp.group->failed = true;
-    }
-    for (const LampGroup* group : {&blinkerGroup, &headLampGroup})
-        if (group->failed && api.log) api.log(SCS_LOG_TYPE_warning, group->failureMessage);
     if (api.registerForEvent(SCS_TELEMETRY_EVENT_started, StoreDrivingState, this) != SCS_RESULT_ok ||
         api.registerForEvent(SCS_TELEMETRY_EVENT_paused, StoreDrivingState, this) != SCS_RESULT_ok) {
         if (api.log)
@@ -329,27 +299,9 @@ void SCSAPIFUNC Telemetry::StoreFrameEnd(const scs_event_t, const void*, const s
     owner->snapshot.acceleration = owner->motionState->End();
 }
 
-template <bool TelemetrySnapshot::*Field>
-void SCSAPIFUNC Telemetry::StoreLamp(const scs_string_t, const scs_u32_t, const scs_value_t* value, const scs_context_t context) {
-    Telemetry* owner = Owner(context);
-    if (!owner) return;
-    owner->SetLamp(Field, value && value->type == SCS_VALUE_TYPE_bool && value->value_bool.value != 0);
-}
-
 TelemetrySnapshot Telemetry::Read() const {
     std::lock_guard<std::mutex> lock(mutex);
     return snapshot;
-}
-
-void Telemetry::SetLamp(bool TelemetrySnapshot::*field, bool lit) {
-    bool changed = false;
-    {
-        std::lock_guard<std::mutex> lock(mutex);
-        bool& target = snapshot.*field;
-        changed = target != lit;
-        target = lit;
-    }
-    if (changed && onLampsChanged) onLampsChanged();
 }
 
 void Telemetry::SetDriverActive(bool active) {

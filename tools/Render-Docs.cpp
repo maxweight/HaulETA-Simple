@@ -68,9 +68,6 @@ bool SavePng(const wchar_t* path, int width, int height, const std::vector<uint3
     return ok;
 }
 
-constexpr GlowLevels kDemoLowBeamGlow{0.78, 0.0, 0.0, 0.0};
-constexpr GlowLevels kDemoHighBeamIndicatorGlow{0.0, 0.90, 0.0, 0.85};
-
 GForceReading DemoSurfaceGForce() {
     const Vec2 trail[] = {
         {0.0f, 0.0f},
@@ -97,7 +94,7 @@ GForceReading DemoSurfaceGForce() {
 }
 
 bool RenderSurfaceSample(const TelemetrySnapshot& snapshot, const GForceReading& gForce, bool light,
-    bool separate, const GlowLevels& glow, MainPanelCompositor& compositor,
+    bool separate, MainPanelCompositor& compositor,
     std::vector<uint32_t>& out, int outW, int outH, int x, int y) {
     MainPanelRequest request;
     request.lightTheme = light;
@@ -106,11 +103,10 @@ bool RenderSurfaceSample(const TelemetrySnapshot& snapshot, const GForceReading&
     request.speedLimitMps = snapshot.speedLimitMps;
     request.gForce = gForce;
     request.pedals = PedalInput{snapshot.effectiveThrottle, snapshot.effectiveBrake};
-    request.glow = glow;
 
     const PanelFrames frames = compositor.Render(request);
     if (!frames.main.Pixels() || (frames.gCard.Active() && !frames.gCard.Pixels())) return false;
-    frames.BlitPreview(out.data(), outW, outH, x + kGlowMargin, y + kGlowMargin, std::nullopt);
+    frames.BlitPreview(out.data(), outW, outH, x + kWindowMargin, y + kWindowMargin, std::nullopt);
     return true;
 }
 
@@ -138,13 +134,13 @@ int wmain(int argc, const wchar_t* const* argv) {
 
     const GForceReading demoGForce = DemoSurfaceGForce();
     bool samplesRendered =
-        RenderSurfaceSample(snapshot, demoGForce, false, false, kDemoLowBeamGlow,
+        RenderSurfaceSample(snapshot, demoGForce, false, false,
             compositor, preview, kPreviewW, kPreviewH, 18, 12);
-    samplesRendered = RenderSurfaceSample(snapshot, demoGForce, true, false, GlowLevels{},
+    samplesRendered = RenderSurfaceSample(snapshot, demoGForce, true, false,
         compositor, preview, kPreviewW, kPreviewH, 18, 148) && samplesRendered;
     samplesRendered = RenderSurfaceSample(snapshot, demoGForce, false, true,
-        kDemoHighBeamIndicatorGlow, compositor, preview, kPreviewW, kPreviewH, 250, 12) && samplesRendered;
-    samplesRendered = RenderSurfaceSample(snapshot, demoGForce, true, true, GlowLevels{},
+        compositor, preview, kPreviewW, kPreviewH, 250, 12) && samplesRendered;
+    samplesRendered = RenderSurfaceSample(snapshot, demoGForce, true, true,
         compositor, preview, kPreviewW, kPreviewH, 250, 148) && samplesRendered;
 
     const bool previewOk = SavePng(argv[1], kPreviewW, kPreviewH, preview);

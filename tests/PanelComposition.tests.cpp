@@ -109,7 +109,6 @@ TEST_CASE("repeated composition does not compound premultiplication") {
     request.gForce.magnitude = 0.36;
     request.gForce.peak = 0.5;
     request.gForce.trail = {Vec2{0.0f, 0.0f}, Vec2{0.3f, -0.2f}};
-    request.glow = GlowLevels{0.4, 0.0, 0.0, 0.6};
 
     const PanelFrames first = compositor.Render(request);
     const PixelSnapshot before(first.main);
@@ -123,23 +122,6 @@ TEST_CASE("repeated composition does not compound premultiplication") {
     const PanelFrames fourth = compositor.Render(request);
     CHECK(SamePixels(cardBefore, fourth.gCard));
     CHECK(IsPremultiplied(fourth.gCard));
-}
-
-TEST_CASE("the panel glow tints the outer margin only while it is lit") {
-    MainPanelCompositor compositor{PanelTextures{}};
-    MainPanelRequest request;
-    const PanelFrames dark = compositor.Render(request);
-    CHECK(MeasureMargin(dark.main, 0, dark.main.WindowWidth()).visible == 0);
-
-    request.glow = GlowLevels{0.0, 0.0, 1.0, 0.0};
-    const PanelFrames lit = compositor.Render(request);
-    const MarginMeasure margins = MeasureMargin(lit.main, 0, lit.main.WindowWidth());
-    CHECK(margins.visible > 0);
-    CHECK(margins.tinted > 0);
-
-    request.glow = GlowLevels{};
-    const PanelFrames unlit = compositor.Render(request);
-    CHECK(MeasureMargin(unlit.main, 0, unlit.main.WindowWidth()).visible == 0);
 }
 
 TEST_CASE("drag mode marks the panel rim with the accent colour") {
@@ -173,8 +155,8 @@ TEST_CASE("a light theme panel casts a shadow below the panel") {
         CHECK(VisibleIn(frame, BelowPanel(frame)) > 0);
         CHECK(MaxAlphaIn(frame, BelowPanel(frame)) < 255);
         const int cx = frame.WindowWidth() / 2;
-        constexpr int panelTop = kGlowMargin;
-        const int panelBottom = kGlowMargin + frame.PanelHeight();
+        constexpr int panelTop = kWindowMargin;
+        const int panelBottom = kWindowMargin + frame.PanelHeight();
         const uint32_t* pixels = frame.Pixels();
         REQUIRE(pixels != nullptr);
         const int nearBelow = AlphaOf(pixels[PixelIndex(cx, panelBottom + 1, frame.WindowWidth())]);
@@ -247,7 +229,7 @@ TEST_CASE("light theme renders a staggered micro-dot surface on main panel and g
     checkMicroDotSurface(frames.gCard);
 }
 
-TEST_CASE("light theme renders a white outer rim and top inner highlight while preserving drag rim and panel glow") {
+TEST_CASE("light theme renders a white outer rim and top inner highlight while preserving the drag rim") {
     MainPanelCompositor compositor{PanelTextures{}};
     MainPanelRequest request;
     request.lightTheme = true;
@@ -282,12 +264,6 @@ TEST_CASE("light theme renders a white outer rim and top inner highlight while p
     CHECK(ChangedPixels(normalMainPixels, dragging.main, PanelInterior(dragging.main)) == 0);
     CHECK(ChangedPixels(normalCardPixels, dragging.gCard, PanelInterior(dragging.gCard)) == 0);
     CHECK(MaxBlueOverRed(dragging.main, dragRimRegion) > normalRimBlueOverRed + 40);
-
-    request.dragMode = false;
-    request.glow = GlowLevels{0.8, 0.0, 0.8, 0.0};
-    const PanelFrames lit = compositor.Render(request);
-    CHECK(MeasureMargin(lit.main, 0, lit.main.WindowWidth()).visible > 0);
-    CHECK(MeasureMargin(lit.gCard, 0, lit.gCard.WindowWidth()).visible > 0);
 }
 
 TEST_CASE("the separated card updates only for a new g force reading") {
@@ -321,21 +297,6 @@ TEST_CASE("the separated card updates only for a new g force reading") {
     const PanelFrames settled = compositor.Render(request);
     CHECK_FALSE(settled.main.Updated());
     CHECK_FALSE(settled.gCard.Updated());
-
-    request.glow = GlowLevels{0.0, 0.0, 0.4, 0.0};
-    const PanelFrames glow = compositor.Render(request);
-    CHECK(glow.main.Updated());
-    CHECK(glow.gCard.Updated());
-
-    request.glow = GlowLevels{};
-    const PanelFrames unlit = compositor.Render(request);
-    CHECK(unlit.main.Updated());
-    CHECK(unlit.gCard.Updated());
-
-    request.glow = GlowLevels{0.0, 0.0, 0.4, 0.0};
-    const PanelFrames relit = compositor.Render(request);
-    CHECK(relit.main.Updated());
-    CHECK(relit.gCard.Updated());
 
     request.speedLimitMps = 25.0f;
     const PanelFrames limit = compositor.Render(request);
@@ -804,7 +765,7 @@ TEST_CASE("the detached g meter card reproduces the combined panel column for co
     }
 }
 
-TEST_CASE("injected panel textures paint the background, dial bezel, and glow margin") {
+TEST_CASE("injected panel textures paint the background and the dial bezel") {
     constexpr int CarbonShiftFloor = 60;
 
     MainPanelRequest request;
@@ -814,8 +775,6 @@ TEST_CASE("injected panel textures paint the background, dial bezel, and glow ma
     PanelTextures textures;
     textures.carbon = UniformTexture(Rgb{240, 240, 240});
     textures.metal = UniformTexture(Rgb{255, 255, 255});
-    textures.diffuser = SplitTexture(plain.main.WindowWidth(), plain.main.WindowHeight(),
-        Rgb{255, 255, 255}, Rgb{16, 16, 16});
     MainPanelCompositor textured{textures};
     const PanelFrames dressed = textured.Render(request);
 
@@ -834,20 +793,6 @@ TEST_CASE("injected panel textures paint the background, dial bezel, and glow ma
     const int plainBand = MeanPanelBrightness(plain.main, band);
     CHECK(MeanPanelBrightness(withDarkMetal.Render(request).main, band) < plainBand);
     CHECK(MeanPanelBrightness(withBrightMetal.Render(request).main, band) > plainBand);
-
-    request.lightTheme = false;
-    request.glow = GlowLevels{0.0, 0.0, 0.35, 0.35};
-    const PanelFrames plainLit = fallback.Render(request);
-    const PanelFrames dressedLit = textured.Render(request);
-    const int half = plainLit.main.WindowWidth() / 2;
-    const long long plainLeftGlow = MeasureMargin(plainLit.main, 0, half).alpha;
-    const long long plainRightGlow = MeasureMargin(plainLit.main, half, plainLit.main.WindowWidth()).alpha;
-    CHECK(plainLeftGlow > 0);
-    CHECK(plainLeftGlow == plainRightGlow);
-    const long long dressedLeftGlow = MeasureMargin(dressedLit.main, 0, half).alpha;
-    const long long dressedRightGlow =
-        MeasureMargin(dressedLit.main, half, dressedLit.main.WindowWidth()).alpha;
-    CHECK(dressedLeftGlow > dressedRightGlow + dressedRightGlow / 4);
 }
 
 TEST_CASE("a texture whose buffer disagrees with its dimensions falls back to the solid colour") {
@@ -858,7 +803,6 @@ TEST_CASE("a texture whose buffer disagrees with its dimensions falls back to th
     PanelTextures textures;
     textures.carbon = inconsistent;
     textures.metal = inconsistent;
-    textures.diffuser = inconsistent;
 
     MainPanelCompositor fallback{PanelTextures{}};
     MainPanelCompositor dressed{textures};
@@ -1325,18 +1269,6 @@ constexpr TelemetrySnapshot DrivingSnapshot() {
     return snapshot;
 }
 
-constexpr TelemetrySnapshot LowBeamSnapshot() {
-    TelemetrySnapshot snapshot = DrivingSnapshot();
-    snapshot.lowBeam = true;
-    return snapshot;
-}
-
-constexpr TelemetrySnapshot HighBeamSnapshot() {
-    TelemetrySnapshot snapshot = DrivingSnapshot();
-    snapshot.highBeam = true;
-    return snapshot;
-}
-
 constexpr GameViewport ClientViewport() {
     GameViewport viewport;
     viewport.hasClient = true;
@@ -1369,25 +1301,6 @@ OverlayController LiveController(const SettingsState& settings = SettingsState{}
 OverlayPlacement Placement(const OverlayActions& actions) {
     REQUIRE(actions.placement.has_value());
     return *actions.placement;
-}
-
-GlowLevels RenderedGlow(const OverlayActions& actions) {
-    REQUIRE(actions.render.has_value());
-    return actions.render->glow;
-}
-
-GlowLevels SettleGlow(OverlayController& controller, const TelemetrySnapshot& snapshot,
-    const SettingsState& settings, long long& nowMs) {
-    for (int step = 0; step < 200; ++step) {
-        nowMs += 16;
-        const OverlayActions actions = controller.StepGlow(snapshot, settings, nowMs);
-        if (actions.glowTimer == TimerCommand::Stop) {
-            REQUIRE(actions.render.has_value());
-            return actions.render->glow;
-        }
-    }
-    FAIL_CHECK("the panel glow did not reach its target within 200 frames");
-    return GlowLevels{};
 }
 
 }
@@ -1553,7 +1466,6 @@ TEST_CASE("a none menu effect emits no overlay instruction on a live controller"
     CHECK_FALSE(actions.raiseMenu);
     CHECK_FALSE(actions.movable.has_value());
     CHECK_FALSE(actions.persistPositions);
-    CHECK(actions.glowTimer == TimerCommand::Unchanged);
     CHECK(actions.gMeterTimer == TimerCommand::Unchanged);
 }
 
@@ -1774,7 +1686,7 @@ TEST_CASE("the g meter timer follows the live overlay state") {
         TimerCommand::Unchanged);
 }
 
-TEST_CASE("a timer start is repeated until its animation or meter advances") {
+TEST_CASE("a timer start is repeated until the meter advances") {
     const SettingsState settings;
     const GameViewport viewport = ClientViewport();
 
@@ -1783,12 +1695,6 @@ TEST_CASE("a timer start is repeated until its animation or meter advances") {
     CHECK(meter.Refresh(DrivingSnapshot(), settings, viewport, false, 250, true).gMeterTimer == TimerCommand::Start);
     meter.StepGMeter(DrivingSnapshot(), settings, 300);
     CHECK(meter.Refresh(DrivingSnapshot(), settings, viewport, false, 500, true).gMeterTimer == TimerCommand::Unchanged);
-
-    OverlayController glow;
-    REQUIRE(glow.WakeGlow(LowBeamSnapshot(), 0).glowTimer == TimerCommand::Start);
-    CHECK(glow.WakeGlow(LowBeamSnapshot(), 16).glowTimer == TimerCommand::Start);
-    glow.StepGlow(LowBeamSnapshot(), settings, 32);
-    CHECK(glow.WakeGlow(LowBeamSnapshot(), 32).glowTimer == TimerCommand::Unchanged);
 }
 
 TEST_CASE("the g meter reading converges on the applied acceleration") {
@@ -2074,162 +1980,18 @@ TEST_CASE("the g meter initializes directly on the first reading after a gap") {
     CHECK(restarted.trail.size() == 1);
 }
 
-TEST_CASE("the glow timer starts when the target light state differs and stops once settled") {
-    const SettingsState settings;
-    const GameViewport viewport = ClientViewport();
-    OverlayController controller;
-
-    CHECK(controller.Refresh(TelemetrySnapshot{}, settings, viewport, false, 0, true).glowTimer == TimerCommand::Unchanged);
-    CHECK(controller.Refresh(LowBeamSnapshot(), settings, viewport, false, 1000, true).glowTimer == TimerCommand::Start);
-    CHECK(controller.StepGlow(LowBeamSnapshot(), settings, 1016).glowTimer == TimerCommand::Unchanged);
-    CHECK(controller.Refresh(LowBeamSnapshot(), settings, viewport, false, 1016, true).glowTimer == TimerCommand::Unchanged);
-    CHECK(controller.WakeGlow(LowBeamSnapshot(), 1016).glowTimer == TimerCommand::Unchanged);
-
-    long long settled = 1016;
-    SettleGlow(controller, LowBeamSnapshot(), settings, settled);
-    CHECK(controller.Refresh(LowBeamSnapshot(), settings, viewport, false, settled, true).glowTimer == TimerCommand::Unchanged);
-    CHECK(controller.Refresh(HighBeamSnapshot(), settings, viewport, false, settled, true).glowTimer == TimerCommand::Start);
-}
-
-TEST_CASE("waking the glow starts the timer only while it is idle and the target differs") {
-    const SettingsState settings;
-    OverlayController controller = LiveController();
-
-    CHECK(controller.WakeGlow(TelemetrySnapshot{}, 0).glowTimer == TimerCommand::Unchanged);
-    CHECK(controller.WakeGlow(HighBeamSnapshot(), 0).glowTimer == TimerCommand::Start);
-    REQUIRE(RenderedGlow(controller.StepGlow(HighBeamSnapshot(), settings, 16)).blue > 0.0);
-    CHECK(controller.WakeGlow(HighBeamSnapshot(), 16).glowTimer == TimerCommand::Unchanged);
-
-    long long settled = 0;
-    SettleGlow(controller, HighBeamSnapshot(), settings, settled);
-    CHECK(controller.WakeGlow(HighBeamSnapshot(), settled).glowTimer == TimerCommand::Unchanged);
-    CHECK(controller.WakeGlow(LowBeamSnapshot(), settled).glowTimer == TimerCommand::Start);
-}
-
-TEST_CASE("the panel glow lights only the strongest lamp") {
-    const SettingsState settings;
-    OverlayController controller = LiveController();
-
-    TelemetrySnapshot parking;
-    parking.parkingLights = true;
-    REQUIRE(controller.WakeGlow(parking, 0).glowTimer == TimerCommand::Start);
-    long long now = 0;
-    const GlowLevels parkingLevels = SettleGlow(controller, parking, settings, now);
-    CHECK(parkingLevels.Active());
-    CHECK(parkingLevels.white > 0.0);
-    CHECK(parkingLevels.white < 1.0);
-    CHECK(parkingLevels.blue == doctest::Approx(0.0));
-
-    TelemetrySnapshot lowBeam = parking;
-    lowBeam.lowBeam = true;
-    REQUIRE(controller.WakeGlow(lowBeam, now).glowTimer == TimerCommand::Start);
-    const GlowLevels lowBeamLevels = SettleGlow(controller, lowBeam, settings, now);
-    CHECK(lowBeamLevels.white > parkingLevels.white);
-    CHECK(lowBeamLevels.blue == doctest::Approx(0.0));
-
-    TelemetrySnapshot highBeam = lowBeam;
-    highBeam.highBeam = true;
-    REQUIRE(controller.WakeGlow(highBeam, now).glowTimer == TimerCommand::Start);
-    const GlowLevels highBeamLevels = SettleGlow(controller, highBeam, settings, now);
-    CHECK(highBeamLevels.Active());
-    CHECK(highBeamLevels.white == doctest::Approx(0.0));
-    CHECK(highBeamLevels.blue > 0.0);
-}
-
-TEST_CASE("the panel glow follows each blinker edge independently") {
-    const SettingsState settings;
-    OverlayController controller = LiveController();
-
-    TelemetrySnapshot left;
-    left.leftBlinker = true;
-    REQUIRE(controller.WakeGlow(left, 0).glowTimer == TimerCommand::Start);
-    long long leftSettled = 0;
-    const GlowLevels leftLevels = SettleGlow(controller, left, settings, leftSettled);
-    CHECK(leftLevels.left == doctest::Approx(1.0));
-    CHECK(leftLevels.right == doctest::Approx(0.0));
-
-    TelemetrySnapshot right;
-    right.rightBlinker = true;
-    long long rightSettled = leftSettled + 16;
-    REQUIRE(controller.WakeGlow(right, leftSettled).glowTimer == TimerCommand::Start);
-    const GlowLevels switching = RenderedGlow(controller.StepGlow(right, settings, rightSettled));
-    CHECK(switching.left > 0.0);
-    CHECK(switching.left < 1.0);
-    CHECK(switching.right > 0.0);
-    CHECK(switching.right < 1.0);
-
-    const GlowLevels rightLevels = SettleGlow(controller, right, settings, rightSettled);
-    CHECK(rightSettled > leftSettled);
-    CHECK(rightLevels.right == doctest::Approx(1.0));
-    CHECK(rightLevels.left == doctest::Approx(0.0));
-}
-
-TEST_CASE("the panel glow advances at most one frame per step") {
-    const SettingsState settings;
-    OverlayController settled = LiveController();
-    REQUIRE(settled.WakeGlow(LowBeamSnapshot(), 0).glowTimer == TimerCommand::Start);
-    long long settledAt = 0;
-    const GlowLevels targetLevels = SettleGlow(settled, LowBeamSnapshot(), settings, settledAt);
-    REQUIRE(targetLevels.white > 0.0);
-
-    OverlayController controller = LiveController();
-    REQUIRE(controller.WakeGlow(LowBeamSnapshot(), 0).glowTimer == TimerCommand::Start);
-    const OverlayActions jumped = controller.StepGlow(LowBeamSnapshot(), settings, 5000);
-    CHECK(jumped.glowTimer == TimerCommand::Unchanged);
-    const double partial = RenderedGlow(jumped).white;
-    CHECK(partial > 0.0);
-    CHECK(partial < targetLevels.white);
-
-    CHECK(RenderedGlow(controller.StepGlow(LowBeamSnapshot(), settings, 3000)).white == doctest::Approx(partial));
-}
-
-TEST_CASE("glow steps render only while the overlays are live and report the stop when settled") {
-    const SettingsState settings;
-    OverlayController controller;
-    REQUIRE(controller.WakeGlow(LowBeamSnapshot(), 0).glowTimer == TimerCommand::Start);
-
-    bool stopped = false;
-    for (long long step = 0; step < 200 && !stopped; ++step) {
-        const OverlayActions actions = controller.StepGlow(LowBeamSnapshot(), settings, (step + 1) * 16);
-        CAPTURE(step);
-        CHECK_FALSE(actions.render.has_value());
-        stopped = actions.glowTimer == TimerCommand::Stop;
-    }
-    CHECK(stopped);
-}
-
-TEST_CASE("overlay controller shutdown clears drag mode, the g meter and the glow") {
+TEST_CASE("overlay controller shutdown clears drag mode and the g meter") {
     const SettingsState settings;
     OverlayController controller;
     controller.ToggleDragMode(DrivingSnapshot(), settings, ClientViewport(), false, 0);
     controller.Refresh(DrivingSnapshot(), settings, ClientViewport(), false, 0, true);
     REQUIRE(controller.StepGMeter(AcceleratedSnapshot(Vec2{0.0f, 9.80665f}), settings, 1000).render.has_value());
-    REQUIRE(controller.WakeGlow(LowBeamSnapshot(), 1000).glowTimer == TimerCommand::Start);
-    REQUIRE(controller.StepGlow(LowBeamSnapshot(), settings, 1016).glowTimer == TimerCommand::Unchanged);
 
     controller.Shutdown();
 
     CHECK_FALSE(controller.DragMode());
     CHECK_FALSE(controller.CurrentGForce().available);
     CHECK_FALSE(controller.StepGMeter(AcceleratedSnapshot(Vec2{0.0f, 9.80665f}), settings, 2000).render.has_value());
-    const OverlayActions afterReset = controller.StepGlow(LowBeamSnapshot(), settings, 2000);
-    CHECK_FALSE(afterReset.render.has_value());
-    CHECK(afterReset.glowTimer == TimerCommand::Unchanged);
-    CHECK(controller.Refresh(LowBeamSnapshot(), settings, ClientViewport(), false, 0, true).glowTimer == TimerCommand::Start);
-}
-
-TEST_CASE("shutdown stops the glow timer only while the glow is advancing") {
-    const SettingsState settings;
-    OverlayController advancing = LiveController();
-    REQUIRE(advancing.WakeGlow(LowBeamSnapshot(), 0).glowTimer == TimerCommand::Start);
-    REQUIRE(advancing.StepGlow(LowBeamSnapshot(), settings, 16).glowTimer == TimerCommand::Unchanged);
-    CHECK(advancing.Shutdown().glowTimer == TimerCommand::Stop);
-
-    OverlayController settled = LiveController();
-    REQUIRE(settled.WakeGlow(LowBeamSnapshot(), 0).glowTimer == TimerCommand::Start);
-    long long now = 0;
-    SettleGlow(settled, LowBeamSnapshot(), settings, now);
-    CHECK(settled.Shutdown().glowTimer == TimerCommand::Unchanged);
 }
 
 TEST_CASE("overlay controller builds the main panel request from its own state") {
@@ -2304,7 +2066,6 @@ TEST_CASE("the base main panel request carries the overlay settings and live sna
     CHECK_FALSE(request.dragMode);
     CHECK_FALSE(request.gForce.available);
     CHECK(request.speedLimitMps == std::optional<float>{25.0f});
-    CHECK_FALSE(request.glow.Active());
     CHECK(request.pedals.throttle == std::optional<float>{0.35f});
     CHECK(request.pedals.brake == std::optional<float>{0.15f});
 }

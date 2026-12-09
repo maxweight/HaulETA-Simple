@@ -7,7 +7,7 @@ The plugin's single entry point for live driving readings: it subscribes to the 
 _Avoid_: data layer, telemetry feed
 
 **TelemetrySnapshot**:
-One consistent set of driving readings taken at one moment — driving activity, exterior lamp states, effective pedal inputs, and SI readings — where an unreported numeric reading is absent rather than zero and an unreported lamp is off.
+One consistent set of driving readings taken at one moment — driving activity, effective pedal inputs, and SI readings — where an unreported numeric reading is absent rather than zero.
 _Avoid_: telemetry frame, sample, payload
 
 **VehicleBodyVelocity**:
@@ -34,6 +34,3 @@ _Avoid_: dashboard, HUD, widget
 The detached overlay that carries the G-meter when the G-meter is separated from the `Main panel`.
 _Avoid_: widget, popup, side panel
 
-**Panel glow**:
-The illuminated edge around the plugin's overlay panels, following the vehicle's exterior lamps: an amber wash while an indicator flashes, white for parking lights and low beams, blue for high beams.
-_Avoid_: glow effect, halo, backlight
