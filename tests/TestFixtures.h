@@ -282,7 +282,6 @@ void DriveFrame(const FakeScsApi& fake, const MotionStep& step) {
     PublishEvent(fake, SCS_TELEMETRY_EVENT_frame_end);
 }
 
-constexpr int BarRunFloor = 16;
 constexpr int RimClearance = 4;
 constexpr int InkChannelSeparation = 25;
 constexpr int DominantChannelFloor = 150;
@@ -412,10 +411,12 @@ PanelRegion HeaderSearch(const PanelGeometry& geometry, const SurfaceFrame& fram
         frame.PanelHeight() / 4};
 }
 
-PanelRegion BarSearch(const PanelGeometry& geometry, const SurfaceFrame& frame) {
-    return PanelRegion{geometry.speedColumnWidth + (frame.PanelWidth() - geometry.speedColumnWidth) / 2, 0,
-        frame.PanelWidth(), frame.PanelHeight()};
+PanelRegion CardRegion(const PanelGeometry& geometry, const PanelRegion& region) {
+    return PanelRegion{region.left - geometry.CardColumnLeft(), region.top,
+        region.right - geometry.CardColumnLeft(), region.bottom};
 }
+
+constexpr int RegionMidRow(const PanelRegion& region) { return (region.top + region.bottom) / 2; }
 
 PanelRegion ValueTailSearch(const SurfaceFrame& frame) {
     return PanelRegion{frame.PanelWidth() * 3 / 4, 0, frame.PanelWidth(), frame.PanelHeight()};
@@ -507,27 +508,6 @@ void AppendBandRow(std::vector<RowBand>& bands, int row) {
     } else {
         bands.push_back(RowBand{row, row + 1});
     }
-}
-
-int LongestChangeRun(const PixelSnapshot& before, const SurfaceFrame& after, int row,
-    const PanelRegion& region) {
-    int longest = 0;
-    int run = 0;
-    for (int x = region.left; x < region.right; ++x) {
-        run = before.PanelAt(x, row) != PanelPixel(after, x, row) ? run + 1 : 0;
-        longest = std::max(longest, run);
-    }
-    return longest;
-}
-
-std::vector<RowBand> FilledBands(const PixelSnapshot& before, const SurfaceFrame& after,
-    const PanelRegion& region) {
-    std::vector<RowBand> bands;
-    for (int y = region.top; y < region.bottom; ++y) {
-        if (LongestChangeRun(before, after, y, region) < BarRunFloor) continue;
-        AppendBandRow(bands, y);
-    }
-    return bands;
 }
 
 std::vector<RowBand> ChangedRowBands(const PixelSnapshot& before, const SurfaceFrame& after,
@@ -649,26 +629,6 @@ ColumnSpan WidestEmptyGap(const SurfaceFrame& frame, const PanelRegion& region, 
         if (start >= 0) {
             if (x - start > best.Width()) best = ColumnSpan{start, x - 1};
             start = -1;
-        }
-    }
-    return best;
-}
-
-ColumnSpan WidestRowDifference(const SurfaceFrame& frame, const PanelRegion& region) {
-    ColumnSpan best{-1, -1};
-    for (int y = region.top + 1; y < region.bottom; ++y) {
-        int start = -1;
-        for (int x = region.left; x <= region.right; ++x) {
-            const bool shifted = x < region.right &&
-                PanelPixel(frame, x, y) != PanelPixel(frame, x, y - 1);
-            if (shifted) {
-                if (start < 0) start = x;
-                continue;
-            }
-            if (start >= 0) {
-                if (x - start > best.Width()) best = ColumnSpan{start, x - 1};
-                start = -1;
-            }
         }
     }
     return best;

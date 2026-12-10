@@ -124,7 +124,6 @@ constexpr double kGFaceRadius = 28.0;
 constexpr int kCompactLeftPad = 4;
 constexpr int kCompactRightPad = 12;
 constexpr int kCompactTextInset = 5;
-constexpr int kDetailedTextInset = 6;
 
 constexpr RECT RegionRect(const PanelRegion& region) {
     return RECT{region.left, region.top, region.right, region.bottom};
@@ -137,6 +136,14 @@ constexpr double RegionCentreX(const PanelRegion& region) {
 constexpr double RegionCentreY(const PanelRegion& region) {
     return (static_cast<double>(region.top) + static_cast<double>(region.bottom)) / 2.0;
 }
+
+constexpr double RegionLeft(const PanelRegion& region) { return static_cast<double>(region.left); }
+
+constexpr double RegionTop(const PanelRegion& region) { return static_cast<double>(region.top); }
+
+constexpr double RegionRight(const PanelRegion& region) { return static_cast<double>(region.right); }
+
+constexpr double RegionBottom(const PanelRegion& region) { return static_cast<double>(region.bottom); }
 
 constexpr int DialTextLeft(const PanelRegion& dial, int inset) { return dial.right + inset; }
 constexpr double kGFullScale = 0.5;
@@ -417,33 +424,29 @@ Rgb GComfortColor(double g) {
 constexpr Rgb LatAxisColor(bool light) { return light ? Rgb{26, 115, 232} : Rgb{86, 194, 255}; }
 constexpr Rgb LonAxisColor(bool light) { return light ? Rgb{103, 65, 217} : Rgb{177, 151, 252}; }
 
-struct BarBounds {
-    double left;
-    double top;
-    double right;
-    double bottom;
-};
+constexpr double kDividerAlpha = 0.12;
 
-constexpr BarBounds DetailedBarBounds(const PanelRegion& dial, double top, int rightEdge) {
-    return BarBounds{static_cast<double>(DialTextLeft(dial, kDetailedTextInset)), top,
-        static_cast<double>(rightEdge), top + 5.0};
-}
-
-void DrawBidirectionalCenterTick(PixelTarget target, const BarBounds& bounds, bool light) {
-    const double cx = (bounds.left + bounds.right) / 2.0;
+void DrawBidirectionalCenterTick(PixelTarget target, const PanelRegion& band, bool light) {
+    const double top = RegionTop(band);
+    const double bottom = RegionBottom(band);
+    const double cx = (RegionLeft(band) + RegionRight(band)) / 2.0;
     const Rgb color = light ? Rgb{0, 0, 0} : Rgb{255, 255, 255};
     const double alpha = light ? 0.35 : 0.45;
-    FillShape(target, cx - 2.0, bounds.top - 1.0, cx + 2.0, bounds.bottom + 1.0,
+    FillShape(target, cx - 2.0, top - 1.0, cx + 2.0, bottom + 1.0,
         [=](double px, double py) {
-            return std::max(std::abs(px - cx) - 0.75, std::max(bounds.top - py, py - bounds.bottom));
+            return std::max(std::abs(px - cx) - 0.75, std::max(top - py, py - bottom));
         }, Solid(color), alpha);
 }
 
-void DrawBidirectionalTrack(PixelTarget target, const BarBounds& bounds, bool light) {
-    const double radius = (bounds.bottom - bounds.top) / 2.0;
+void DrawBidirectionalTrack(PixelTarget target, const PanelRegion& band, bool light) {
+    const double left = RegionLeft(band);
+    const double top = RegionTop(band);
+    const double right = RegionRight(band);
+    const double bottom = RegionBottom(band);
+    const double radius = (bottom - top) / 2.0;
     const Rgb color = light ? Rgb{0, 0, 0} : Rgb{255, 255, 255};
-    FillShape(target, bounds.left - 1.0, bounds.top - 1.0, bounds.right + 1.0, bounds.bottom + 1.0,
-        [=](double px, double py) { return SdRoundRect(px, py, bounds.left, bounds.top, bounds.right, bounds.bottom, radius); },
+    FillShape(target, left - 1.0, top - 1.0, right + 1.0, bottom + 1.0,
+        [=](double px, double py) { return SdRoundRect(px, py, left, top, right, bottom, radius); },
         Solid(color), 0.10);
 }
 
@@ -452,11 +455,11 @@ constexpr double kCursorHalfWidth = 1.25;
 constexpr double kCursorOutsetY = 2.0;
 constexpr double kCursorRadius = 1.0;
 
-void DrawPedalCursor(PixelTarget target, const BarBounds& bounds, double cursorX, Rgb coreColor, Rgb glowColor, bool light) {
+void DrawPedalCursor(PixelTarget target, const PanelRegion& band, double cursorX, Rgb coreColor, Rgb glowColor, bool light) {
     const double left = cursorX - kCursorHalfWidth;
     const double right = cursorX + kCursorHalfWidth;
-    const double top = bounds.top - kCursorOutsetY;
-    const double bottom = bounds.bottom + kCursorOutsetY;
+    const double top = RegionTop(band) - kCursorOutsetY;
+    const double bottom = RegionBottom(band) + kCursorOutsetY;
     FillShape(target, left - 4.0, top - 4.0, right + 4.0, bottom + 4.0,
         [=](double px, double py) { return SdRoundRect(px, py, left, top, right, bottom, kCursorRadius); },
         Solid(glowColor), light ? 0.45 : 0.70, 3.0);
@@ -470,9 +473,9 @@ void DrawPedalCursor(PixelTarget target, const BarBounds& bounds, double cursorX
         Solid(coreColor), 1.0);
 }
 
-void DrawPedalCursors(PixelTarget target, const BarBounds& bounds, const PedalInput& pedals, bool light) {
-    const double cx = (bounds.left + bounds.right) / 2.0;
-    const double halfSpan = (bounds.right - bounds.left) / 2.0;
+void DrawPedalCursors(PixelTarget target, const PanelRegion& band, const PedalInput& pedals, bool light) {
+    const double cx = (RegionLeft(band) + RegionRight(band)) / 2.0;
+    const double halfSpan = (RegionRight(band) - RegionLeft(band)) / 2.0;
     struct CursorSpec {
         std::optional<float> input;
         double direction;
@@ -486,26 +489,30 @@ void DrawPedalCursors(PixelTarget target, const BarBounds& bounds, const PedalIn
     for (const CursorSpec& spec : specs) {
         if (!spec.input || static_cast<double>(*spec.input) <= kPedalDeadzone) continue;
         const double ratio = std::clamp(static_cast<double>(*spec.input), 0.0, 1.0);
-        DrawPedalCursor(target, bounds, cx + spec.direction * ratio * halfSpan, spec.core, spec.glow, light);
+        DrawPedalCursor(target, band, cx + spec.direction * ratio * halfSpan, spec.core, spec.glow, light);
     }
 }
 
-void DrawBidirectionalBar(PixelTarget target, const BarBounds& bounds,
+void DrawBidirectionalBar(PixelTarget target, const PanelRegion& band,
     double valueG, bool available, Rgb startColor, Rgb endColor, bool light) {
     if (available && valueG != 0.0) {
+        const double left = RegionLeft(band);
+        const double top = RegionTop(band);
+        const double right = RegionRight(band);
+        const double bottom = RegionBottom(band);
         const double ratio = std::clamp(std::abs(valueG) / kGFullScale, 0.0, 1.0);
-        const double cx = (bounds.left + bounds.right) / 2.0;
-        const double span = ((bounds.right - bounds.left) / 2.0) * ratio;
+        const double cx = (left + right) / 2.0;
+        const double span = ((right - left) / 2.0) * ratio;
         if (span >= 0.5) {
             const double fillLeft = valueG > 0.0 ? cx : cx - span;
             const double fillRight = valueG > 0.0 ? cx + span : cx;
-            const double radius = (bounds.bottom - bounds.top) / 2.0;
+            const double radius = (bottom - top) / 2.0;
             const bool positive = valueG > 0.0;
             const double pillLeft = positive ? std::min(fillLeft - radius, fillRight - 2.0 * radius) : fillLeft;
             const double pillRight = positive ? fillRight : std::max(fillRight + radius, fillLeft + 2.0 * radius);
-            FillShape(target, fillLeft - 1.0, bounds.top - 1.0, fillRight + 1.0, bounds.bottom + 1.0,
+            FillShape(target, fillLeft - 1.0, top - 1.0, fillRight + 1.0, bottom + 1.0,
                 [=](double px, double py) {
-                    const double capD = SdRoundRect(px, py, pillLeft, bounds.top, pillRight, bounds.bottom, radius);
+                    const double capD = SdRoundRect(px, py, pillLeft, top, pillRight, bottom, radius);
                     const double centerClip = positive ? (fillLeft - px) : (px - fillRight);
                     return std::max(capD, centerClip);
                 },
@@ -516,7 +523,7 @@ void DrawBidirectionalBar(PixelTarget target, const BarBounds& bounds,
                 });
         }
     }
-    DrawBidirectionalCenterTick(target, bounds, light);
+    DrawBidirectionalCenterTick(target, band, light);
 }
 
 int MeasureTextWidth(HDC dc, HFONT font, const wchar_t* text) {
@@ -592,20 +599,21 @@ void DrawGMeterDial(HDC dc, PixelTarget target, const BaseInput& input, const Pa
         DrawTextIn(dc, fonts.compactLabel, Ref(pal.textLabel), L"LON",
             RECT{DialTextLeft(dial, kCompactTextInset), 61, rightEdge, 73}, DT_RIGHT);
     } else if (input.layout.gMeterDisplayMode == GMeterDisplayMode::Detailed) {
-        const int detailedTextLeft = DialTextLeft(dial, kDetailedTextInset);
-        const int rightEdge = compositeWidth - 8;
-        DrawBidirectionalTrack(target, DetailedBarBounds(dial, 43.0, rightEdge), pal.light);
-        DrawBidirectionalTrack(target, DetailedBarBounds(dial, 68.0, rightEdge), pal.light);
+        const PanelRegions& regions = input.geometry.regions;
+        DrawBidirectionalTrack(target, regions.latitudeBand, pal.light);
+        DrawBidirectionalTrack(target, regions.longitudeBand, pal.light);
+        const PanelRegion& divider = regions.divider;
         const Rgb dividerColor = pal.light ? Rgb{0, 0, 0} : Rgb{255, 255, 255};
-        for (int x = detailedTextLeft; x < rightEdge; ++x) BlendPixel(target, x, 76, dividerColor, 0.12);
-        DrawHeading(dc, fonts.label, pal.textLabel, text->gForce,
-            RECT{input.geometry.CardColumnLeft() + 4, 6, compositeWidth - 4, 24}, DT_CENTER);
+        for (int y = divider.top; y < divider.bottom; ++y)
+            for (int x = divider.left; x < divider.right; ++x)
+                BlendPixel(target, x, y, dividerColor, kDividerAlpha);
+        DrawHeading(dc, fonts.label, pal.textLabel, text->gForce, RegionRect(regions.header), DT_CENTER);
         DrawTextIn(dc, fonts.compactLabel, Ref(pal.textLabel), L"LAT",
-            RECT{detailedTextLeft, 27, detailedTextLeft + 40, 41}, DT_LEFT);
+            RegionRect(regions.latitudeCaption), DT_LEFT);
         DrawTextIn(dc, fonts.compactLabel, Ref(pal.textLabel), L"LON",
-            RECT{detailedTextLeft, 52, detailedTextLeft + 40, 66}, DT_LEFT);
-        DrawHeading(dc, fonts.compactLabel, pal.textLabel, text->peak,
-            RECT{detailedTextLeft, 80, detailedTextLeft + 46, 94}, DT_LEFT);
+            RegionRect(regions.longitudeCaption), DT_LEFT);
+        DrawHeading(dc, fonts.compactLabel, pal.textLabel, text->peak, RegionRect(regions.peakCaption),
+            DT_LEFT);
     } else {
         const PanelRegions& regions = input.geometry.regions;
         DrawHeading(dc, fonts.label, pal.textLabel, text->gForce, RegionRect(regions.header), DT_CENTER);
@@ -687,8 +695,7 @@ void DrawGMeterDynamic(HDC dc, PixelTarget target, const DynamicInput& input, co
     }
 
     if (input.gMeterDisplayMode == GMeterDisplayMode::Detailed) {
-        const int detailedTextLeft = DialTextLeft(dial, kDetailedTextInset);
-        const int rightEdge = compositeWidth - 8;
+        const PanelRegions& regions = input.geometry.regions;
         const double longitudinalG = LongitudinalForwardAxis(static_cast<double>(reading.bodyG.z));
         wchar_t latValue[16] = L"--";
         wchar_t lonValue[16] = L"--";
@@ -703,22 +710,22 @@ void DrawGMeterDynamic(HDC dc, PixelTarget target, const DynamicInput& input, co
         const Rgb latColor = available ? LatAxisColor(light) : pal.textLabel;
         const Rgb lonColor = available ? LonAxisColor(light) : pal.textLabel;
         const Rgb peakColor = available ? GComfortColor(reading.peak) : pal.textLabel;
-        DrawTextIn(dc, fonts.detailedValue, Ref(latColor), latValue,
-            RECT{detailedTextLeft + 30, 25, rightEdge, 41}, DT_RIGHT);
-        DrawTextIn(dc, fonts.detailedValue, Ref(lonColor), lonValue,
-            RECT{detailedTextLeft + 30, 50, rightEdge, 66}, DT_RIGHT);
-        DrawTextIn(dc, fonts.detailedValue, Ref(peakColor), peakValue,
-            RECT{detailedTextLeft + 44, 78, rightEdge, 94}, DT_RIGHT);
+        DrawTextIn(dc, fonts.detailedValue, Ref(latColor), latValue, RegionRect(regions.latitudeValue),
+            DT_RIGHT);
+        DrawTextIn(dc, fonts.detailedValue, Ref(lonColor), lonValue, RegionRect(regions.longitudeValue),
+            DT_RIGHT);
+        DrawTextIn(dc, fonts.detailedValue, Ref(peakColor), peakValue, RegionRect(regions.peakValue),
+            DT_RIGHT);
         GdiFlush();
-        DrawBidirectionalBar(target, DetailedBarBounds(dial, 43.0, rightEdge),
+        DrawBidirectionalBar(target, regions.latitudeBand,
             static_cast<double>(reading.bodyG.x), available,
             light ? Rgb{26, 115, 232} : Rgb{43, 142, 255},
             light ? Rgb{77, 171, 247} : Rgb{86, 194, 255}, light);
-        DrawBidirectionalBar(target, DetailedBarBounds(dial, 68.0, rightEdge),
+        DrawBidirectionalBar(target, regions.longitudeBand,
             longitudinalG, available,
             light ? Rgb{91, 61, 245} : Rgb{124, 92, 255},
             light ? Rgb{132, 94, 247} : Rgb{177, 151, 252}, light);
-        DrawPedalCursors(target, DetailedBarBounds(dial, 68.0, rightEdge), input.pedals, light);
+        DrawPedalCursors(target, regions.longitudeBand, input.pedals, light);
         GdiFlush();
         return;
     }

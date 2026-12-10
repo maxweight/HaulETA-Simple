@@ -142,6 +142,63 @@ TEST_CASE("the classic header, reading and peak lie inside the g meter column") 
     }
 }
 
+TEST_CASE("the detailed readouts, bands and divider lie inside the g meter column") {
+    for (const bool showGMeter : {false, true}) {
+        for (const bool gMeterSeparate : {false, true}) {
+            const PanelGeometry geometry =
+                LayoutPanels(PanelChoice(GMeterDisplayMode::Detailed, showGMeter, gMeterSeparate));
+            const PanelRegion column = GMeterColumnArea(geometry);
+            const PanelRegion card = CardArea(geometry);
+            const PanelRegion header = geometry.regions.header;
+            const PanelRegion latitudeCaption = geometry.regions.latitudeCaption;
+            const PanelRegion longitudeCaption = geometry.regions.longitudeCaption;
+            const PanelRegion latitudeValue = geometry.regions.latitudeValue;
+            const PanelRegion longitudeValue = geometry.regions.longitudeValue;
+            const PanelRegion peakCaption = geometry.regions.peakCaption;
+            const PanelRegion peakValue = geometry.regions.peakValue;
+            const PanelRegion latitudeBand = geometry.regions.latitudeBand;
+            const PanelRegion longitudeBand = geometry.regions.longitudeBand;
+            const PanelRegion divider = geometry.regions.divider;
+            for (const PanelRegion& region :
+                {header, latitudeCaption, longitudeCaption, latitudeValue, longitudeValue, peakCaption,
+                    peakValue, latitudeBand, longitudeBand, divider}) {
+                CHECK(region.Width() > 0);
+                CHECK(region.Height() > 0);
+                CHECK(Within(region, column));
+                const PanelRegion inCard{region.left - geometry.CardColumnLeft(), region.top,
+                    region.right - geometry.CardColumnLeft(), region.bottom};
+                CHECK(Within(inCard, card));
+            }
+            CHECK(header.bottom <= latitudeCaption.top);
+            CHECK(latitudeCaption.bottom <= longitudeCaption.top);
+            CHECK(longitudeCaption.bottom <= peakCaption.top);
+            CHECK(longitudeCaption.top - latitudeCaption.top == longitudeValue.top - latitudeValue.top);
+            CHECK(longitudeBand.top - latitudeBand.top == longitudeCaption.top - latitudeCaption.top);
+            CHECK(latitudeCaption.left == longitudeCaption.left);
+            CHECK(longitudeCaption.left == peakCaption.left);
+            CHECK(latitudeValue.left == longitudeValue.left);
+            CHECK(header.left < latitudeCaption.left);
+            CHECK(latitudeCaption.left < latitudeValue.left);
+            CHECK(latitudeValue.left < peakValue.left);
+            CHECK(latitudeValue.right == longitudeValue.right);
+            CHECK(longitudeValue.right == peakValue.right);
+            CHECK(latitudeCaption.top < latitudeCaption.bottom);
+            CHECK(latitudeValue.top < latitudeCaption.bottom);
+            CHECK(peakValue.top < peakCaption.bottom);
+            CHECK(latitudeBand.bottom <= longitudeBand.top);
+            CHECK(latitudeBand.top > latitudeValue.bottom);
+            CHECK(longitudeBand.top > longitudeValue.bottom);
+            CHECK(latitudeBand.bottom <= divider.top);
+            CHECK(longitudeBand.bottom <= divider.top);
+            CHECK(divider.bottom <= peakCaption.top);
+            CHECK(latitudeBand.left < latitudeValue.left);
+            CHECK(latitudeBand.right == latitudeValue.right);
+            CHECK(longitudeBand.right == divider.right);
+            CHECK(longitudeBand.left == divider.left);
+        }
+    }
+}
+
 TEST_CASE("the panel interior lies inside the rim of the main panel and of the card") {
     for (const GMeterDisplayModeEntry& entry : kGMeterDisplayModes) {
         for (const bool showGMeter : {false, true}) {

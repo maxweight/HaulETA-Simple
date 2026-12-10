@@ -633,21 +633,17 @@ TEST_CASE("detailed mode renders signed lateral and longitudinal bars around a s
         request.gForce.available = true;
         const PanelFrames empty = compositor.Render(request);
         const PanelRegion column = GMeterColumn(empty.geometry, empty.main);
-        const PanelRegion bars = BarSearch(empty.geometry, empty.main);
-        const PixelSnapshot emptyPixels(empty.main);
+        const PanelRegion latitudeBand = empty.geometry.regions.latitudeBand;
+        const PanelRegion longitudinalBand = empty.geometry.regions.longitudeBand;
 
         request.gForce.bodyG = Vec2{0.5f, 0.5f};
         const PanelFrames rightward = compositor.Render(request);
-        const std::vector<RowBand> bands = FilledBands(emptyPixels, rightward.main, bars);
-        REQUIRE(bands.size() == 2);
-        const RowBand latitudeBand = bands.front();
-        const RowBand longitudinalBand = bands.back();
         CHECK(latitudeBand.bottom <= longitudinalBand.top);
 
         const ColumnSpan latitudeRight =
-            WidestInkSpan(rightward.main, latitudeBand.MidRow(), column, IsLatitudeInk);
+            WidestInkSpan(rightward.main, RegionMidRow(latitudeBand), column, IsLatitudeInk);
         const ColumnSpan longitudinalLeft =
-            WidestInkSpan(rightward.main, longitudinalBand.MidRow(), column, IsLongitudinalInk);
+            WidestInkSpan(rightward.main, RegionMidRow(longitudinalBand), column, IsLongitudinalInk);
         REQUIRE_FALSE(latitudeRight.Empty());
         REQUIRE_FALSE(longitudinalLeft.Empty());
         CHECK(latitudeRight.left > column.left);
@@ -655,19 +651,19 @@ TEST_CASE("detailed mode renders signed lateral and longitudinal bars around a s
         CHECK(longitudinalLeft.left > column.left);
         CHECK(longitudinalLeft.right < column.right - 1);
 
-        const PanelRegion belowBars{column.left, longitudinalBand.bottom, column.right,
-            InsideRim(rightward.main).bottom};
-        const ColumnSpan divided = WidestRowDifference(rightward.main, belowBars);
-        CHECK_FALSE(divided.Empty());
-        CHECK(divided.left < latitudeRight.left);
-        CHECK(divided.Width() * 2 > latitudeRight.Width() + longitudinalLeft.Width());
+        const PanelRegion& divider = empty.geometry.regions.divider;
+        const uint32_t aboveDivider = MedianRowColour(rightward.main, divider.top - 1, divider);
+        const uint32_t dividerRow = MedianRowColour(rightward.main, divider.top, divider);
+        CHECK(light ? BrightnessOf(dividerRow) < BrightnessOf(aboveDivider)
+                    : BrightnessOf(dividerRow) > BrightnessOf(aboveDivider));
+        CHECK(divider.Width() * 2 > latitudeRight.Width() + longitudinalLeft.Width());
 
         request.gForce.bodyG = Vec2{-0.5f, -0.5f};
         const PanelFrames leftward = compositor.Render(request);
         const ColumnSpan latitudeLeft =
-            WidestInkSpan(leftward.main, latitudeBand.MidRow(), column, IsLatitudeInk);
+            WidestInkSpan(leftward.main, RegionMidRow(latitudeBand), column, IsLatitudeInk);
         const ColumnSpan longitudinalRight =
-            WidestInkSpan(leftward.main, longitudinalBand.MidRow(), column, IsLongitudinalInk);
+            WidestInkSpan(leftward.main, RegionMidRow(longitudinalBand), column, IsLongitudinalInk);
         REQUIRE_FALSE(latitudeLeft.Empty());
         REQUIRE_FALSE(longitudinalRight.Empty());
         CHECK(latitudeLeft.right <= latitudeRight.left);
@@ -678,13 +674,13 @@ TEST_CASE("detailed mode renders signed lateral and longitudinal bars around a s
 
         request.gForce.bodyG = Vec2{0.1f, 0.0f};
         const ColumnSpan gentle =
-            WidestInkSpan(compositor.Render(request).main, latitudeBand.MidRow(), column, IsLatitudeInk);
+            WidestInkSpan(compositor.Render(request).main, RegionMidRow(latitudeBand), column, IsLatitudeInk);
         request.gForce.bodyG = Vec2{0.25f, 0.0f};
         const ColumnSpan moderate =
-            WidestInkSpan(compositor.Render(request).main, latitudeBand.MidRow(), column, IsLatitudeInk);
+            WidestInkSpan(compositor.Render(request).main, RegionMidRow(latitudeBand), column, IsLatitudeInk);
         request.gForce.bodyG = Vec2{0.45f, 0.0f};
         const ColumnSpan strong =
-            WidestInkSpan(compositor.Render(request).main, latitudeBand.MidRow(), column, IsLatitudeInk);
+            WidestInkSpan(compositor.Render(request).main, RegionMidRow(latitudeBand), column, IsLatitudeInk);
         REQUIRE_FALSE(gentle.Empty());
         REQUIRE_FALSE(moderate.Empty());
         REQUIRE_FALSE(strong.Empty());
@@ -695,16 +691,16 @@ TEST_CASE("detailed mode renders signed lateral and longitudinal bars around a s
 
         request.gForce.bodyG = Vec2{0.8f, 0.0f};
         const ColumnSpan clamped =
-            WidestInkSpan(compositor.Render(request).main, latitudeBand.MidRow(), column, IsLatitudeInk);
+            WidestInkSpan(compositor.Render(request).main, RegionMidRow(latitudeBand), column, IsLatitudeInk);
         CHECK(clamped.left == latitudeRight.left);
         CHECK(clamped.right == latitudeRight.right);
 
         request.gForce.bodyG = Vec2{0.25f, 0.25f};
         const PanelFrames inG = compositor.Render(request);
         const PixelSnapshot inGPixels(inG.main);
-        const ColumnSpan latitudeInG = WidestInkSpan(inG.main, latitudeBand.MidRow(), column, IsLatitudeInk);
+        const ColumnSpan latitudeInG = WidestInkSpan(inG.main, RegionMidRow(latitudeBand), column, IsLatitudeInk);
         const ColumnSpan longitudinalInG =
-            WidestInkSpan(inG.main, longitudinalBand.MidRow(), column, IsLongitudinalInk);
+            WidestInkSpan(inG.main, RegionMidRow(longitudinalBand), column, IsLongitudinalInk);
 
         const PanelRegion aboveBars{column.left, column.top, column.right, latitudeBand.top};
         request.accelerationUnit = AccelerationUnit::MetersPerSecondSquared;
@@ -712,9 +708,9 @@ TEST_CASE("detailed mode renders signed lateral and longitudinal bars around a s
         CHECK(ChangedPixels(inGPixels, inMetric.main, aboveBars) > 0);
         CHECK(ChangedPixels(inGPixels, inMetric.main, SpeedColumn(inMetric.geometry, inMetric.main)) == 0);
         const ColumnSpan latitudeMetric =
-            WidestInkSpan(inMetric.main, latitudeBand.MidRow(), column, IsLatitudeInk);
+            WidestInkSpan(inMetric.main, RegionMidRow(latitudeBand), column, IsLatitudeInk);
         const ColumnSpan longitudinalMetric =
-            WidestInkSpan(inMetric.main, longitudinalBand.MidRow(), column, IsLongitudinalInk);
+            WidestInkSpan(inMetric.main, RegionMidRow(longitudinalBand), column, IsLongitudinalInk);
         CHECK(latitudeMetric.left == latitudeInG.left);
         CHECK(latitudeMetric.right == latitudeInG.right);
         CHECK(longitudinalMetric.left == longitudinalInG.left);
@@ -725,26 +721,18 @@ TEST_CASE("detailed mode renders signed lateral and longitudinal bars around a s
 TEST_CASE("the detailed centre tick is composited once") {
     MainPanelCompositor compositor{PanelTextures{}};
     for (const bool light : {false, true}) {
+        CAPTURE(light);
         MainPanelRequest request;
         request.lightTheme = light;
         request.gMeterDisplayMode = GMeterDisplayMode::Detailed;
         request.gForce.available = true;
-        const PanelFrames empty = compositor.Render(request);
-        const PanelRegion bars = BarSearch(empty.geometry, empty.main);
-        const PixelSnapshot emptyPixels(empty.main);
-
-        request.gForce.bodyG = Vec2{0.5f, 0.0f};
-        const PanelFrames filled = compositor.Render(request);
-        const std::vector<RowBand> bands = FilledBands(emptyPixels, filled.main, bars);
-        REQUIRE(bands.size() == 1);
-        const RowBand band = bands.front();
-        REQUIRE(band.top > InsideRim(filled.main).top);
-
-        request.gForce.bodyG = Vec2{0.0f, 0.0f};
-        const PanelFrames unfilled = compositor.Render(request);
-        const uint32_t track = MedianRowColour(unfilled.main, band.MidRow(), bars);
-        const int tickColumn = ColourDeparture(unfilled.main, band.MidRow(), bars, track);
-        const uint32_t tick = PanelPixel(unfilled.main, tickColumn, band.MidRow());
+        const PanelFrames trackOnly = compositor.Render(request);
+        const PanelRegion band = trackOnly.geometry.regions.latitudeBand;
+        REQUIRE(band.top > InsideRim(trackOnly.main).top);
+        const int bandRow = RegionMidRow(band);
+        const uint32_t track = MedianRowColour(trackOnly.main, bandRow, band);
+        const int tickColumn = ColourDeparture(trackOnly.main, bandRow, band, track);
+        const uint32_t tick = PanelPixel(trackOnly.main, tickColumn, bandRow);
         const uint32_t ink = CenterTickInk(light);
         REQUIRE(ColourDistance(tick, track) > 0);
         CHECK(ColourDistance(tick, track) * 2 < ColourDistance(ink, track));
@@ -1032,6 +1020,42 @@ TEST_CASE("the classic readouts render inside their named regions") {
         CHECK(ChangedPixels(inGPixels, inMetric.main, regions.peakValue) > 0);
         CHECK(ChangedPixels(inGPixels, inMetric.main, regions.peakCaption) == 0);
         CHECK(ChangedPixels(inGPixels, inMetric.main, regions.header) == 0);
+    }
+}
+
+TEST_CASE("the detailed readouts render inside their named regions") {
+    MainPanelCompositor compositor{PanelTextures{}};
+    for (const bool light : {false, true}) {
+        CAPTURE(light);
+        MainPanelRequest request;
+        request.lightTheme = light;
+        request.gMeterDisplayMode = GMeterDisplayMode::Detailed;
+        request.gForce.available = true;
+        request.gForce.bodyG = Vec2{0.24f, 0.12f};
+        request.gForce.magnitude = 0.27;
+        request.gForce.peak = 0.35;
+        const auto textInk = [light](uint32_t p) { return HasTextInk(p, light); };
+
+        const PanelFrames inG = compositor.Render(request);
+        const PixelSnapshot inGPixels(inG.main);
+        const PanelRegions& regions = inG.geometry.regions;
+        CHECK_FALSE(InkBounds(inG.main, regions.header, textInk).Empty());
+        CHECK_FALSE(InkBounds(inG.main, regions.latitudeCaption, textInk).Empty());
+        CHECK_FALSE(InkBounds(inG.main, regions.longitudeCaption, textInk).Empty());
+        CHECK_FALSE(InkBounds(inG.main, regions.latitudeValue, IsLatitudeInk).Empty());
+        CHECK_FALSE(InkBounds(inG.main, regions.longitudeValue, IsLongitudinalInk).Empty());
+        CHECK_FALSE(InkBounds(inG.main, regions.peakCaption, textInk).Empty());
+        CHECK_FALSE(InkBounds(inG.main, regions.peakValue, IsComfortInk).Empty());
+
+        request.accelerationUnit = AccelerationUnit::MetersPerSecondSquared;
+        const PanelFrames inMetric = compositor.Render(request);
+        CHECK(ChangedPixels(inGPixels, inMetric.main, regions.latitudeValue) > 0);
+        CHECK(ChangedPixels(inGPixels, inMetric.main, regions.longitudeValue) > 0);
+        CHECK(ChangedPixels(inGPixels, inMetric.main, regions.peakValue) > 0);
+        CHECK(ChangedPixels(inGPixels, inMetric.main, regions.header) == 0);
+        CHECK(ChangedPixels(inGPixels, inMetric.main, regions.latitudeCaption) == 0);
+        CHECK(ChangedPixels(inGPixels, inMetric.main, regions.longitudeCaption) == 0);
+        CHECK(ChangedPixels(inGPixels, inMetric.main, regions.peakCaption) == 0);
     }
 }
 
@@ -2261,47 +2285,38 @@ TEST_CASE("detailed mode renders dual independent pedal cursors on the LON bar")
         probe.gMeterDisplayMode = GMeterDisplayMode::Detailed;
         probe.gForce.available = true;
         const PanelFrames unfilled = compositor.Render(probe);
-        const PanelRegion column = GMeterColumn(unfilled.geometry, unfilled.main);
-        const PixelSnapshot unfilledPixels(unfilled.main);
-        probe.gForce.bodyG = Vec2{0.0f, -0.5f};
-        const PanelFrames filled = compositor.Render(probe);
-        const std::vector<RowBand> bands =
-            FilledBands(unfilledPixels, filled.main, BarSearch(filled.geometry, filled.main));
-        REQUIRE(bands.size() == 1);
-        const RowBand longitudinalBand = bands.front();
-        const PanelRegion longitudinalRows{column.left, longitudinalBand.top, column.right,
-            longitudinalBand.bottom};
+        const PanelRegion longitudinalBand = unfilled.geometry.regions.longitudeBand;
 
         MainPanelRequest request;
         request.lightTheme = light;
         request.gMeterDisplayMode = GMeterDisplayMode::Detailed;
         const PanelFrames quiet = compositor.Render(request);
-        CHECK(InkBounds(quiet.main, longitudinalRows, IsBrakeInk).Empty());
-        CHECK(InkBounds(quiet.main, longitudinalRows, IsThrottleInk).Empty());
+        CHECK(InkBounds(quiet.main, longitudinalBand, IsBrakeInk).Empty());
+        CHECK(InkBounds(quiet.main, longitudinalBand, IsThrottleInk).Empty());
 
         request.pedals = PedalInput{0.005f, 0.004f};
         const PanelFrames deadzone = compositor.Render(request);
-        CHECK(InkBounds(deadzone.main, longitudinalRows, IsBrakeInk).Empty());
-        CHECK(InkBounds(deadzone.main, longitudinalRows, IsThrottleInk).Empty());
+        CHECK(InkBounds(deadzone.main, longitudinalBand, IsBrakeInk).Empty());
+        CHECK(InkBounds(deadzone.main, longitudinalBand, IsThrottleInk).Empty());
 
         request.pedals = PedalInput{0.0f, 0.7f};
         const PanelFrames brakeOnly = compositor.Render(request);
-        const PixelBounds brakeOnlyBrake = InkBounds(brakeOnly.main, longitudinalRows, IsBrakeInk);
-        const PixelBounds brakeOnlyThrottle = InkBounds(brakeOnly.main, longitudinalRows, IsThrottleInk);
+        const PixelBounds brakeOnlyBrake = InkBounds(brakeOnly.main, longitudinalBand, IsBrakeInk);
+        const PixelBounds brakeOnlyThrottle = InkBounds(brakeOnly.main, longitudinalBand, IsThrottleInk);
 
         request.pedals = PedalInput{0.8f, 0.0f};
         const PanelFrames throttleOnly = compositor.Render(request);
-        const PixelBounds throttleOnlyBrake = InkBounds(throttleOnly.main, longitudinalRows, IsBrakeInk);
-        const PixelBounds throttleOnlyThrottle = InkBounds(throttleOnly.main, longitudinalRows, IsThrottleInk);
+        const PixelBounds throttleOnlyBrake = InkBounds(throttleOnly.main, longitudinalBand, IsBrakeInk);
+        const PixelBounds throttleOnlyThrottle = InkBounds(throttleOnly.main, longitudinalBand, IsThrottleInk);
 
         request.pedals = PedalInput{0.8f, 0.9f};
         const PanelFrames both = compositor.Render(request);
-        const PixelBounds bothBrake = InkBounds(both.main, longitudinalRows, IsBrakeInk);
-        const PixelBounds bothThrottle = InkBounds(both.main, longitudinalRows, IsThrottleInk);
+        const PixelBounds bothBrake = InkBounds(both.main, longitudinalBand, IsBrakeInk);
+        const PixelBounds bothThrottle = InkBounds(both.main, longitudinalBand, IsThrottleInk);
 
         request.pedals = PedalInput{0.2f, 0.0f};
         const PixelBounds gentleThrottle =
-            InkBounds(compositor.Render(request).main, longitudinalRows, IsThrottleInk);
+            InkBounds(compositor.Render(request).main, longitudinalBand, IsThrottleInk);
 
         REQUIRE_FALSE(brakeOnlyBrake.Empty());
         CHECK(brakeOnlyThrottle.Empty());
@@ -2322,16 +2337,8 @@ TEST_CASE("detailed mode renders dual independent pedal cursors on the LON bar")
     cardRequest.gMeterDisplayMode = GMeterDisplayMode::Detailed;
     cardRequest.gMeterSeparate = true;
     cardRequest.gForce.available = true;
-    const PanelFrames cardUnfilled = cardCompositor.Render(cardRequest);
-    const PixelSnapshot cardUnfilledPixels(cardUnfilled.gCard);
-    cardRequest.gForce.bodyG = Vec2{0.0f, -0.5f};
-    const PanelFrames cardFilled = cardCompositor.Render(cardRequest);
-    const std::vector<RowBand> cardBands =
-        FilledBands(cardUnfilledPixels, cardFilled.gCard, BarSearch(cardFilled.geometry, cardFilled.gCard));
-    REQUIRE(cardBands.size() == 1);
-    const PanelRegion cardColumn = GMeterColumn(cardFilled.geometry, cardFilled.gCard);
-    const PanelRegion cardRows{cardColumn.left, cardBands.front().top, cardColumn.right,
-        cardBands.front().bottom};
+    const PanelFrames cardProbe = cardCompositor.Render(cardRequest);
+    const PanelRegion cardRows = CardRegion(cardProbe.geometry, cardProbe.geometry.regions.longitudeBand);
 
     cardRequest.gForce.available = false;
     cardRequest.gForce.bodyG = Vec2{0.0f, 0.0f};
