@@ -21,6 +21,20 @@ constexpr int kDialLeftLead = 6;
 constexpr int kDialDiameter = 62;
 constexpr int kDialTop = 30;
 
+constexpr int kClassicTextLead = 3;
+constexpr int kClassicHeaderLead = 2;
+constexpr int kClassicHeaderTop = 6;
+constexpr int kClassicHeaderBottom = 24;
+constexpr int kClassicHeaderRightInset = 6;
+constexpr int kClassicValueRightInset = 6;
+constexpr int kClassicCurrentTop = 34;
+constexpr int kClassicCurrentBottom = 58;
+constexpr int kClassicPeakCaptionTop = 62;
+constexpr int kClassicPeakCaptionBottom = 76;
+constexpr int kClassicPeakCaptionRightInset = 8;
+constexpr int kClassicPeakTop = 75;
+constexpr int kClassicPeakBottom = 93;
+
 int GMeterColumnWidthFor(GMeterDisplayMode mode) {
     if (mode == GMeterDisplayMode::Compact) return kCompactGMeterColumnWidth;
     if (mode == GMeterDisplayMode::Detailed) return kDetailedGMeterColumnWidth;
@@ -35,7 +49,7 @@ bool GMeterCarried(const PanelLayoutChoice& choice) {
     return choice.showGMeter && !choice.gMeterSeparate;
 }
 
-PanelRegions RegionsFor(const PanelGeometry& geometry) {
+PanelRegions RegionsFor(const PanelLayoutChoice& choice, const PanelGeometry& geometry) {
     PanelRegions regions;
     regions.speedSign = kSpeedSignRegion;
     regions.unitLabel = PanelRegion{kUnitLabelInset, kUnitLabelTop, geometry.speedColumnWidth - kUnitLabelInset,
@@ -43,6 +57,18 @@ PanelRegions RegionsFor(const PanelGeometry& geometry) {
     regions.gMeterDial = PanelRegion{geometry.speedColumnWidth + kDialLeftLead, kDialTop,
         geometry.speedColumnWidth + kDialLeftLead + kDialDiameter, kDialTop + kDialDiameter};
     regions.interior = kInteriorRegion;
+    if (choice.gMeterDisplayMode == GMeterDisplayMode::Classic) {
+        const int compositeWidth = geometry.CompositeWidth();
+        const int textLeft = regions.gMeterDial.right + kClassicTextLead;
+        regions.header = PanelRegion{geometry.speedColumnWidth + kClassicHeaderLead, kClassicHeaderTop,
+            compositeWidth - kClassicHeaderRightInset, kClassicHeaderBottom};
+        regions.currentValue = PanelRegion{textLeft, kClassicCurrentTop,
+            compositeWidth - kClassicValueRightInset, kClassicCurrentBottom};
+        regions.peakCaption = PanelRegion{textLeft, kClassicPeakCaptionTop,
+            compositeWidth - kClassicPeakCaptionRightInset, kClassicPeakCaptionBottom};
+        regions.peakValue = PanelRegion{textLeft, kClassicPeakTop,
+            compositeWidth - kClassicValueRightInset, kClassicPeakBottom};
+    }
     return regions;
 }
 
@@ -66,6 +92,6 @@ PanelGeometry LayoutPanels(const PanelLayoutChoice& choice) {
     const int mainWidth = GMeterCarried(choice) ? kSpeedColumnWidth + gMeterColumnWidth : kSpeedColumnWidth;
     PanelGeometry geometry{PanelSizeFor(mainWidth), PanelSizeFor(cardWidth), kSpeedColumnWidth,
         gMeterColumnWidth, kCardGap};
-    geometry.regions = RegionsFor(geometry);
+    geometry.regions = RegionsFor(choice, geometry);
     return geometry;
 }
