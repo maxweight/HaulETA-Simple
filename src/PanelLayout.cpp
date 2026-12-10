@@ -21,6 +21,17 @@ constexpr int kDialLeftLead = 6;
 constexpr int kDialDiameter = 62;
 constexpr int kDialTop = 30;
 
+constexpr int kCompactLeftPad = 4;
+constexpr int kCompactRightPad = 12;
+constexpr int kCompactTextLead = 5;
+constexpr int kCompactHeaderTop = 6;
+constexpr int kCompactHeaderBottom = 24;
+constexpr int kCompactCaptionTop = 29;
+constexpr int kCompactCaptionBottom = 41;
+constexpr int kCompactValueTop = 40;
+constexpr int kCompactValueBottom = 59;
+constexpr int kCompactRowPitch = 32;
+
 constexpr int kClassicTextLead = 3;
 constexpr int kClassicHeaderLead = 2;
 constexpr int kClassicHeaderTop = 6;
@@ -57,6 +68,19 @@ PanelRegions RegionsFor(const PanelLayoutChoice& choice, const PanelGeometry& ge
     regions.gMeterDial = PanelRegion{geometry.speedColumnWidth + kDialLeftLead, kDialTop,
         geometry.speedColumnWidth + kDialLeftLead + kDialDiameter, kDialTop + kDialDiameter};
     regions.interior = kInteriorRegion;
+    if (choice.gMeterDisplayMode == GMeterDisplayMode::Compact) {
+        const int compactRight = geometry.CompositeWidth() - kCompactRightPad;
+        const int textLeft = regions.gMeterDial.right + kCompactTextLead;
+        regions.header = PanelRegion{geometry.CardColumnLeft() + kCompactLeftPad, kCompactHeaderTop, compactRight,
+            kCompactHeaderBottom};
+        regions.latitudeCaption = PanelRegion{textLeft, kCompactCaptionTop, compactRight,
+            kCompactCaptionBottom};
+        regions.longitudeCaption = PanelRegion{textLeft, kCompactCaptionTop + kCompactRowPitch, compactRight,
+            kCompactCaptionBottom + kCompactRowPitch};
+        regions.latitudeValue = PanelRegion{textLeft, kCompactValueTop, compactRight, kCompactValueBottom};
+        regions.longitudeValue = PanelRegion{textLeft, kCompactValueTop + kCompactRowPitch, compactRight,
+            kCompactValueBottom + kCompactRowPitch};
+    }
     if (choice.gMeterDisplayMode == GMeterDisplayMode::Classic) {
         const int compositeWidth = geometry.CompositeWidth();
         const int textLeft = regions.gMeterDial.right + kClassicTextLead;

@@ -121,9 +121,9 @@ struct LayerSet {
 constexpr double kPanelRadius = 18.0;
 
 constexpr double kGFaceRadius = 28.0;
-constexpr int kCompactLeftPad = 4;
-constexpr int kCompactRightPad = 12;
-constexpr int kCompactTextInset = 5;
+constexpr int kCompactTitleMinSpan = 24;
+constexpr int kCompactTitleGap = 3;
+constexpr int kCompactPeakRightInset = 1;
 constexpr int kDetailedTextInset = 6;
 
 constexpr RECT RegionRect(const PanelRegion& region) {
@@ -586,11 +586,11 @@ void DrawGMeterDial(HDC dc, PixelTarget target, const BaseInput& input, const Pa
         [=](double px, double py) { return SdSegment(px, py, cx, cy - F + 3, cx, cy + F - 3, 0.5); }, Solid(pal.tick), 0.22);
 
     if (input.layout.gMeterDisplayMode == GMeterDisplayMode::Compact) {
-        const int rightEdge = compositeWidth - kCompactRightPad;
-        DrawTextIn(dc, fonts.compactLabel, Ref(pal.textLabel), L"LAT",
-            RECT{DialTextLeft(dial, kCompactTextInset), 29, rightEdge, 41}, DT_RIGHT);
-        DrawTextIn(dc, fonts.compactLabel, Ref(pal.textLabel), L"LON",
-            RECT{DialTextLeft(dial, kCompactTextInset), 61, rightEdge, 73}, DT_RIGHT);
+        const PanelRegions& regions = input.geometry.regions;
+        DrawTextIn(dc, fonts.compactLabel, Ref(pal.textLabel), L"LAT", RegionRect(regions.latitudeCaption),
+            DT_RIGHT);
+        DrawTextIn(dc, fonts.compactLabel, Ref(pal.textLabel), L"LON", RegionRect(regions.longitudeCaption),
+            DT_RIGHT);
     } else if (input.layout.gMeterDisplayMode == GMeterDisplayMode::Detailed) {
         const int detailedTextLeft = DialTextLeft(dial, kDetailedTextInset);
         const int rightEdge = compositeWidth - 8;
@@ -655,33 +655,30 @@ void DrawGMeterDynamic(HDC dc, PixelTarget target, const DynamicInput& input, co
         }
         wchar_t maxText[32]{};
         _snwprintf_s(maxText, _countof(maxText), _TRUNCATE, L"%ls %ls", text->peak, peakValue);
-        const int leftEdge = input.geometry.CardColumnLeft() + kCompactLeftPad;
-        const int rightEdge = compositeWidth - kCompactRightPad;
-        const int headerSpan = rightEdge - leftEdge;
+        const PanelRegions& regions = input.geometry.regions;
+        const PanelRegion& header = regions.header;
         constexpr int kHeaderGap = 5;
         HFONT headerFont = fonts.compactHeader;
         if (MeasureTextWidth(dc, headerFont, text->gForce) +
-            MeasureTextWidth(dc, headerFont, maxText) + kHeaderGap > headerSpan) {
+            MeasureTextWidth(dc, headerFont, maxText) + kHeaderGap > header.Width()) {
             headerFont = fonts.compactHeaderNarrow;
         }
         const int maxWidth = MeasureTextWidth(dc, headerFont, maxText);
-        const int maxLeft = std::max(leftEdge + 24, rightEdge - maxWidth - 1);
+        const int maxLeft = std::max(header.left + kCompactTitleMinSpan,
+            header.right - maxWidth - kCompactPeakRightInset);
         DrawTextIn(dc, headerFont, Ref(pal.textLabel), text->gForce,
-            RECT{leftEdge, 6, maxLeft - 3, 24}, DT_LEFT | DT_END_ELLIPSIS);
+            RECT{header.left, header.top, maxLeft - kCompactTitleGap, header.bottom}, DT_LEFT | DT_END_ELLIPSIS);
         const Rgb peakColor = available ? GComfortColor(reading.peak) : pal.textLabel;
         DrawTextIn(dc, headerFont, Ref(peakColor), maxText,
-            RECT{maxLeft, 6, rightEdge, 24}, DT_RIGHT);
+            RECT{maxLeft, header.top, header.right, header.bottom}, DT_RIGHT);
         const Rgb latColor = available ? LatAxisColor(light) : pal.textLabel;
         const Rgb lonColor = available ? LonAxisColor(light) : pal.textLabel;
-        const int valueSpan = rightEdge - DialTextLeft(dial, kCompactTextInset);
-        HFONT latFont = MeasureTextWidth(dc, fonts.compactValue, latValue) > valueSpan
+        HFONT latFont = MeasureTextWidth(dc, fonts.compactValue, latValue) > regions.latitudeValue.Width()
             ? fonts.smallLabel : fonts.compactValue;
-        HFONT lonFont = MeasureTextWidth(dc, fonts.compactValue, lonValue) > valueSpan
+        HFONT lonFont = MeasureTextWidth(dc, fonts.compactValue, lonValue) > regions.longitudeValue.Width()
             ? fonts.smallLabel : fonts.compactValue;
-        DrawTextIn(dc, latFont, Ref(latColor), latValue,
-            RECT{DialTextLeft(dial, kCompactTextInset), 40, rightEdge, 59}, DT_RIGHT);
-        DrawTextIn(dc, lonFont, Ref(lonColor), lonValue,
-            RECT{DialTextLeft(dial, kCompactTextInset), 72, rightEdge, 91}, DT_RIGHT);
+        DrawTextIn(dc, latFont, Ref(latColor), latValue, RegionRect(regions.latitudeValue), DT_RIGHT);
+        DrawTextIn(dc, lonFont, Ref(lonColor), lonValue, RegionRect(regions.longitudeValue), DT_RIGHT);
         GdiFlush();
         return;
     }
