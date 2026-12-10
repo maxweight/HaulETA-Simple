@@ -46,6 +46,29 @@ constexpr int kClassicPeakCaptionRightInset = 8;
 constexpr int kClassicPeakTop = 75;
 constexpr int kClassicPeakBottom = 93;
 
+constexpr int kDetailedTextLead = 6;
+constexpr int kDetailedRightInset = 8;
+constexpr int kDetailedHeaderInset = 4;
+constexpr int kDetailedHeaderTop = 6;
+constexpr int kDetailedHeaderBottom = 24;
+constexpr int kDetailedRowPitch = 25;
+constexpr int kDetailedCaptionTop = 27;
+constexpr int kDetailedCaptionBottom = 41;
+constexpr int kDetailedCaptionWidth = 40;
+constexpr int kDetailedValueLeftInset = 30;
+constexpr int kDetailedValueTop = 25;
+constexpr int kDetailedValueBottom = 41;
+constexpr int kDetailedBandTop = 43;
+constexpr int kDetailedBandBottom = 48;
+constexpr int kDetailedDividerTop = 76;
+constexpr int kDetailedDividerBottom = 77;
+constexpr int kDetailedPeakValueLeftInset = 44;
+constexpr int kDetailedPeakValueTop = 78;
+constexpr int kDetailedPeakValueBottom = 94;
+constexpr int kDetailedPeakCaptionTop = 80;
+constexpr int kDetailedPeakCaptionBottom = 94;
+constexpr int kDetailedPeakCaptionWidth = 46;
+
 int GMeterColumnWidthFor(GMeterDisplayMode mode) {
     if (mode == GMeterDisplayMode::Compact) return kCompactGMeterColumnWidth;
     if (mode == GMeterDisplayMode::Detailed) return kDetailedGMeterColumnWidth;
@@ -92,6 +115,29 @@ PanelRegions RegionsFor(const PanelLayoutChoice& choice, const PanelGeometry& ge
             compositeWidth - kClassicPeakCaptionRightInset, kClassicPeakCaptionBottom};
         regions.peakValue = PanelRegion{textLeft, kClassicPeakTop,
             compositeWidth - kClassicValueRightInset, kClassicPeakBottom};
+    }
+    if (choice.gMeterDisplayMode == GMeterDisplayMode::Detailed) {
+        const int compositeWidth = geometry.CompositeWidth();
+        const int detailedRight = compositeWidth - kDetailedRightInset;
+        const int textLeft = regions.gMeterDial.right + kDetailedTextLead;
+        regions.header = PanelRegion{geometry.CardColumnLeft() + kDetailedHeaderInset, kDetailedHeaderTop,
+            compositeWidth - kDetailedHeaderInset, kDetailedHeaderBottom};
+        regions.latitudeCaption = PanelRegion{textLeft, kDetailedCaptionTop, textLeft + kDetailedCaptionWidth,
+            kDetailedCaptionBottom};
+        regions.longitudeCaption = PanelRegion{textLeft, kDetailedCaptionTop + kDetailedRowPitch,
+            textLeft + kDetailedCaptionWidth, kDetailedCaptionBottom + kDetailedRowPitch};
+        regions.latitudeValue = PanelRegion{textLeft + kDetailedValueLeftInset, kDetailedValueTop, detailedRight,
+            kDetailedValueBottom};
+        regions.longitudeValue = PanelRegion{textLeft + kDetailedValueLeftInset,
+            kDetailedValueTop + kDetailedRowPitch, detailedRight, kDetailedValueBottom + kDetailedRowPitch};
+        regions.peakCaption = PanelRegion{textLeft, kDetailedPeakCaptionTop,
+            textLeft + kDetailedPeakCaptionWidth, kDetailedPeakCaptionBottom};
+        regions.peakValue = PanelRegion{textLeft + kDetailedPeakValueLeftInset, kDetailedPeakValueTop,
+            detailedRight, kDetailedPeakValueBottom};
+        regions.latitudeBand = PanelRegion{textLeft, kDetailedBandTop, detailedRight, kDetailedBandBottom};
+        regions.longitudeBand = PanelRegion{textLeft, kDetailedBandTop + kDetailedRowPitch, detailedRight,
+            kDetailedBandBottom + kDetailedRowPitch};
+        regions.divider = PanelRegion{textLeft, kDetailedDividerTop, detailedRight, kDetailedDividerBottom};
     }
     return regions;
 }
