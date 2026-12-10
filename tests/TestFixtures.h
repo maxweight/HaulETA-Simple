@@ -282,8 +282,6 @@ void DriveFrame(const FakeScsApi& fake, const MotionStep& step) {
     PublishEvent(fake, SCS_TELEMETRY_EVENT_frame_end);
 }
 
-constexpr int BarRunFloor = 16;
-constexpr int RimClearance = 4;
 constexpr int InkChannelSeparation = 25;
 constexpr int DominantChannelFloor = 150;
 constexpr int PlateHighlightFloor = 400;
@@ -292,8 +290,6 @@ constexpr int FaceInkFloor = 200;
 constexpr int SignInkCeiling = 120;
 constexpr int MicroDotInkCeiling = 225;
 constexpr int DotPitchCeiling = 32;
-constexpr int StripSampleWidth = 16;
-constexpr int StripSampleHeight = 9;
 constexpr int ComfortTierDominance = 60;
 constexpr int ComfortTierBalance = 8;
 
@@ -343,19 +339,6 @@ uint32_t PanelPixel(const SurfaceFrame& frame, int x, int y) {
     return WindowPixel(frame, frame.Margin() + x, frame.Margin() + y);
 }
 
-struct PanelRegion {
-    int left;
-    int top;
-    int right;
-    int bottom;
-};
-
-struct RowBand {
-    int top;
-    int bottom;
-    int MidRow() const { return (top + bottom) / 2; }
-};
-
 struct ColumnSpan {
     int left;
     int right;
@@ -398,43 +381,21 @@ bool SamePixels(const PixelSnapshot& snapshot, const SurfaceFrame& frame) {
         std::equal(snapshot.pixels.begin(), snapshot.pixels.end(), frame.Pixels());
 }
 
-PanelRegion SpeedColumn(const PanelGeometry& geometry, const SurfaceFrame& frame) {
-    return PanelRegion{0, 0, geometry.speedColumnWidth, frame.PanelHeight()};
-}
-
-PanelRegion GMeterColumn(const PanelGeometry& geometry, const SurfaceFrame& frame) {
-    return PanelRegion{geometry.speedColumnWidth, 0, frame.PanelWidth(), frame.PanelHeight()};
-}
-
-PanelRegion InsideRim(const SurfaceFrame& frame) {
-    return PanelRegion{RimClearance, RimClearance, frame.PanelWidth() - RimClearance,
-        frame.PanelHeight() - RimClearance};
-}
-
 PanelRegion BelowPanel(const SurfaceFrame& frame) {
     return PanelRegion{-frame.Margin(), frame.PanelHeight(), frame.PanelWidth() + frame.Margin(),
         frame.PanelHeight() + frame.Margin()};
 }
 
-PanelRegion HeaderSearch(const PanelGeometry& geometry, const SurfaceFrame& frame) {
-    return PanelRegion{geometry.speedColumnWidth, RimClearance, frame.PanelWidth() - RimClearance,
-        frame.PanelHeight() / 4};
+PanelRegion CardRegion(const PanelGeometry& geometry, const PanelRegion& region) {
+    return PanelRegion{region.left - geometry.CardColumnLeft(), region.top,
+        region.right - geometry.CardColumnLeft(), region.bottom};
 }
 
-PanelRegion BarSearch(const PanelGeometry& geometry, const SurfaceFrame& frame) {
-    return PanelRegion{geometry.speedColumnWidth + (frame.PanelWidth() - geometry.speedColumnWidth) / 2, 0,
-        frame.PanelWidth(), frame.PanelHeight()};
-}
-
-PanelRegion ValueTailSearch(const SurfaceFrame& frame) {
-    return PanelRegion{frame.PanelWidth() * 3 / 4, 0, frame.PanelWidth(), frame.PanelHeight()};
-}
+constexpr int RegionMidRow(const PanelRegion& region) { return (region.top + region.bottom) / 2; }
 
 constexpr bool FaceInkPixel(uint32_t p) {
     return std::min({RedOf(p), GreenOf(p), BlueOf(p)}) >= FaceInkFloor;
 }
-
-constexpr bool UnitInkPixel(uint32_t p) { return std::max({RedOf(p), GreenOf(p), BlueOf(p)}) > DarkInkFloor; }
 
 int VisibleIn(const SurfaceFrame& frame, const PanelRegion& region) {
     int visible = 0;
@@ -452,11 +413,19 @@ int MaxAlphaIn(const SurfaceFrame& frame, const PanelRegion& region) {
     return widest;
 }
 
-int MaxBlueOverRed(const SurfaceFrame& frame, const PanelRegion& region) {
+int EdgeBlueOverRed(const SurfaceFrame& frame) {
     int widest = 0;
-    for (int y = region.top; y < region.bottom; ++y)
-        for (int x = region.left; x < region.right; ++x)
-            widest = std::max(widest, BlueOf(PanelPixel(frame, x, y)) - RedOf(PanelPixel(frame, x, y)));
+    const auto measure = [&widest, &frame](int x, int y) {
+        widest = std::max(widest, BlueOf(PanelPixel(frame, x, y)) - RedOf(PanelPixel(frame, x, y)));
+    };
+    for (int x = 0; x < frame.PanelWidth(); ++x) {
+        measure(x, 0);
+        measure(x, frame.PanelHeight() - 1);
+    }
+    for (int y = 0; y < frame.PanelHeight(); ++y) {
+        measure(0, y);
+        measure(frame.PanelWidth() - 1, y);
+    }
     return widest;
 }
 
@@ -465,6 +434,19 @@ int ChangedPixels(const PixelSnapshot& before, const SurfaceFrame& after, const 
     for (int y = region.top; y < region.bottom; ++y)
         for (int x = region.left; x < region.right; ++x)
             if (before.PanelAt(x, y) != PanelPixel(after, x, y)) ++changed;
+    return changed;
+}
+
+int ChangedPixelsOutsideInterior(const PixelSnapshot& before, const SurfaceFrame& after,
+    const PanelRegion& interior) {
+    int changed = 0;
+    for (int y = 0; y < after.PanelHeight(); ++y)
+        for (int x = 0; x < after.PanelWidth(); ++x) {
+            const bool inside = x >= interior.left && x < interior.right && y >= interior.top &&
+                y < interior.bottom;
+            if (inside) continue;
+            if (before.PanelAt(x, y) != PanelPixel(after, x, y)) ++changed;
+        }
     return changed;
 }
 
@@ -511,59 +493,6 @@ constexpr ComfortTier ComfortTierOf(uint32_t p) {
 }
 
 constexpr bool IsComfortInk(uint32_t p) { return ChannelSpread(p) >= ComfortTierDominance; }
-
-void AppendBandRow(std::vector<RowBand>& bands, int row) {
-    if (!bands.empty() && row == bands.back().bottom) {
-        bands.back().bottom = row + 1;
-    } else {
-        bands.push_back(RowBand{row, row + 1});
-    }
-}
-
-int LongestChangeRun(const PixelSnapshot& before, const SurfaceFrame& after, int row,
-    const PanelRegion& region) {
-    int longest = 0;
-    int run = 0;
-    for (int x = region.left; x < region.right; ++x) {
-        run = before.PanelAt(x, row) != PanelPixel(after, x, row) ? run + 1 : 0;
-        longest = std::max(longest, run);
-    }
-    return longest;
-}
-
-std::vector<RowBand> FilledBands(const PixelSnapshot& before, const SurfaceFrame& after,
-    const PanelRegion& region) {
-    std::vector<RowBand> bands;
-    for (int y = region.top; y < region.bottom; ++y) {
-        if (LongestChangeRun(before, after, y, region) < BarRunFloor) continue;
-        AppendBandRow(bands, y);
-    }
-    return bands;
-}
-
-std::vector<RowBand> ChangedRowBands(const PixelSnapshot& before, const SurfaceFrame& after,
-    const PanelRegion& region) {
-    std::vector<RowBand> bands;
-    for (int y = region.top; y < region.bottom; ++y) {
-        bool changed = false;
-        for (int x = region.left; x < region.right && !changed; ++x)
-            changed = before.PanelAt(x, y) != PanelPixel(after, x, y);
-        if (!changed) continue;
-        AppendBandRow(bands, y);
-    }
-    return bands;
-}
-
-template <typename Ink>
-std::vector<RowBand> InkRowBands(const SurfaceFrame& frame, const PanelRegion& region, Ink ink) {
-    std::vector<RowBand> bands;
-    for (int y = region.top; y < region.bottom; ++y) {
-        bool inked = false;
-        for (int x = region.left; x < region.right && !inked; ++x) inked = ink(PanelPixel(frame, x, y));
-        if (inked) AppendBandRow(bands, y);
-    }
-    return bands;
-}
 
 template <typename Ink>
 ColumnSpan WidestInkSpan(const SurfaceFrame& frame, int row, const PanelRegion& region, Ink ink) {
@@ -665,43 +594,6 @@ ColumnSpan WidestEmptyGap(const SurfaceFrame& frame, const PanelRegion& region, 
     return best;
 }
 
-ColumnSpan WidestRowDifference(const SurfaceFrame& frame, const PanelRegion& region) {
-    ColumnSpan best{-1, -1};
-    for (int y = region.top + 1; y < region.bottom; ++y) {
-        int start = -1;
-        for (int x = region.left; x <= region.right; ++x) {
-            const bool shifted = x < region.right &&
-                PanelPixel(frame, x, y) != PanelPixel(frame, x, y - 1);
-            if (shifted) {
-                if (start < 0) start = x;
-                continue;
-            }
-            if (start >= 0) {
-                if (x - start > best.Width()) best = ColumnSpan{start, x - 1};
-                start = -1;
-            }
-        }
-    }
-    return best;
-}
-
-struct ValueRows {
-    std::vector<RowBand> bands;
-    PixelBounds latitude{0, 0, -1, -1};
-    PixelBounds longitudinal{0, 0, -1, -1};
-};
-
-ValueRows MeasureValueRows(const PixelSnapshot& before, const SurfaceFrame& flipped, const PanelRegion& tail) {
-    ValueRows rows;
-    rows.bands = ChangedRowBands(before, flipped, tail);
-    if (rows.bands.size() != 2) return rows;
-    const PanelRegion latitudeRows{tail.left, rows.bands.front().top, tail.right, rows.bands.front().bottom};
-    const PanelRegion longitudinalRows{tail.left, rows.bands.back().top, tail.right, rows.bands.back().bottom};
-    rows.latitude = InkBounds(flipped, latitudeRows, IsLatitudeInk);
-    rows.longitudinal = InkBounds(flipped, longitudinalRows, IsLongitudinalInk);
-    return rows;
-}
-
 uint32_t MedianRowColour(const SurfaceFrame& frame, int row, const PanelRegion& region) {
     std::vector<int> red;
     std::vector<int> green;
@@ -741,7 +633,7 @@ int CornerInset(const SurfaceFrame& frame) {
     return 0;
 }
 
-PanelRegion PanelInterior(const SurfaceFrame& frame) {
+PanelRegion PanelInsideRim(const SurfaceFrame& frame) {
     const int inset = CornerInset(frame);
     return PanelRegion{inset, inset, frame.PanelWidth() - inset, frame.PanelHeight() - inset};
 }
@@ -800,34 +692,6 @@ uint32_t ModePanelPixel(const SurfaceFrame& frame, const PanelRegion& region) {
     return best;
 }
 
-PanelRegion FindClearInteriorStrip(const SurfaceFrame& frame, int stripWidth, int stripHeight) {
-    const PanelRegion search = InsideRim(frame);
-    const uint32_t modePixel = ModePanelPixel(frame, search);
-    PanelRegion best{search.left, search.top, search.left + stripWidth, search.top + stripHeight};
-    long long bestDistance = -1;
-    for (int y0 = search.top; y0 + stripHeight <= search.bottom; ++y0) {
-        for (int x0 = search.left; x0 + stripWidth <= search.right; ++x0) {
-            long long totalDistance = 0;
-            bool allOpaque = true;
-            for (int y = y0; y < y0 + stripHeight && allOpaque; ++y) {
-                for (int x = x0; x < x0 + stripWidth; ++x) {
-                    const uint32_t p = PanelPixel(frame, x, y);
-                    if (AlphaOf(p) != 255) {
-                        allOpaque = false;
-                        break;
-                    }
-                    totalDistance += ColourDistance(p, modePixel);
-                }
-            }
-            if (allOpaque && (bestDistance < 0 || totalDistance < bestDistance)) {
-                bestDistance = totalDistance;
-                best = PanelRegion{x0, y0, x0 + stripWidth, y0 + stripHeight};
-            }
-        }
-    }
-    return best;
-}
-
 int HorizontalRepeat(const SurfaceFrame& frame, const PanelRegion& region) {
     for (int period = 2; period <= DotPitchCeiling; ++period) {
         bool repeats = true;
@@ -875,21 +739,15 @@ PanelRegion RegionOf(const PixelBounds& bounds) {
     return PanelRegion{bounds.left, bounds.top, bounds.right + 1, bounds.bottom + 1};
 }
 
-PanelRegion SignFace(const PanelGeometry& geometry, const SurfaceFrame& frame) {
-    return RegionOf(InkBounds(frame, SpeedColumn(geometry, frame), FaceInkPixel));
+PanelRegion SignFace(const PanelRegion& sign, const SurfaceFrame& frame) {
+    return RegionOf(InkBounds(frame, sign, FaceInkPixel));
 }
 
 PanelRegion PlateBrightRegion(const PanelGeometry& geometry, const SurfaceFrame& frame) {
-    const PanelRegion column = GMeterColumn(geometry, frame);
-    const PixelBounds lit = InkBounds(frame, column, PlateHighlight);
-    if (lit.Empty()) return column;
+    const PanelRegion dial = geometry.regions.gMeterDial;
+    const PixelBounds lit = InkBounds(frame, dial, PlateHighlight);
+    if (lit.Empty()) return dial;
     return RegionOf(lit);
-}
-
-PanelRegion SpeedUnitBand(const PanelGeometry& geometry, const SurfaceFrame& frame) {
-    const PanelRegion face = SignFace(geometry, frame);
-    const PanelRegion below{0, face.bottom, geometry.speedColumnWidth, frame.PanelHeight()};
-    return RegionOf(InkBounds(frame, below, UnitInkPixel));
 }
 
 PixelBounds ChangedBounds(const PixelSnapshot& before, const SurfaceFrame& after, const PanelRegion& region) {
@@ -929,9 +787,9 @@ struct SignText {
     }
 };
 
-SignText MeasureSignText(const PanelGeometry& geometry, const SurfaceFrame& frame) {
+SignText MeasureSignText(const PanelRegion& sign, const SurfaceFrame& frame) {
     SignText text;
-    const PanelRegion face = SignFace(geometry, frame);
+    const PanelRegion face = SignFace(sign, frame);
     if (face.right <= face.left || face.bottom <= face.top) return text;
     text.centreX = face.left + (face.right - face.left) / 2;
     text.centreY = face.top + (face.bottom - face.top) / 2;
