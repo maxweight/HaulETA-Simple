@@ -751,8 +751,7 @@ void PaintPanelBase(HDC dc, uint32_t* canvasPixels, const BaseInput& input, cons
     DrawGMeterDial(dc, target, input, fonts, metal);
 
     DrawTextIn(dc, fonts.unit, Ref(PaletteFor(input.lightTheme).textLabel),
-        SpeedUnitText(TextFor(input.language), input.useMph),
-        RECT{unitLabel.left, unitLabel.top, unitLabel.right, unitLabel.bottom}, DT_CENTER);
+        SpeedUnitText(TextFor(input.language), input.useMph), RegionRect(unitLabel), DT_CENTER);
 
     GdiFlush();
 
