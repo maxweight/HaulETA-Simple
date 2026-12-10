@@ -340,12 +340,6 @@ uint32_t PanelPixel(const SurfaceFrame& frame, int x, int y) {
     return WindowPixel(frame, frame.Margin() + x, frame.Margin() + y);
 }
 
-struct RowBand {
-    int top;
-    int bottom;
-    int MidRow() const { return (top + bottom) / 2; }
-};
-
 struct ColumnSpan {
     int left;
     int right;
@@ -406,21 +400,12 @@ PanelRegion BelowPanel(const SurfaceFrame& frame) {
         frame.PanelHeight() + frame.Margin()};
 }
 
-PanelRegion HeaderSearch(const PanelGeometry& geometry, const SurfaceFrame& frame) {
-    return PanelRegion{geometry.speedColumnWidth, RimClearance, frame.PanelWidth() - RimClearance,
-        frame.PanelHeight() / 4};
-}
-
 PanelRegion CardRegion(const PanelGeometry& geometry, const PanelRegion& region) {
     return PanelRegion{region.left - geometry.CardColumnLeft(), region.top,
         region.right - geometry.CardColumnLeft(), region.bottom};
 }
 
 constexpr int RegionMidRow(const PanelRegion& region) { return (region.top + region.bottom) / 2; }
-
-PanelRegion ValueTailSearch(const SurfaceFrame& frame) {
-    return PanelRegion{frame.PanelWidth() * 3 / 4, 0, frame.PanelWidth(), frame.PanelHeight()};
-}
 
 constexpr bool FaceInkPixel(uint32_t p) {
     return std::min({RedOf(p), GreenOf(p), BlueOf(p)}) >= FaceInkFloor;
@@ -501,38 +486,6 @@ constexpr ComfortTier ComfortTierOf(uint32_t p) {
 }
 
 constexpr bool IsComfortInk(uint32_t p) { return ChannelSpread(p) >= ComfortTierDominance; }
-
-void AppendBandRow(std::vector<RowBand>& bands, int row) {
-    if (!bands.empty() && row == bands.back().bottom) {
-        bands.back().bottom = row + 1;
-    } else {
-        bands.push_back(RowBand{row, row + 1});
-    }
-}
-
-std::vector<RowBand> ChangedRowBands(const PixelSnapshot& before, const SurfaceFrame& after,
-    const PanelRegion& region) {
-    std::vector<RowBand> bands;
-    for (int y = region.top; y < region.bottom; ++y) {
-        bool changed = false;
-        for (int x = region.left; x < region.right && !changed; ++x)
-            changed = before.PanelAt(x, y) != PanelPixel(after, x, y);
-        if (!changed) continue;
-        AppendBandRow(bands, y);
-    }
-    return bands;
-}
-
-template <typename Ink>
-std::vector<RowBand> InkRowBands(const SurfaceFrame& frame, const PanelRegion& region, Ink ink) {
-    std::vector<RowBand> bands;
-    for (int y = region.top; y < region.bottom; ++y) {
-        bool inked = false;
-        for (int x = region.left; x < region.right && !inked; ++x) inked = ink(PanelPixel(frame, x, y));
-        if (inked) AppendBandRow(bands, y);
-    }
-    return bands;
-}
 
 template <typename Ink>
 ColumnSpan WidestInkSpan(const SurfaceFrame& frame, int row, const PanelRegion& region, Ink ink) {
@@ -632,23 +585,6 @@ ColumnSpan WidestEmptyGap(const SurfaceFrame& frame, const PanelRegion& region, 
         }
     }
     return best;
-}
-
-struct ValueRows {
-    std::vector<RowBand> bands;
-    PixelBounds latitude{0, 0, -1, -1};
-    PixelBounds longitudinal{0, 0, -1, -1};
-};
-
-ValueRows MeasureValueRows(const PixelSnapshot& before, const SurfaceFrame& flipped, const PanelRegion& tail) {
-    ValueRows rows;
-    rows.bands = ChangedRowBands(before, flipped, tail);
-    if (rows.bands.size() != 2) return rows;
-    const PanelRegion latitudeRows{tail.left, rows.bands.front().top, tail.right, rows.bands.front().bottom};
-    const PanelRegion longitudinalRows{tail.left, rows.bands.back().top, tail.right, rows.bands.back().bottom};
-    rows.latitude = InkBounds(flipped, latitudeRows, IsLatitudeInk);
-    rows.longitudinal = InkBounds(flipped, longitudinalRows, IsLongitudinalInk);
-    return rows;
 }
 
 uint32_t MedianRowColour(const SurfaceFrame& frame, int row, const PanelRegion& region) {
