@@ -120,23 +120,22 @@ struct LayerSet {
 
 constexpr double kPanelRadius = 18.0;
 
-constexpr int kSpeedSignX = 12;
-constexpr int kSpeedSignY = 16;
-constexpr int kSpeedSignSize = 48;
-
-constexpr int kGBezelRadius = 31;
 constexpr double kGFaceRadius = 28.0;
-constexpr int kGCenterY = 61;
 constexpr int kCompactLeftPad = 4;
 constexpr int kCompactRightPad = 12;
+constexpr int kClassicTextInset = 3;
+constexpr int kCompactTextInset = 5;
+constexpr int kDetailedTextInset = 6;
 
-constexpr int GCenterX(int speedColumnWidth) { return speedColumnWidth + 6 + kGBezelRadius; }
+constexpr double RegionCentreX(const PanelRegion& region) {
+    return (static_cast<double>(region.left) + static_cast<double>(region.right)) / 2.0;
+}
 
-constexpr int GTextLeft(int speedColumnWidth) { return GCenterX(speedColumnWidth) + kGBezelRadius + 3; }
+constexpr double RegionCentreY(const PanelRegion& region) {
+    return (static_cast<double>(region.top) + static_cast<double>(region.bottom)) / 2.0;
+}
 
-constexpr int CompactTextLeft(int speedColumnWidth) { return GCenterX(speedColumnWidth) + kGBezelRadius + 5; }
-
-constexpr int DetailedTextLeft(int speedColumnWidth) { return GCenterX(speedColumnWidth) + kGBezelRadius + 6; }
+constexpr int DialTextLeft(const PanelRegion& dial, int inset) { return dial.right + inset; }
 constexpr double kGFullScale = 0.5;
 constexpr double kGComfortGood = 0.15;
 constexpr double kGComfortCaution = 0.30;
@@ -382,17 +381,17 @@ bool BuildPanelSurface(Surface& s, const SurfaceInput& input) {
 
 Rgb VioletFrame(double t) { return Mix(Rgb{136, 108, 255}, Rgb{84, 54, 214}, t); }
 
-void DrawSpeedLimitSign(HDC dc, PixelTarget target, const BaseInput& input, const PanelFonts& fonts, int x,
-    int y, int size) {
-    const double cx = x + size / 2.0;
-    const double cy = y + size / 2.0;
-    const double r = size / 2.0;
+void DrawSpeedLimitSign(HDC dc, PixelTarget target, const BaseInput& input, const PanelFonts& fonts,
+    const PanelRegion& region) {
+    const double cx = RegionCentreX(region);
+    const double cy = RegionCentreY(region);
+    const double r = region.Width() / 2.0;
     FillShape(target, cx - r - 5, cy - r - 3, cx + r + 5, cy + r + 7,
         [=](double px, double py) { return SdCircle(px, py, cx, cy + 1.5, r); }, Solid({0, 0, 0}),
         std::min(1.0, PaletteFor(input.lightTheme).shadowAlpha * 1.1), 3.0);
     FillShape(target, cx - r, cy - r, cx + r, cy + r,
         [=](double px, double py) { return SdCircle(px, py, cx, cy, r); },
-        [=](double, double py) { return Mix(Rgb{240, 62, 62}, Rgb{196, 28, 36}, (py - (cy - r)) / size); });
+        [=](double, double py) { return Mix(Rgb{240, 62, 62}, Rgb{196, 28, 36}, (py - (cy - r)) / (2 * r)); });
     const double inner = r - 5.0;
     FillShape(target, cx - inner, cy - inner, cx + inner, cy + inner,
         [=](double px, double py) { return SdCircle(px, py, cx, cy, inner); },
@@ -422,8 +421,8 @@ struct BarBounds {
     double bottom;
 };
 
-constexpr BarBounds DetailedBarBounds(int speedColumnWidth, double top, int rightEdge) {
-    return BarBounds{static_cast<double>(DetailedTextLeft(speedColumnWidth)), top,
+constexpr BarBounds DetailedBarBounds(const PanelRegion& dial, double top, int rightEdge) {
+    return BarBounds{static_cast<double>(DialTextLeft(dial, kDetailedTextInset)), top,
         static_cast<double>(rightEdge), top + 5.0};
 }
 
@@ -529,14 +528,14 @@ constexpr double DialRightAxis(double bodyRight) { return -bodyRight; }
 
 constexpr double LongitudinalForwardAxis(double bodyBackward) { return -bodyBackward; }
 
-void GDialPoint(int centerX, double right, double forward, double& x, double& y) {
+void GDialPoint(double centerX, double centerY, double right, double forward, double& x, double& y) {
     constexpr double scale = (kGFaceRadius - 4.0) / kGFullScale;
     double dx = right * scale, dy = -forward * scale;
     const double length = std::hypot(dx, dy);
     constexpr double limit = kGFaceRadius - 4.0;
     if (length > limit) { dx *= limit / length; dy *= limit / length; }
     x = centerX + dx;
-    y = kGCenterY + dy;
+    y = centerY + dy;
 }
 
 void DrawGMeterDial(HDC dc, PixelTarget target, const BaseInput& input, const PanelFonts& fonts,
@@ -544,10 +543,12 @@ void DrawGMeterDial(HDC dc, PixelTarget target, const BaseInput& input, const Pa
     GdiFlush();
     const Palette& pal = PaletteFor(input.lightTheme);
     const UiText* text = TextFor(input.language);
-    const int speedColumnWidth = input.geometry.speedColumnWidth;
+    const PanelRegion& dial = input.geometry.regions.gMeterDial;
     const int compositeWidth = input.geometry.CompositeWidth();
-    const double cx = GCenterX(speedColumnWidth);
-    constexpr double cy = kGCenterY, R = kGBezelRadius, F = kGFaceRadius;
+    const double cx = RegionCentreX(dial);
+    const double cy = RegionCentreY(dial);
+    const double R = dial.Height() / 2.0;
+    constexpr double F = kGFaceRadius;
     FillShape(target, cx - R - 5, cy - R - 3, cx + R + 5, cy + R + 7,
         [=](double px, double py) { return SdCircle(px, py, cx, cy + 1.5, R); }, Solid({0, 0, 0}), pal.shadowAlpha, 3.0);
     FillShape(target, cx - R, cy - R, cx + R, cy + R,
@@ -584,14 +585,14 @@ void DrawGMeterDial(HDC dc, PixelTarget target, const BaseInput& input, const Pa
     if (input.layout.gMeterDisplayMode == GMeterDisplayMode::Compact) {
         const int rightEdge = compositeWidth - kCompactRightPad;
         DrawTextIn(dc, fonts.compactLabel, Ref(pal.textLabel), L"LAT",
-            RECT{CompactTextLeft(speedColumnWidth), 29, rightEdge, 41}, DT_RIGHT);
+            RECT{DialTextLeft(dial, kCompactTextInset), 29, rightEdge, 41}, DT_RIGHT);
         DrawTextIn(dc, fonts.compactLabel, Ref(pal.textLabel), L"LON",
-            RECT{CompactTextLeft(speedColumnWidth), 61, rightEdge, 73}, DT_RIGHT);
+            RECT{DialTextLeft(dial, kCompactTextInset), 61, rightEdge, 73}, DT_RIGHT);
     } else if (input.layout.gMeterDisplayMode == GMeterDisplayMode::Detailed) {
-        const int detailedTextLeft = DetailedTextLeft(speedColumnWidth);
+        const int detailedTextLeft = DialTextLeft(dial, kDetailedTextInset);
         const int rightEdge = compositeWidth - 8;
-        DrawBidirectionalTrack(target, DetailedBarBounds(speedColumnWidth, 43.0, rightEdge), pal.light);
-        DrawBidirectionalTrack(target, DetailedBarBounds(speedColumnWidth, 68.0, rightEdge), pal.light);
+        DrawBidirectionalTrack(target, DetailedBarBounds(dial, 43.0, rightEdge), pal.light);
+        DrawBidirectionalTrack(target, DetailedBarBounds(dial, 68.0, rightEdge), pal.light);
         const Rgb dividerColor = pal.light ? Rgb{0, 0, 0} : Rgb{255, 255, 255};
         for (int x = detailedTextLeft; x < rightEdge; ++x) BlendPixel(target, x, 76, dividerColor, 0.12);
         DrawHeading(dc, fonts.label, pal.textLabel, text->gForce,
@@ -604,16 +605,18 @@ void DrawGMeterDial(HDC dc, PixelTarget target, const BaseInput& input, const Pa
             RECT{detailedTextLeft, 80, detailedTextLeft + 46, 94}, DT_LEFT);
     } else {
         DrawHeading(dc, fonts.label, pal.textLabel, text->gForce,
-            RECT{speedColumnWidth + 2, 6, compositeWidth - 6, 24}, DT_CENTER);
+            RECT{input.geometry.speedColumnWidth + 2, 6, compositeWidth - 6, 24}, DT_CENTER);
         DrawHeading(dc, fonts.smallLabel, pal.textLabel, text->peak,
-            RECT{GTextLeft(speedColumnWidth), 62, compositeWidth - 8, 76}, DT_LEFT);
+            RECT{DialTextLeft(dial, kClassicTextInset), 62, compositeWidth - 8, 76}, DT_LEFT);
     }
 }
 
 void DrawGMeterDynamic(HDC dc, PixelTarget target, const DynamicInput& input, const PanelFonts& fonts) {
     const GForceReading& reading = input.reading;
     const bool available = reading.available;
-    const int speedColumnWidth = input.geometry.speedColumnWidth;
+    const PanelRegion& dial = input.geometry.regions.gMeterDial;
+    const double dialCentreX = RegionCentreX(dial);
+    const double dialCentreY = RegionCentreY(dial);
     const int compositeWidth = input.geometry.CompositeWidth();
     const Palette& pal = PaletteFor(input.lightTheme);
     const UiText* text = TextFor(input.language);
@@ -623,13 +626,13 @@ void DrawGMeterDynamic(HDC dc, PixelTarget target, const DynamicInput& input, co
         for (int index = 0; index < sampleCount - 1; ++index) {
             const Vec2& sample = reading.trail[static_cast<size_t>(index)];
             double x = 0.0, y = 0.0;
-            GDialPoint(GCenterX(speedColumnWidth), DialRightAxis(sample.x), sample.z, x, y);
+            GDialPoint(dialCentreX, dialCentreY, DialRightAxis(sample.x), sample.z, x, y);
             const double age = (static_cast<double>(sampleCount) - 1.0 - index) / kGTrailLength;
             FillShape(target, x - 3, y - 3, x + 3, y + 3, [=](double px, double py) { return SdCircle(px, py, x, y, 1.6); },
                 Solid(pal.accent), 0.45 * (1.0 - age));
         }
         double x = 0.0, y = 0.0;
-        GDialPoint(GCenterX(speedColumnWidth), DialRightAxis(reading.bodyG.x), reading.bodyG.z, x, y);
+        GDialPoint(dialCentreX, dialCentreY, DialRightAxis(reading.bodyG.x), reading.bodyG.z, x, y);
         const Rgb color = GComfortColor(reading.magnitude);
         FillShape(target, x - 9, y - 9, x + 9, y + 9, [=](double px, double py) { return SdCircle(px, py, x, y, 4.5); },
             Solid(color), 0.35, 4.0);
@@ -668,21 +671,21 @@ void DrawGMeterDynamic(HDC dc, PixelTarget target, const DynamicInput& input, co
             RECT{maxLeft, 6, rightEdge, 24}, DT_RIGHT);
         const Rgb latColor = available ? LatAxisColor(light) : pal.textLabel;
         const Rgb lonColor = available ? LonAxisColor(light) : pal.textLabel;
-        const int valueSpan = rightEdge - CompactTextLeft(speedColumnWidth);
+        const int valueSpan = rightEdge - DialTextLeft(dial, kCompactTextInset);
         HFONT latFont = MeasureTextWidth(dc, fonts.compactValue, latValue) > valueSpan
             ? fonts.smallLabel : fonts.compactValue;
         HFONT lonFont = MeasureTextWidth(dc, fonts.compactValue, lonValue) > valueSpan
             ? fonts.smallLabel : fonts.compactValue;
         DrawTextIn(dc, latFont, Ref(latColor), latValue,
-            RECT{CompactTextLeft(speedColumnWidth), 40, rightEdge, 59}, DT_RIGHT);
+            RECT{DialTextLeft(dial, kCompactTextInset), 40, rightEdge, 59}, DT_RIGHT);
         DrawTextIn(dc, lonFont, Ref(lonColor), lonValue,
-            RECT{CompactTextLeft(speedColumnWidth), 72, rightEdge, 91}, DT_RIGHT);
+            RECT{DialTextLeft(dial, kCompactTextInset), 72, rightEdge, 91}, DT_RIGHT);
         GdiFlush();
         return;
     }
 
     if (input.gMeterDisplayMode == GMeterDisplayMode::Detailed) {
-        const int detailedTextLeft = DetailedTextLeft(speedColumnWidth);
+        const int detailedTextLeft = DialTextLeft(dial, kDetailedTextInset);
         const int rightEdge = compositeWidth - 8;
         const double longitudinalG = LongitudinalForwardAxis(static_cast<double>(reading.bodyG.z));
         wchar_t latValue[16] = L"--";
@@ -705,15 +708,15 @@ void DrawGMeterDynamic(HDC dc, PixelTarget target, const DynamicInput& input, co
         DrawTextIn(dc, fonts.detailedValue, Ref(peakColor), peakValue,
             RECT{detailedTextLeft + 44, 78, rightEdge, 94}, DT_RIGHT);
         GdiFlush();
-        DrawBidirectionalBar(target, DetailedBarBounds(speedColumnWidth, 43.0, rightEdge),
+        DrawBidirectionalBar(target, DetailedBarBounds(dial, 43.0, rightEdge),
             static_cast<double>(reading.bodyG.x), available,
             light ? Rgb{26, 115, 232} : Rgb{43, 142, 255},
             light ? Rgb{77, 171, 247} : Rgb{86, 194, 255}, light);
-        DrawBidirectionalBar(target, DetailedBarBounds(speedColumnWidth, 68.0, rightEdge),
+        DrawBidirectionalBar(target, DetailedBarBounds(dial, 68.0, rightEdge),
             longitudinalG, available,
             light ? Rgb{91, 61, 245} : Rgb{124, 92, 255},
             light ? Rgb{132, 94, 247} : Rgb{177, 151, 252}, light);
-        DrawPedalCursors(target, DetailedBarBounds(speedColumnWidth, 68.0, rightEdge), input.pedals, light);
+        DrawPedalCursors(target, DetailedBarBounds(dial, 68.0, rightEdge), input.pedals, light);
         GdiFlush();
         return;
     }
@@ -727,10 +730,10 @@ void DrawGMeterDynamic(HDC dc, PixelTarget target, const DynamicInput& input, co
         currentColor = GComfortColor(reading.magnitude);
     }
     DrawTextIn(dc, fonts.gForceValue, Ref(currentColor), current,
-        RECT{GTextLeft(speedColumnWidth), 34, compositeWidth - 6, 58}, DT_LEFT);
+        RECT{DialTextLeft(dial, kClassicTextInset), 34, compositeWidth - 6, 58}, DT_LEFT);
     DrawTextIn(dc, fonts.gForcePeak,
         Ref(available ? GComfortColor(reading.peak) : pal.textLabel), peak,
-        RECT{GTextLeft(speedColumnWidth), 75, compositeWidth - 6, 93}, DT_LEFT);
+        RECT{DialTextLeft(dial, kClassicTextInset), 75, compositeWidth - 6, 93}, DT_LEFT);
     GdiFlush();
 }
 
@@ -739,13 +742,14 @@ void PaintPanelBase(HDC dc, uint32_t* canvasPixels, const BaseInput& input, cons
     const int width = input.geometry.CompositeWidth();
     const int height = input.geometry.main.height;
     const PixelTarget target{canvasPixels, width, height};
+    const PanelRegion& unitLabel = input.geometry.regions.unitLabel;
 
-    DrawSpeedLimitSign(dc, target, input, fonts, kSpeedSignX, kSpeedSignY, kSpeedSignSize);
+    DrawSpeedLimitSign(dc, target, input, fonts, input.geometry.regions.speedSign);
     DrawGMeterDial(dc, target, input, fonts, metal);
 
     DrawTextIn(dc, fonts.unit, Ref(PaletteFor(input.lightTheme).textLabel),
         SpeedUnitText(TextFor(input.language), input.useMph),
-        RECT{4, 68, input.geometry.speedColumnWidth - 4, 90}, DT_CENTER);
+        RECT{unitLabel.left, unitLabel.top, unitLabel.right, unitLabel.bottom}, DT_CENTER);
 
     GdiFlush();
 

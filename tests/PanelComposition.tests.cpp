@@ -204,7 +204,7 @@ TEST_CASE("light theme renders a staggered micro-dot surface on main panel and g
     auto checkMicroDotSurface = [&](const SurfaceFrame& frame) {
         const uint32_t modePixel = ModePanelPixel(frame, InsideRim(frame));
         const int modeSum = BrightnessOf(modePixel);
-        const PanelRegion strip = FindClearInteriorStrip(frame, StripSampleWidth, StripSampleHeight);
+        const PanelRegion strip = frames.geometry.regions.interior;
         const int period = HorizontalRepeat(frame, strip);
         CHECK(period == DesignDotPitch);
         if (period < 2) return;
@@ -1030,7 +1030,7 @@ TEST_CASE("the speed limit sign renders absent, two digit, and three digit limit
     auto readSign = [&](std::optional<float> limit, bool useMph) {
         const PanelFrames frames = renderSign(limit, useMph);
         SignReading reading;
-        reading.text = MeasureSignText(frames.geometry, frames.main);
+        reading.text = MeasureSignText(frames.geometry.regions.speedSign, frames.main);
         reading.digits = SignDigitGroups(frames.main, reading.text);
         return reading;
     };
@@ -1039,7 +1039,7 @@ TEST_CASE("the speed limit sign renders absent, two digit, and three digit limit
     const PanelFrames absentMphFrames = renderSign(std::nullopt, true);
     const PixelSnapshot absentKmh(absentKmhFrames.main);
     const PixelSnapshot absentMph(absentMphFrames.main);
-    const SignText absentText = MeasureSignText(absentKmhFrames.geometry, absentKmhFrames.main);
+    const SignText absentText = MeasureSignText(absentKmhFrames.geometry.regions.speedSign, absentKmhFrames.main);
     REQUIRE(absentText.Rendered());
     CHECK(absentText.Centred());
     CHECK(PanelRegionsMatch(absentKmh, absentMph, RegionOf(absentText.ink)));
@@ -1088,10 +1088,10 @@ TEST_CASE("the speed limit sign renders absent, two digit, and three digit limit
     REQUIRE(sixtySevenKmh.main.PanelWidth() == sixtySevenMph.main.PanelWidth());
     const PixelSnapshot kmhPixels(sixtySevenKmh.main);
     const PixelSnapshot mphPixels(sixtySevenMph.main);
-    const SignText sixtySeven = MeasureSignText(sixtySevenKmh.geometry, sixtySevenKmh.main);
+    const SignText sixtySeven = MeasureSignText(sixtySevenKmh.geometry.regions.speedSign, sixtySevenKmh.main);
     CHECK(SignDigitGroups(sixtySevenKmh.main, sixtySeven) == 2);
     CHECK(PanelRegionsMatch(kmhPixels, mphPixels, RegionOf(sixtySeven.ink)));
-    CHECK_FALSE(PanelRegionsMatch(kmhPixels, mphPixels, SpeedUnitBand(sixtySevenKmh.geometry, sixtySevenKmh.main)));
+    CHECK_FALSE(PanelRegionsMatch(kmhPixels, mphPixels, sixtySevenKmh.geometry.regions.unitLabel));
 }
 
 TEST_CASE("the combined main panel has no vertical divider between the speed and g meter columns") {
@@ -1107,7 +1107,7 @@ TEST_CASE("the combined main panel has no vertical divider between the speed and
         request.lightTheme = light;
         const PanelFrames combined = compositor.Render(request);
         REQUIRE(combined.main.Updated());
-        const PanelRegion clearStrip = FindClearInteriorStrip(combined.main, 24, 10);
+        const PanelRegion clearStrip = combined.geometry.regions.interior;
         const int baselineStep = MaxHorizontalStep(combined.main, clearStrip);
         const int speedColumnRight = combined.geometry.speedColumnWidth;
         int widestGap = 0;

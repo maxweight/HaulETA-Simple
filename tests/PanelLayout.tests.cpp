@@ -12,6 +12,32 @@ constexpr PanelLayoutChoice PanelChoice(GMeterDisplayMode mode, bool showGMeter,
     return choice;
 }
 
+PanelRegion SpeedColumnArea(const PanelGeometry& geometry) {
+    return PanelRegion{0, 0, geometry.speedColumnWidth, geometry.main.height};
+}
+
+PanelRegion GMeterColumnArea(const PanelGeometry& geometry) {
+    return PanelRegion{geometry.speedColumnWidth, 0, geometry.speedColumnWidth + geometry.gMeterColumnWidth,
+        geometry.main.height};
+}
+
+PanelRegion CardColumnArea(const PanelGeometry& geometry) {
+    return PanelRegion{geometry.CardColumnLeft(), 0, geometry.CompositeWidth(), geometry.main.height};
+}
+
+PanelRegion MainPanelArea(const PanelGeometry& geometry) {
+    return PanelRegion{0, 0, geometry.main.width, geometry.main.height};
+}
+
+PanelRegion CardArea(const PanelGeometry& geometry) {
+    return PanelRegion{0, 0, geometry.card.width, geometry.card.height};
+}
+
+bool Within(const PanelRegion& region, const PanelRegion& area) {
+    return region.left >= area.left && region.top >= area.top && region.right <= area.right &&
+        region.bottom <= area.bottom;
+}
+
 }
 
 TEST_CASE("the main panel is as wide as its columns when it carries the g meter") {
@@ -45,5 +71,63 @@ TEST_CASE("the card occupies the main panel to the right of its column") {
         CHECK(geometry.CardColumnLeft() > geometry.speedColumnWidth);
         CHECK(geometry.main.width - geometry.CardColumnLeft() == geometry.card.width);
         CHECK(geometry.CompositeWidth() == geometry.main.width);
+    }
+}
+
+TEST_CASE("the speed limit sign and the unit label lie inside the speed column") {
+    for (const GMeterDisplayModeEntry& entry : kGMeterDisplayModes) {
+        for (const bool showGMeter : {false, true}) {
+            for (const bool gMeterSeparate : {false, true}) {
+                const PanelGeometry geometry = LayoutPanels(PanelChoice(entry.mode, showGMeter, gMeterSeparate));
+                const PanelRegion sign = geometry.regions.speedSign;
+                const PanelRegion unitLabel = geometry.regions.unitLabel;
+                CHECK(sign.Width() > 0);
+                CHECK(sign.Height() > 0);
+                CHECK(Within(sign, SpeedColumnArea(geometry)));
+                CHECK(unitLabel.Width() > 0);
+                CHECK(unitLabel.Height() > 0);
+                CHECK(Within(unitLabel, SpeedColumnArea(geometry)));
+                CHECK(sign.bottom <= unitLabel.top);
+                CHECK(Within(sign, MainPanelArea(geometry)));
+                CHECK(Within(unitLabel, MainPanelArea(geometry)));
+            }
+        }
+    }
+}
+
+TEST_CASE("the g meter dial lies inside the g meter column and inside the card") {
+    for (const GMeterDisplayModeEntry& entry : kGMeterDisplayModes) {
+        for (const bool showGMeter : {false, true}) {
+            for (const bool gMeterSeparate : {false, true}) {
+                const PanelGeometry geometry = LayoutPanels(PanelChoice(entry.mode, showGMeter, gMeterSeparate));
+                const PanelRegion dial = geometry.regions.gMeterDial;
+                const PanelRegion dialInCard{dial.left - geometry.CardColumnLeft(), dial.top,
+                    dial.right - geometry.CardColumnLeft(), dial.bottom};
+                CHECK(dial.Width() > 0);
+                CHECK(dial.Height() > 0);
+                CHECK(Within(dial, GMeterColumnArea(geometry)));
+                CHECK(Within(dial, CardColumnArea(geometry)));
+                CHECK(Within(dialInCard, CardArea(geometry)));
+            }
+        }
+    }
+}
+
+TEST_CASE("the panel interior lies inside the rim of the main panel and of the card") {
+    for (const GMeterDisplayModeEntry& entry : kGMeterDisplayModes) {
+        for (const bool showGMeter : {false, true}) {
+            for (const bool gMeterSeparate : {false, true}) {
+                const PanelGeometry geometry = LayoutPanels(PanelChoice(entry.mode, showGMeter, gMeterSeparate));
+                const PanelRegion interior = geometry.regions.interior;
+                CHECK(interior.Width() > 0);
+                CHECK(interior.Height() > 0);
+                CHECK(interior.left > 0);
+                CHECK(interior.top > 0);
+                CHECK(interior.right < geometry.main.width);
+                CHECK(interior.bottom < geometry.main.height);
+                CHECK(interior.right <= geometry.card.width);
+                CHECK(interior.bottom <= geometry.card.height);
+            }
+        }
     }
 }
