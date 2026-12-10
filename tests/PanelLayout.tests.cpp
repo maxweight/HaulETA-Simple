@@ -113,6 +113,35 @@ TEST_CASE("the g meter dial lies inside the g meter column and inside the card")
     }
 }
 
+TEST_CASE("the classic header, reading and peak lie inside the g meter column") {
+    for (const bool showGMeter : {false, true}) {
+        for (const bool gMeterSeparate : {false, true}) {
+            const PanelGeometry geometry =
+                LayoutPanels(PanelChoice(GMeterDisplayMode::Classic, showGMeter, gMeterSeparate));
+            const PanelRegion column = GMeterColumnArea(geometry);
+            const PanelRegion card = CardArea(geometry);
+            const PanelRegion header = geometry.regions.header;
+            const PanelRegion current = geometry.regions.currentValue;
+            const PanelRegion caption = geometry.regions.peakCaption;
+            const PanelRegion peak = geometry.regions.peakValue;
+            for (const PanelRegion& region : {header, current, caption, peak}) {
+                CHECK(region.Width() > 0);
+                CHECK(region.Height() > 0);
+                CHECK(Within(region, column));
+                const PanelRegion inCard{region.left - geometry.CardColumnLeft(), region.top,
+                    region.right - geometry.CardColumnLeft(), region.bottom};
+                CHECK(Within(inCard, card));
+            }
+            CHECK(header.bottom <= current.top);
+            CHECK(current.bottom <= caption.top);
+            CHECK(caption.top < peak.top);
+            CHECK(current.left == caption.left);
+            CHECK(caption.left == peak.left);
+            CHECK(header.left > geometry.speedColumnWidth);
+        }
+    }
+}
+
 TEST_CASE("the panel interior lies inside the rim of the main panel and of the card") {
     for (const GMeterDisplayModeEntry& entry : kGMeterDisplayModes) {
         for (const bool showGMeter : {false, true}) {
