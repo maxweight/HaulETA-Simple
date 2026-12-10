@@ -13,6 +13,36 @@ struct PanelSize {
     }
 };
 
+struct PanelRegion {
+    int left = 0;
+    int top = 0;
+    int right = 0;
+    int bottom = 0;
+    int Width() const { return right - left; }
+    int Height() const { return bottom - top; }
+    bool operator==(const PanelRegion& other) const {
+        return left == other.left && top == other.top && right == other.right && bottom == other.bottom;
+    }
+};
+
+struct PanelRegions {
+    PanelRegion speedSign;
+    PanelRegion gMeterDial;
+    PanelRegion unitLabel;
+    PanelRegion interior;
+    PanelRegion header;
+    PanelRegion latitudeCaption;
+    PanelRegion longitudeCaption;
+    PanelRegion latitudeValue;
+    PanelRegion longitudeValue;
+    PanelRegion peakCaption;
+    PanelRegion peakValue;
+    PanelRegion currentValue;
+    PanelRegion latitudeBand;
+    PanelRegion longitudeBand;
+    PanelRegion divider;
+};
+
 struct PanelLayoutChoice {
     bool showGMeter = true;
     bool gMeterSeparate = false;
@@ -26,6 +56,7 @@ struct PanelGeometry {
     int speedColumnWidth = 0;
     int gMeterColumnWidth = 0;
     int cardGap = 0;
+    PanelRegions regions;
     int CardColumnLeft() const;
     int CompositeWidth() const;
 };

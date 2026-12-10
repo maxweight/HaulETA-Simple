@@ -46,6 +46,10 @@ _Avoid_: widget, popup, side panel
 One of the four visual layers a panel is composited from: `background` (the theme weave or micro-dot backdrop), `base` (the speed limit sign, G-meter dial, and unit labels), `dynamic` (the needle, trail, readings, and pedal cursors), and `surface` (the panel mask, shadow, and rim).
 _Avoid_: paint pass, cache tier, dirty set
 
+**Panel region**:
+One place the compositor draws a panel at — the speed limit sign, the G-meter dial, the unit label, each display mode's captions, readings and peak, and the two readout bands with their divider — named in the layout value, expressed in panel coordinates, and addressed by name from both the drawing code and the tests.
+_Avoid_: area, zone, hit box, layout constant
+
 **Settings menu**:
 The window opened with Ctrl+F12 where the player sets transparency, language, units and the G-meter controls.
 _Avoid_: options dialog, preferences, config window

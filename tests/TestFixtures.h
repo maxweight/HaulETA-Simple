@@ -292,8 +292,6 @@ constexpr int FaceInkFloor = 200;
 constexpr int SignInkCeiling = 120;
 constexpr int MicroDotInkCeiling = 225;
 constexpr int DotPitchCeiling = 32;
-constexpr int StripSampleWidth = 16;
-constexpr int StripSampleHeight = 9;
 constexpr int ComfortTierDominance = 60;
 constexpr int ComfortTierBalance = 8;
 
@@ -342,13 +340,6 @@ uint32_t WindowPixel(const SurfaceFrame& frame, int x, int y) {
 uint32_t PanelPixel(const SurfaceFrame& frame, int x, int y) {
     return WindowPixel(frame, frame.Margin() + x, frame.Margin() + y);
 }
-
-struct PanelRegion {
-    int left;
-    int top;
-    int right;
-    int bottom;
-};
 
 struct RowBand {
     int top;
@@ -433,8 +424,6 @@ PanelRegion ValueTailSearch(const SurfaceFrame& frame) {
 constexpr bool FaceInkPixel(uint32_t p) {
     return std::min({RedOf(p), GreenOf(p), BlueOf(p)}) >= FaceInkFloor;
 }
-
-constexpr bool UnitInkPixel(uint32_t p) { return std::max({RedOf(p), GreenOf(p), BlueOf(p)}) > DarkInkFloor; }
 
 int VisibleIn(const SurfaceFrame& frame, const PanelRegion& region) {
     int visible = 0;
@@ -800,34 +789,6 @@ uint32_t ModePanelPixel(const SurfaceFrame& frame, const PanelRegion& region) {
     return best;
 }
 
-PanelRegion FindClearInteriorStrip(const SurfaceFrame& frame, int stripWidth, int stripHeight) {
-    const PanelRegion search = InsideRim(frame);
-    const uint32_t modePixel = ModePanelPixel(frame, search);
-    PanelRegion best{search.left, search.top, search.left + stripWidth, search.top + stripHeight};
-    long long bestDistance = -1;
-    for (int y0 = search.top; y0 + stripHeight <= search.bottom; ++y0) {
-        for (int x0 = search.left; x0 + stripWidth <= search.right; ++x0) {
-            long long totalDistance = 0;
-            bool allOpaque = true;
-            for (int y = y0; y < y0 + stripHeight && allOpaque; ++y) {
-                for (int x = x0; x < x0 + stripWidth; ++x) {
-                    const uint32_t p = PanelPixel(frame, x, y);
-                    if (AlphaOf(p) != 255) {
-                        allOpaque = false;
-                        break;
-                    }
-                    totalDistance += ColourDistance(p, modePixel);
-                }
-            }
-            if (allOpaque && (bestDistance < 0 || totalDistance < bestDistance)) {
-                bestDistance = totalDistance;
-                best = PanelRegion{x0, y0, x0 + stripWidth, y0 + stripHeight};
-            }
-        }
-    }
-    return best;
-}
-
 int HorizontalRepeat(const SurfaceFrame& frame, const PanelRegion& region) {
     for (int period = 2; period <= DotPitchCeiling; ++period) {
         bool repeats = true;
@@ -875,8 +836,8 @@ PanelRegion RegionOf(const PixelBounds& bounds) {
     return PanelRegion{bounds.left, bounds.top, bounds.right + 1, bounds.bottom + 1};
 }
 
-PanelRegion SignFace(const PanelGeometry& geometry, const SurfaceFrame& frame) {
-    return RegionOf(InkBounds(frame, SpeedColumn(geometry, frame), FaceInkPixel));
+PanelRegion SignFace(const PanelRegion& sign, const SurfaceFrame& frame) {
+    return RegionOf(InkBounds(frame, sign, FaceInkPixel));
 }
 
 PanelRegion PlateBrightRegion(const PanelGeometry& geometry, const SurfaceFrame& frame) {
@@ -884,12 +845,6 @@ PanelRegion PlateBrightRegion(const PanelGeometry& geometry, const SurfaceFrame&
     const PixelBounds lit = InkBounds(frame, column, PlateHighlight);
     if (lit.Empty()) return column;
     return RegionOf(lit);
-}
-
-PanelRegion SpeedUnitBand(const PanelGeometry& geometry, const SurfaceFrame& frame) {
-    const PanelRegion face = SignFace(geometry, frame);
-    const PanelRegion below{0, face.bottom, geometry.speedColumnWidth, frame.PanelHeight()};
-    return RegionOf(InkBounds(frame, below, UnitInkPixel));
 }
 
 PixelBounds ChangedBounds(const PixelSnapshot& before, const SurfaceFrame& after, const PanelRegion& region) {
@@ -929,9 +884,9 @@ struct SignText {
     }
 };
 
-SignText MeasureSignText(const PanelGeometry& geometry, const SurfaceFrame& frame) {
+SignText MeasureSignText(const PanelRegion& sign, const SurfaceFrame& frame) {
     SignText text;
-    const PanelRegion face = SignFace(geometry, frame);
+    const PanelRegion face = SignFace(sign, frame);
     if (face.right <= face.left || face.bottom <= face.top) return text;
     text.centreX = face.left + (face.right - face.left) / 2;
     text.centreY = face.top + (face.bottom - face.top) / 2;
