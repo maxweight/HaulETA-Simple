@@ -989,29 +989,49 @@ TEST_CASE("the comfort tiers reach the dial marker and the classic value text") 
         const PanelFrames here = render(light, markerAt, cases[0].magnitude);
         const PixelSnapshot herePixels(here.main);
         const PanelRegion column = GMeterColumn(here.geometry, here.main);
+        const PanelRegions& regions = here.geometry.regions;
         const PanelFrames elsewhere = render(light, Vec2{-0.10f, 0.08f}, cases[0].magnitude);
         const PixelBounds sweep = ChangedBounds(herePixels, elsewhere.main, column);
         REQUIRE_FALSE(sweep.Empty());
         const PanelRegion marker = RegionOf(sweep);
-        const PanelRegion text{marker.right, column.top, column.right, column.bottom};
-
-        const PanelFrames gentle = render(light, markerAt, cases[0].magnitude);
-        const PixelSnapshot gentlePixels(gentle.main);
-        const PanelFrames harsh = render(light, markerAt, cases[2].magnitude);
-        const std::vector<RowBand> valueBands = ChangedRowBands(gentlePixels, harsh.main, text);
-        REQUIRE(valueBands.size() == 2);
 
         for (const TierCase& sample : cases) {
             CAPTURE(sample.magnitude);
             const PanelFrames frame = render(light, markerAt, sample.magnitude);
             CHECK(RepresentativeComfortTier(frame.main, marker) == sample.tier);
-            CHECK(RepresentativeComfortTier(frame.main,
-                PanelRegion{text.left, valueBands.front().top, text.right, valueBands.front().bottom}) ==
-                sample.tier);
-            CHECK(RepresentativeComfortTier(frame.main,
-                PanelRegion{text.left, valueBands.back().top, text.right, valueBands.back().bottom}) ==
-                sample.tier);
+            CHECK(RepresentativeComfortTier(frame.main, regions.currentValue) == sample.tier);
+            CHECK(RepresentativeComfortTier(frame.main, regions.peakValue) == sample.tier);
         }
+    }
+}
+
+TEST_CASE("the classic readouts render inside their named regions") {
+    MainPanelCompositor compositor{PanelTextures{}};
+    for (const bool light : {false, true}) {
+        CAPTURE(light);
+        MainPanelRequest request;
+        request.lightTheme = light;
+        request.gMeterDisplayMode = GMeterDisplayMode::Classic;
+        request.gForce.available = true;
+        request.gForce.bodyG = Vec2{0.22f, -0.11f};
+        request.gForce.magnitude = 0.25;
+        request.gForce.peak = 0.40;
+        const auto textInk = [light](uint32_t p) { return HasTextInk(p, light); };
+
+        const PanelFrames inG = compositor.Render(request);
+        const PixelSnapshot inGPixels(inG.main);
+        const PanelRegions& regions = inG.geometry.regions;
+        CHECK_FALSE(InkBounds(inG.main, regions.header, textInk).Empty());
+        CHECK_FALSE(InkBounds(inG.main, regions.currentValue, textInk).Empty());
+        CHECK_FALSE(InkBounds(inG.main, regions.peakCaption, textInk).Empty());
+        CHECK_FALSE(InkBounds(inG.main, regions.peakValue, textInk).Empty());
+
+        request.accelerationUnit = AccelerationUnit::MetersPerSecondSquared;
+        const PanelFrames inMetric = compositor.Render(request);
+        CHECK(ChangedPixels(inGPixels, inMetric.main, regions.currentValue) > 0);
+        CHECK(ChangedPixels(inGPixels, inMetric.main, regions.peakValue) > 0);
+        CHECK(ChangedPixels(inGPixels, inMetric.main, regions.peakCaption) == 0);
+        CHECK(ChangedPixels(inGPixels, inMetric.main, regions.header) == 0);
     }
 }
 

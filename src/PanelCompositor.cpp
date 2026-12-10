@@ -123,9 +123,12 @@ constexpr double kPanelRadius = 18.0;
 constexpr double kGFaceRadius = 28.0;
 constexpr int kCompactLeftPad = 4;
 constexpr int kCompactRightPad = 12;
-constexpr int kClassicTextInset = 3;
 constexpr int kCompactTextInset = 5;
 constexpr int kDetailedTextInset = 6;
+
+constexpr RECT RegionRect(const PanelRegion& region) {
+    return RECT{region.left, region.top, region.right, region.bottom};
+}
 
 constexpr double RegionCentreX(const PanelRegion& region) {
     return (static_cast<double>(region.left) + static_cast<double>(region.right)) / 2.0;
@@ -604,10 +607,9 @@ void DrawGMeterDial(HDC dc, PixelTarget target, const BaseInput& input, const Pa
         DrawHeading(dc, fonts.compactLabel, pal.textLabel, text->peak,
             RECT{detailedTextLeft, 80, detailedTextLeft + 46, 94}, DT_LEFT);
     } else {
-        DrawHeading(dc, fonts.label, pal.textLabel, text->gForce,
-            RECT{input.geometry.speedColumnWidth + 2, 6, compositeWidth - 6, 24}, DT_CENTER);
-        DrawHeading(dc, fonts.smallLabel, pal.textLabel, text->peak,
-            RECT{DialTextLeft(dial, kClassicTextInset), 62, compositeWidth - 8, 76}, DT_LEFT);
+        const PanelRegions& regions = input.geometry.regions;
+        DrawHeading(dc, fonts.label, pal.textLabel, text->gForce, RegionRect(regions.header), DT_CENTER);
+        DrawHeading(dc, fonts.smallLabel, pal.textLabel, text->peak, RegionRect(regions.peakCaption), DT_LEFT);
     }
 }
 
@@ -729,11 +731,11 @@ void DrawGMeterDynamic(HDC dc, PixelTarget target, const DynamicInput& input, co
         FormatAccelerationValue(peak, _countof(peak), reading.peak, input.accelerationUnit);
         currentColor = GComfortColor(reading.magnitude);
     }
-    DrawTextIn(dc, fonts.gForceValue, Ref(currentColor), current,
-        RECT{DialTextLeft(dial, kClassicTextInset), 34, compositeWidth - 6, 58}, DT_LEFT);
+    const PanelRegions& regions = input.geometry.regions;
+    DrawTextIn(dc, fonts.gForceValue, Ref(currentColor), current, RegionRect(regions.currentValue), DT_LEFT);
     DrawTextIn(dc, fonts.gForcePeak,
-        Ref(available ? GComfortColor(reading.peak) : pal.textLabel), peak,
-        RECT{DialTextLeft(dial, kClassicTextInset), 75, compositeWidth - 6, 93}, DT_LEFT);
+        Ref(available ? GComfortColor(reading.peak) : pal.textLabel), peak, RegionRect(regions.peakValue),
+        DT_LEFT);
     GdiFlush();
 }
 
