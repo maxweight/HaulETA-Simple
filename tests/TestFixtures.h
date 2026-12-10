@@ -407,18 +407,9 @@ PanelRegion BelowPanel(const SurfaceFrame& frame) {
         frame.PanelHeight() + frame.Margin()};
 }
 
-PanelRegion HeaderSearch(const PanelGeometry& geometry, const SurfaceFrame& frame) {
-    return PanelRegion{geometry.speedColumnWidth, RimClearance, frame.PanelWidth() - RimClearance,
-        frame.PanelHeight() / 4};
-}
-
 PanelRegion BarSearch(const PanelGeometry& geometry, const SurfaceFrame& frame) {
     return PanelRegion{geometry.speedColumnWidth + (frame.PanelWidth() - geometry.speedColumnWidth) / 2, 0,
         frame.PanelWidth(), frame.PanelHeight()};
-}
-
-PanelRegion ValueTailSearch(const SurfaceFrame& frame) {
-    return PanelRegion{frame.PanelWidth() * 3 / 4, 0, frame.PanelWidth(), frame.PanelHeight()};
 }
 
 constexpr bool FaceInkPixel(uint32_t p) {
@@ -525,19 +516,6 @@ std::vector<RowBand> FilledBands(const PixelSnapshot& before, const SurfaceFrame
     std::vector<RowBand> bands;
     for (int y = region.top; y < region.bottom; ++y) {
         if (LongestChangeRun(before, after, y, region) < BarRunFloor) continue;
-        AppendBandRow(bands, y);
-    }
-    return bands;
-}
-
-std::vector<RowBand> ChangedRowBands(const PixelSnapshot& before, const SurfaceFrame& after,
-    const PanelRegion& region) {
-    std::vector<RowBand> bands;
-    for (int y = region.top; y < region.bottom; ++y) {
-        bool changed = false;
-        for (int x = region.left; x < region.right && !changed; ++x)
-            changed = before.PanelAt(x, y) != PanelPixel(after, x, y);
-        if (!changed) continue;
         AppendBandRow(bands, y);
     }
     return bands;
@@ -672,23 +650,6 @@ ColumnSpan WidestRowDifference(const SurfaceFrame& frame, const PanelRegion& reg
         }
     }
     return best;
-}
-
-struct ValueRows {
-    std::vector<RowBand> bands;
-    PixelBounds latitude{0, 0, -1, -1};
-    PixelBounds longitudinal{0, 0, -1, -1};
-};
-
-ValueRows MeasureValueRows(const PixelSnapshot& before, const SurfaceFrame& flipped, const PanelRegion& tail) {
-    ValueRows rows;
-    rows.bands = ChangedRowBands(before, flipped, tail);
-    if (rows.bands.size() != 2) return rows;
-    const PanelRegion latitudeRows{tail.left, rows.bands.front().top, tail.right, rows.bands.front().bottom};
-    const PanelRegion longitudinalRows{tail.left, rows.bands.back().top, tail.right, rows.bands.back().bottom};
-    rows.latitude = InkBounds(flipped, latitudeRows, IsLatitudeInk);
-    rows.longitudinal = InkBounds(flipped, longitudinalRows, IsLongitudinalInk);
-    return rows;
 }
 
 uint32_t MedianRowColour(const SurfaceFrame& frame, int row, const PanelRegion& region) {

@@ -142,6 +142,39 @@ TEST_CASE("the classic header, reading and peak lie inside the g meter column") 
     }
 }
 
+TEST_CASE("the compact header, captions and values lie inside the g meter column") {
+    for (const bool showGMeter : {false, true}) {
+        for (const bool gMeterSeparate : {false, true}) {
+            const PanelGeometry geometry =
+                LayoutPanels(PanelChoice(GMeterDisplayMode::Compact, showGMeter, gMeterSeparate));
+            const PanelRegion column = GMeterColumnArea(geometry);
+            const PanelRegion card = CardArea(geometry);
+            const PanelRegion header = geometry.regions.header;
+            const PanelRegion latitudeCaption = geometry.regions.latitudeCaption;
+            const PanelRegion longitudeCaption = geometry.regions.longitudeCaption;
+            const PanelRegion latitudeValue = geometry.regions.latitudeValue;
+            const PanelRegion longitudeValue = geometry.regions.longitudeValue;
+            for (const PanelRegion& region :
+                {header, latitudeCaption, longitudeCaption, latitudeValue, longitudeValue}) {
+                CHECK(region.Width() > 0);
+                CHECK(region.Height() > 0);
+                CHECK(Within(region, column));
+                const PanelRegion inCard{region.left - geometry.CardColumnLeft(), region.top,
+                    region.right - geometry.CardColumnLeft(), region.bottom};
+                CHECK(Within(inCard, card));
+            }
+            CHECK(header.bottom <= latitudeCaption.top);
+            CHECK(latitudeCaption.bottom <= longitudeCaption.top);
+            CHECK(longitudeCaption.top - latitudeCaption.top == longitudeValue.top - latitudeValue.top);
+            CHECK(latitudeCaption.left == latitudeValue.left);
+            CHECK(longitudeCaption.left == longitudeValue.left);
+            CHECK(latitudeValue.top < latitudeCaption.bottom);
+            CHECK(longitudeValue.top < longitudeCaption.bottom);
+            CHECK(header.left < latitudeValue.left);
+        }
+    }
+}
+
 TEST_CASE("the panel interior lies inside the rim of the main panel and of the card") {
     for (const GMeterDisplayModeEntry& entry : kGMeterDisplayModes) {
         for (const bool showGMeter : {false, true}) {

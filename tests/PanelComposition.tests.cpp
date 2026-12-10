@@ -763,7 +763,7 @@ TEST_CASE("a negligible lateral reading renders without a signed zero") {
         request.gForce.peak = 0.4;
         const PanelFrames positive = compositor.Render(request);
         const PixelSnapshot positivePixels(positive.main);
-        const PixelBounds latitude = InkBounds(positive.main, ValueTailSearch(positive.main), IsLatitudeInk);
+        const PixelBounds latitude = InkBounds(positive.main, positive.geometry.regions.latitudeValue, IsLatitudeInk);
         REQUIRE_FALSE(latitude.Empty());
 
         request.gForce.bodyG = Vec2{-0.001f, -0.4f};
@@ -809,6 +809,7 @@ TEST_CASE("the g meter dial renders identically in every display mode and theme"
 TEST_CASE("compact mode renders axis-coloured values in separate rows") {
     MainPanelCompositor compositor{PanelTextures{}};
     for (const bool light : {false, true}) {
+        CAPTURE(light);
         MainPanelRequest request;
         request.lightTheme = light;
         request.gMeterDisplayMode = GMeterDisplayMode::Compact;
@@ -818,31 +819,21 @@ TEST_CASE("compact mode renders axis-coloured values in separate rows") {
         request.gForce.peak = 0.20;
         const PanelFrames frame = compositor.Render(request);
         const PanelRegion column = GMeterColumn(frame.geometry, frame.main);
-        const PanelRegion tail = ValueTailSearch(frame.main);
+        const PanelRegions& regions = frame.geometry.regions;
         const PixelSnapshot inG(frame.main);
 
         request.gForce.bodyG = Vec2{0.16f, -0.06f};
         const PanelFrames flipped = compositor.Render(request);
-        const ValueRows rows = MeasureValueRows(inG, flipped.main, tail);
-        REQUIRE(rows.bands.size() == 2);
-        REQUIRE_FALSE(rows.latitude.Empty());
-        REQUIRE_FALSE(rows.longitudinal.Empty());
-        CHECK(rows.bands.front().bottom <= rows.bands.back().top);
-        CHECK(rows.latitude.right < column.right - 1);
-        CHECK(rows.longitudinal.right < column.right - 1);
-        CHECK(std::abs(rows.latitude.right - rows.longitudinal.right) <= 2);
+        const PixelBounds latitude = InkBounds(flipped.main, regions.latitudeValue, IsLatitudeInk);
+        const PixelBounds longitudinal = InkBounds(flipped.main, regions.longitudeValue, IsLongitudinalInk);
+        REQUIRE_FALSE(latitude.Empty());
+        REQUIRE_FALSE(longitudinal.Empty());
+        CHECK(latitude.bottom <= longitudinal.top);
+        CHECK(latitude.right < column.right - 1);
+        CHECK(longitudinal.right < column.right - 1);
+        CHECK(std::abs(latitude.right - longitudinal.right) <= 2);
         CHECK(ChangedPixels(inG, flipped.main, column) > 0);
-
-        request.gForce.bodyG = Vec2{-0.16f, 0.06f};
-        request.accelerationUnit = AccelerationUnit::MetersPerSecondSquared;
-        const PanelFrames inMetric = compositor.Render(request);
-        const auto headerInk = [light](uint32_t p) { return HasTextInk(p, light); };
-        const PanelRegion metricHeader =
-            RegionOf(InkBounds(inMetric.main, HeaderSearch(inMetric.geometry, inMetric.main), headerInk));
-        REQUIRE(metricHeader.right > metricHeader.left);
-        CHECK(ChangedPixels(inG, inMetric.main, metricHeader) > 0);
-        CHECK(ChangedPixels(inG, inMetric.main, column) > 0);
-        CHECK(ChangedPixels(inG, inMetric.main, SpeedColumn(inMetric.geometry, inMetric.main)) == 0);
+        CHECK(ChangedPixels(inG, flipped.main, SpeedColumn(frame.geometry, frame.main)) == 0);
     }
 }
 
@@ -862,24 +853,54 @@ TEST_CASE("compact mode renders every language header without overlap or clippin
             request.gForce.trail = {Vec2{0.0f, 0.0f}, Vec2{-1.5f, 1.5f}};
             const PanelFrames frame = compositor.Render(request);
             const auto headerInk = [light](uint32_t p) { return HasTextInk(p, light); };
-            const PanelRegion header = HeaderSearch(frame.geometry, frame.main);
-            const PixelBounds titleAndPeak = InkBounds(frame.main, header, headerInk);
+            const PanelRegions& regions = frame.geometry.regions;
+            const PixelBounds titleAndPeak = InkBounds(frame.main, regions.header, headerInk);
             REQUIRE_FALSE(titleAndPeak.Empty());
-            CHECK(titleAndPeak.right < frame.main.PanelWidth() - 1);
-            CHECK(WidestEmptyGap(frame.main, header, headerInk).Width() >= 2);
+            CHECK(titleAndPeak.right < regions.header.right);
+            CHECK(WidestEmptyGap(frame.main, regions.header, headerInk).Width() >= 2);
 
             const PanelRegion column = GMeterColumn(frame.geometry, frame.main);
-            const PanelRegion tail = ValueTailSearch(frame.main);
-            const PixelSnapshot inMetric(frame.main);
             request.gForce.bodyG = Vec2{1.5f, -1.5f};
             const PanelFrames flipped = compositor.Render(request);
-            const ValueRows rows = MeasureValueRows(inMetric, flipped.main, tail);
-            REQUIRE(rows.bands.size() == 2);
-            CHECK_FALSE(rows.latitude.Empty());
-            CHECK_FALSE(rows.longitudinal.Empty());
-            CHECK(rows.latitude.right < column.right - 1);
-            CHECK(rows.longitudinal.right < column.right - 1);
+            const PixelBounds latitude = InkBounds(flipped.main, regions.latitudeValue, IsLatitudeInk);
+            const PixelBounds longitudinal = InkBounds(flipped.main, regions.longitudeValue, IsLongitudinalInk);
+            CHECK_FALSE(latitude.Empty());
+            CHECK_FALSE(longitudinal.Empty());
+            CHECK(latitude.right < column.right - 1);
+            CHECK(longitudinal.right < column.right - 1);
         }
+    }
+}
+
+TEST_CASE("the compact readouts render inside their named regions") {
+    MainPanelCompositor compositor{PanelTextures{}};
+    for (const bool light : {false, true}) {
+        CAPTURE(light);
+        MainPanelRequest request;
+        request.lightTheme = light;
+        request.gMeterDisplayMode = GMeterDisplayMode::Compact;
+        request.gForce.available = true;
+        request.gForce.bodyG = Vec2{0.24f, -0.12f};
+        request.gForce.magnitude = 0.27;
+        request.gForce.peak = 0.35;
+        const auto headerInk = [light](uint32_t p) { return HasTextInk(p, light); };
+
+        const PanelFrames inG = compositor.Render(request);
+        const PixelSnapshot inGPixels(inG.main);
+        const PanelRegions& regions = inG.geometry.regions;
+        CHECK_FALSE(InkBounds(inG.main, regions.header, headerInk).Empty());
+        CHECK_FALSE(InkBounds(inG.main, regions.latitudeCaption, headerInk).Empty());
+        CHECK_FALSE(InkBounds(inG.main, regions.longitudeCaption, headerInk).Empty());
+        CHECK_FALSE(InkBounds(inG.main, regions.latitudeValue, IsLatitudeInk).Empty());
+        CHECK_FALSE(InkBounds(inG.main, regions.longitudeValue, IsLongitudinalInk).Empty());
+
+        request.accelerationUnit = AccelerationUnit::MetersPerSecondSquared;
+        const PanelFrames inMetric = compositor.Render(request);
+        CHECK(ChangedPixels(inGPixels, inMetric.main, regions.latitudeValue) > 0);
+        CHECK(ChangedPixels(inGPixels, inMetric.main, regions.longitudeValue) > 0);
+        CHECK(ChangedPixels(inGPixels, inMetric.main, regions.header) > 0);
+        CHECK(ChangedPixels(inGPixels, inMetric.main, regions.latitudeCaption) == 0);
+        CHECK(ChangedPixels(inGPixels, inMetric.main, regions.longitudeCaption) == 0);
     }
 }
 
