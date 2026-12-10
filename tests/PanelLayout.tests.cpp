@@ -33,6 +33,11 @@ PanelRegion CardArea(const PanelGeometry& geometry) {
     return PanelRegion{0, 0, geometry.card.width, geometry.card.height};
 }
 
+PanelRegion InCard(const PanelGeometry& geometry, const PanelRegion& region) {
+    return PanelRegion{region.left - geometry.CardColumnLeft(), region.top,
+        region.right - geometry.CardColumnLeft(), region.bottom};
+}
+
 bool Within(const PanelRegion& region, const PanelRegion& area) {
     return region.left >= area.left && region.top >= area.top && region.right <= area.right &&
         region.bottom <= area.bottom;
@@ -101,13 +106,12 @@ TEST_CASE("the g meter dial lies inside the g meter column and inside the card")
             for (const bool gMeterSeparate : {false, true}) {
                 const PanelGeometry geometry = LayoutPanels(PanelChoice(entry.mode, showGMeter, gMeterSeparate));
                 const PanelRegion dial = geometry.regions.gMeterDial;
-                const PanelRegion dialInCard{dial.left - geometry.CardColumnLeft(), dial.top,
-                    dial.right - geometry.CardColumnLeft(), dial.bottom};
+                CHECK(dial.Width() == dial.Height());
                 CHECK(dial.Width() > 0);
                 CHECK(dial.Height() > 0);
                 CHECK(Within(dial, GMeterColumnArea(geometry)));
                 CHECK(Within(dial, CardColumnArea(geometry)));
-                CHECK(Within(dialInCard, CardArea(geometry)));
+                CHECK(Within(InCard(geometry, dial), CardArea(geometry)));
             }
         }
     }
@@ -128,9 +132,7 @@ TEST_CASE("the classic header, reading and peak lie inside the g meter column") 
                 CHECK(region.Width() > 0);
                 CHECK(region.Height() > 0);
                 CHECK(Within(region, column));
-                const PanelRegion inCard{region.left - geometry.CardColumnLeft(), region.top,
-                    region.right - geometry.CardColumnLeft(), region.bottom};
-                CHECK(Within(inCard, card));
+                CHECK(Within(InCard(geometry, region), card));
             }
             CHECK(header.bottom <= current.top);
             CHECK(current.bottom <= caption.top);
@@ -159,9 +161,7 @@ TEST_CASE("the compact header, captions and values lie inside the g meter column
                 CHECK(region.Width() > 0);
                 CHECK(region.Height() > 0);
                 CHECK(Within(region, column));
-                const PanelRegion inCard{region.left - geometry.CardColumnLeft(), region.top,
-                    region.right - geometry.CardColumnLeft(), region.bottom};
-                CHECK(Within(inCard, card));
+                CHECK(Within(InCard(geometry, region), card));
             }
             CHECK(header.bottom <= latitudeCaption.top);
             CHECK(latitudeCaption.bottom <= longitudeCaption.top);
@@ -198,9 +198,7 @@ TEST_CASE("the detailed readouts, bands and divider lie inside the g meter colum
                 CHECK(region.Width() > 0);
                 CHECK(region.Height() > 0);
                 CHECK(Within(region, column));
-                const PanelRegion inCard{region.left - geometry.CardColumnLeft(), region.top,
-                    region.right - geometry.CardColumnLeft(), region.bottom};
-                CHECK(Within(inCard, card));
+                CHECK(Within(InCard(geometry, region), card));
             }
             CHECK(header.bottom <= latitudeCaption.top);
             CHECK(latitudeCaption.bottom <= longitudeCaption.top);

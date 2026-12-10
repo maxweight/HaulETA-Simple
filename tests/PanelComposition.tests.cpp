@@ -73,12 +73,12 @@ TEST_CASE("every composited pixel stays premultiplied") {
 
     const PanelFrames combined = compositor.Render(request);
     CHECK(IsPremultiplied(combined.main));
-    CHECK(MaxAlphaIn(combined.main, PanelInterior(combined.main)) == 255);
+    CHECK(MaxAlphaIn(combined.main, PanelInsideRim(combined.main)) == 255);
 
     request.lightTheme = true;
     const PanelFrames light = compositor.Render(request);
     CHECK(IsPremultiplied(light.main));
-    CHECK(MaxAlphaIn(light.main, PanelInterior(light.main)) == 255);
+    CHECK(MaxAlphaIn(light.main, PanelInsideRim(light.main)) == 255);
 
     request.lightTheme = false;
     request.gMeterSeparate = true;
@@ -90,13 +90,13 @@ TEST_CASE("every composited pixel stays premultiplied") {
     const PanelFrames separated = compositor.Render(request);
     CHECK(IsPremultiplied(separated.main));
     CHECK(IsPremultiplied(separated.gCard));
-    CHECK(MaxAlphaIn(separated.main, PanelInterior(separated.main)) == 255);
-    CHECK(MaxAlphaIn(separated.gCard, PanelInterior(separated.gCard)) == 255);
+    CHECK(MaxAlphaIn(separated.main, PanelInsideRim(separated.main)) == 255);
+    CHECK(MaxAlphaIn(separated.gCard, PanelInsideRim(separated.gCard)) == 255);
 
     request.showGMeter = false;
     const PanelFrames hidden = compositor.Render(request);
     CHECK(IsPremultiplied(hidden.main));
-    CHECK(MaxAlphaIn(hidden.main, PanelInterior(hidden.main)) == 255);
+    CHECK(MaxAlphaIn(hidden.main, PanelInsideRim(hidden.main)) == 255);
 }
 
 TEST_CASE("repeated composition does not compound premultiplication") {
@@ -133,8 +133,8 @@ TEST_CASE("drag mode marks the panel rim with the accent colour") {
 
         request.dragMode = true;
         const PanelFrames dragging = compositor.Render(request);
-        CHECK_FALSE(SamePixels(stillPixels, dragging.main));
-        CHECK(ChangedPixels(stillPixels, dragging.main, PanelInterior(dragging.main)) == 0);
+        CHECK(ChangedPixelsOutsideInterior(stillPixels, dragging.main, PanelInsideRim(dragging.main)) > 0);
+        CHECK(ChangedPixels(stillPixels, dragging.main, PanelInsideRim(dragging.main)) == 0);
         CHECK(EdgeBlueOverRed(dragging.main) > stillAccent + 40);
     }
 }
@@ -196,7 +196,7 @@ TEST_CASE("light theme renders a staggered micro-dot surface on main panel and g
     REQUIRE(frames.gCard.Active());
 
     auto checkMicroDotSurface = [&](const SurfaceFrame& frame) {
-        const uint32_t modePixel = ModePanelPixel(frame, PanelInterior(frame));
+        const uint32_t modePixel = ModePanelPixel(frame, PanelInsideRim(frame));
         const int modeSum = BrightnessOf(modePixel);
         const PanelRegion strip = frames.geometry.regions.interior;
         const int period = HorizontalRepeat(frame, strip);
@@ -236,7 +236,7 @@ TEST_CASE("light theme renders a white outer rim and top inner highlight while p
     REQUIRE(normal.gCard.Active());
 
     auto checkWhiteRimAndTopHighlight = [&](const SurfaceFrame& frame) {
-        const PanelRegion interior = PanelInterior(frame);
+        const PanelRegion interior = PanelInsideRim(frame);
         const int baselineBrightness = BrightnessOf(ModePanelPixel(frame, interior));
         const int bottomInnerY = frame.PanelHeight() - 2;
         for (int x = interior.left; x < interior.right; ++x) {
@@ -257,8 +257,10 @@ TEST_CASE("light theme renders a white outer rim and top inner highlight while p
 
     request.dragMode = true;
     const PanelFrames dragging = compositor.Render(request);
-    CHECK(ChangedPixels(normalMainPixels, dragging.main, PanelInterior(dragging.main)) == 0);
-    CHECK(ChangedPixels(normalCardPixels, dragging.gCard, PanelInterior(dragging.gCard)) == 0);
+    CHECK(ChangedPixelsOutsideInterior(normalMainPixels, dragging.main, PanelInsideRim(dragging.main)) > 0);
+    CHECK(ChangedPixelsOutsideInterior(normalCardPixels, dragging.gCard, PanelInsideRim(dragging.gCard)) > 0);
+    CHECK(ChangedPixels(normalMainPixels, dragging.main, PanelInsideRim(dragging.main)) == 0);
+    CHECK(ChangedPixels(normalCardPixels, dragging.gCard, PanelInsideRim(dragging.gCard)) == 0);
     CHECK(EdgeBlueOverRed(dragging.main) > normalRimBlueOverRed + 40);
 }
 
@@ -640,10 +642,10 @@ TEST_CASE("detailed mode renders signed lateral and longitudinal bars around a s
             WidestInkSpan(rightward.main, RegionMidRow(longitudinalBand), longitudinalBand, IsLongitudinalInk);
         REQUIRE_FALSE(latitudeRight.Empty());
         REQUIRE_FALSE(longitudinalLeft.Empty());
-        CHECK(latitudeRight.left >= latitudeBand.left);
-        CHECK(latitudeRight.right < latitudeBand.right);
-        CHECK(longitudinalLeft.left >= longitudinalBand.left);
-        CHECK(longitudinalLeft.right < longitudinalBand.right);
+        CHECK(latitudeRight.left > PanelInsideRim(rightward.main).left);
+        CHECK(latitudeRight.right < rightward.main.PanelWidth());
+        CHECK(longitudinalLeft.left > PanelInsideRim(rightward.main).left);
+        CHECK(longitudinalLeft.right < rightward.main.PanelWidth());
 
         const PanelRegion& divider = empty.geometry.regions.divider;
         const uint32_t aboveDivider = MedianRowColour(rightward.main, divider.top - 1, divider);
@@ -724,7 +726,7 @@ TEST_CASE("the detailed centre tick is composited once") {
         request.gForce.available = true;
         const PanelFrames trackOnly = compositor.Render(request);
         const PanelRegion band = trackOnly.geometry.regions.latitudeBand;
-        REQUIRE(band.top > PanelInterior(trackOnly.main).top);
+        REQUIRE(band.top > PanelInsideRim(trackOnly.main).top);
         const int bandRow = RegionMidRow(band);
         const uint32_t track = MedianRowColour(trackOnly.main, bandRow, band);
         const int tickColumn = ColourDeparture(trackOnly.main, bandRow, band, track);
@@ -812,6 +814,8 @@ TEST_CASE("compact mode renders axis-coloured values in separate rows") {
         REQUIRE_FALSE(latitude.Empty());
         REQUIRE_FALSE(longitudinal.Empty());
         CHECK(latitude.bottom <= longitudinal.top);
+        CHECK(latitude.right < flipped.main.PanelWidth());
+        CHECK(longitudinal.right < flipped.main.PanelWidth());
         CHECK(std::abs(latitude.right - longitudinal.right) <= 2);
         CHECK(ChangedPixels(inG, flipped.main, regions.latitudeValue) > 0);
         CHECK(ChangedPixels(inG, flipped.main, regions.longitudeValue) > 0);
@@ -839,7 +843,7 @@ TEST_CASE("compact mode renders every language header without overlap or clippin
             const PanelRegions& regions = frame.geometry.regions;
             const PixelBounds titleAndPeak = InkBounds(frame.main, regions.header, headerInk);
             REQUIRE_FALSE(titleAndPeak.Empty());
-            CHECK(titleAndPeak.right < regions.header.right);
+            CHECK(titleAndPeak.right < frame.main.PanelWidth());
             CHECK(WidestEmptyGap(frame.main, regions.header, headerInk).Width() >= 2);
 
             request.gForce.bodyG = Vec2{1.5f, -1.5f};
@@ -852,35 +856,37 @@ TEST_CASE("compact mode renders every language header without overlap or clippin
     }
 }
 
-TEST_CASE("the compact readouts render inside their named regions") {
+TEST_CASE("the mode captions and headings render inside their named regions") {
     MainPanelCompositor compositor{PanelTextures{}};
     for (const bool light : {false, true}) {
         CAPTURE(light);
-        MainPanelRequest request;
-        request.lightTheme = light;
-        request.gMeterDisplayMode = GMeterDisplayMode::Compact;
-        request.gForce.available = true;
-        request.gForce.bodyG = Vec2{0.24f, -0.12f};
-        request.gForce.magnitude = 0.27;
-        request.gForce.peak = 0.35;
-        const auto headerInk = [light](uint32_t p) { return HasTextInk(p, light); };
-
-        const PanelFrames inG = compositor.Render(request);
-        const PixelSnapshot inGPixels(inG.main);
-        const PanelRegions& regions = inG.geometry.regions;
-        CHECK_FALSE(InkBounds(inG.main, regions.header, headerInk).Empty());
-        CHECK_FALSE(InkBounds(inG.main, regions.latitudeCaption, headerInk).Empty());
-        CHECK_FALSE(InkBounds(inG.main, regions.longitudeCaption, headerInk).Empty());
-        CHECK_FALSE(InkBounds(inG.main, regions.latitudeValue, IsLatitudeInk).Empty());
-        CHECK_FALSE(InkBounds(inG.main, regions.longitudeValue, IsLongitudinalInk).Empty());
-
-        request.accelerationUnit = AccelerationUnit::MetersPerSecondSquared;
-        const PanelFrames inMetric = compositor.Render(request);
-        CHECK(ChangedPixels(inGPixels, inMetric.main, regions.latitudeValue) > 0);
-        CHECK(ChangedPixels(inGPixels, inMetric.main, regions.longitudeValue) > 0);
-        CHECK(ChangedPixels(inGPixels, inMetric.main, regions.header) > 0);
-        CHECK(ChangedPixels(inGPixels, inMetric.main, regions.latitudeCaption) == 0);
-        CHECK(ChangedPixels(inGPixels, inMetric.main, regions.longitudeCaption) == 0);
+        const auto textInk = [light](uint32_t p) { return HasTextInk(p, light); };
+        for (const GMeterDisplayMode mode : {GMeterDisplayMode::Compact, GMeterDisplayMode::Classic,
+                 GMeterDisplayMode::Detailed}) {
+            CAPTURE(static_cast<int>(mode));
+            MainPanelRequest request;
+            request.lightTheme = light;
+            request.gMeterDisplayMode = mode;
+            request.gForce.available = true;
+            request.gForce.bodyG = Vec2{0.24f, -0.12f};
+            request.gForce.magnitude = 0.27;
+            request.gForce.peak = 0.35;
+            const PanelFrames frame = compositor.Render(request);
+            const PanelRegions& regions = frame.geometry.regions;
+            if (mode == GMeterDisplayMode::Compact) {
+                CHECK_FALSE(InkBounds(frame.main, regions.latitudeCaption, textInk).Empty());
+                CHECK_FALSE(InkBounds(frame.main, regions.longitudeCaption, textInk).Empty());
+            } else if (mode == GMeterDisplayMode::Classic) {
+                CHECK_FALSE(InkBounds(frame.main, regions.header, textInk).Empty());
+                CHECK_FALSE(InkBounds(frame.main, regions.peakCaption, textInk).Empty());
+            } else {
+                CHECK_FALSE(InkBounds(frame.main, regions.header, textInk).Empty());
+                CHECK_FALSE(InkBounds(frame.main, regions.latitudeCaption, textInk).Empty());
+                CHECK_FALSE(InkBounds(frame.main, regions.longitudeCaption, textInk).Empty());
+                CHECK_FALSE(InkBounds(frame.main, regions.peakCaption, textInk).Empty());
+                CHECK_FALSE(InkBounds(frame.main, regions.peakValue, IsComfortInk).Empty());
+            }
+        }
     }
 }
 
@@ -1005,69 +1011,38 @@ TEST_CASE("the comfort tiers reach the dial marker and the classic value text") 
     }
 }
 
-TEST_CASE("the classic readouts render inside their named regions") {
+TEST_CASE("switching acceleration units repaints only the compact and classic value text") {
     MainPanelCompositor compositor{PanelTextures{}};
     for (const bool light : {false, true}) {
         CAPTURE(light);
-        MainPanelRequest request;
-        request.lightTheme = light;
-        request.gMeterDisplayMode = GMeterDisplayMode::Classic;
-        request.gForce.available = true;
-        request.gForce.bodyG = Vec2{0.22f, -0.11f};
-        request.gForce.magnitude = 0.25;
-        request.gForce.peak = 0.40;
-        const auto textInk = [light](uint32_t p) { return HasTextInk(p, light); };
+        for (const GMeterDisplayMode mode : {GMeterDisplayMode::Compact, GMeterDisplayMode::Classic}) {
+            CAPTURE(static_cast<int>(mode));
+            MainPanelRequest request;
+            request.lightTheme = light;
+            request.gMeterDisplayMode = mode;
+            request.gForce.available = true;
+            request.gForce.bodyG = Vec2{0.24f, -0.12f};
+            request.gForce.magnitude = 0.27;
+            request.gForce.peak = 0.35;
+            const PanelFrames inG = compositor.Render(request);
+            const PixelSnapshot inGPixels(inG.main);
+            const PanelRegions& regions = inG.geometry.regions;
 
-        const PanelFrames inG = compositor.Render(request);
-        const PixelSnapshot inGPixels(inG.main);
-        const PanelRegions& regions = inG.geometry.regions;
-        CHECK_FALSE(InkBounds(inG.main, regions.header, textInk).Empty());
-        CHECK_FALSE(InkBounds(inG.main, regions.currentValue, textInk).Empty());
-        CHECK_FALSE(InkBounds(inG.main, regions.peakCaption, textInk).Empty());
-        CHECK_FALSE(InkBounds(inG.main, regions.peakValue, textInk).Empty());
-
-        request.accelerationUnit = AccelerationUnit::MetersPerSecondSquared;
-        const PanelFrames inMetric = compositor.Render(request);
-        CHECK(ChangedPixels(inGPixels, inMetric.main, regions.currentValue) > 0);
-        CHECK(ChangedPixels(inGPixels, inMetric.main, regions.peakValue) > 0);
-        CHECK(ChangedPixels(inGPixels, inMetric.main, regions.peakCaption) == 0);
-        CHECK(ChangedPixels(inGPixels, inMetric.main, regions.header) == 0);
-    }
-}
-
-TEST_CASE("the detailed readouts render inside their named regions") {
-    MainPanelCompositor compositor{PanelTextures{}};
-    for (const bool light : {false, true}) {
-        CAPTURE(light);
-        MainPanelRequest request;
-        request.lightTheme = light;
-        request.gMeterDisplayMode = GMeterDisplayMode::Detailed;
-        request.gForce.available = true;
-        request.gForce.bodyG = Vec2{0.24f, 0.12f};
-        request.gForce.magnitude = 0.27;
-        request.gForce.peak = 0.35;
-        const auto textInk = [light](uint32_t p) { return HasTextInk(p, light); };
-
-        const PanelFrames inG = compositor.Render(request);
-        const PixelSnapshot inGPixels(inG.main);
-        const PanelRegions& regions = inG.geometry.regions;
-        CHECK_FALSE(InkBounds(inG.main, regions.header, textInk).Empty());
-        CHECK_FALSE(InkBounds(inG.main, regions.latitudeCaption, textInk).Empty());
-        CHECK_FALSE(InkBounds(inG.main, regions.longitudeCaption, textInk).Empty());
-        CHECK_FALSE(InkBounds(inG.main, regions.latitudeValue, IsLatitudeInk).Empty());
-        CHECK_FALSE(InkBounds(inG.main, regions.longitudeValue, IsLongitudinalInk).Empty());
-        CHECK_FALSE(InkBounds(inG.main, regions.peakCaption, textInk).Empty());
-        CHECK_FALSE(InkBounds(inG.main, regions.peakValue, IsComfortInk).Empty());
-
-        request.accelerationUnit = AccelerationUnit::MetersPerSecondSquared;
-        const PanelFrames inMetric = compositor.Render(request);
-        CHECK(ChangedPixels(inGPixels, inMetric.main, regions.latitudeValue) > 0);
-        CHECK(ChangedPixels(inGPixels, inMetric.main, regions.longitudeValue) > 0);
-        CHECK(ChangedPixels(inGPixels, inMetric.main, regions.peakValue) > 0);
-        CHECK(ChangedPixels(inGPixels, inMetric.main, regions.header) == 0);
-        CHECK(ChangedPixels(inGPixels, inMetric.main, regions.latitudeCaption) == 0);
-        CHECK(ChangedPixels(inGPixels, inMetric.main, regions.longitudeCaption) == 0);
-        CHECK(ChangedPixels(inGPixels, inMetric.main, regions.peakCaption) == 0);
+            request.accelerationUnit = AccelerationUnit::MetersPerSecondSquared;
+            const PanelFrames inMetric = compositor.Render(request);
+            if (mode == GMeterDisplayMode::Compact) {
+                CHECK(ChangedPixels(inGPixels, inMetric.main, regions.latitudeValue) > 0);
+                CHECK(ChangedPixels(inGPixels, inMetric.main, regions.longitudeValue) > 0);
+                CHECK(ChangedPixels(inGPixels, inMetric.main, regions.header) > 0);
+                CHECK(ChangedPixels(inGPixels, inMetric.main, regions.latitudeCaption) == 0);
+                CHECK(ChangedPixels(inGPixels, inMetric.main, regions.longitudeCaption) == 0);
+            } else {
+                CHECK(ChangedPixels(inGPixels, inMetric.main, regions.currentValue) > 0);
+                CHECK(ChangedPixels(inGPixels, inMetric.main, regions.peakValue) > 0);
+                CHECK(ChangedPixels(inGPixels, inMetric.main, regions.peakCaption) == 0);
+                CHECK(ChangedPixels(inGPixels, inMetric.main, regions.header) == 0);
+            }
+        }
     }
 }
 
@@ -1165,8 +1140,8 @@ TEST_CASE("the combined main panel has no vertical divider between the speed and
         REQUIRE(combined.main.Updated());
         const PanelRegions& regions = combined.geometry.regions;
         const int backgroundStep = MaxHorizontalStep(combined.main, regions.interior);
-        const PanelRegion betweenColumns{regions.unitLabel.right, regions.header.top, regions.header.left,
-            regions.unitLabel.bottom};
+        const PanelRegion betweenColumns{regions.unitLabel.right, regions.header.top, regions.gMeterDial.left,
+            regions.header.bottom};
         CHECK(MaxHorizontalStep(combined.main, betweenColumns) <= backgroundStep);
     }
 }

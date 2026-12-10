@@ -121,6 +121,9 @@ struct LayerSet {
 constexpr double kPanelRadius = 18.0;
 
 constexpr double kGFaceRadius = 28.0;
+constexpr int kSignLimitTextHalfWidth = 20;
+constexpr int kSignLimitTextAboveCentre = 13;
+constexpr int kSignLimitTextBelowCentre = 14;
 constexpr int kCompactTitleMinSpan = 24;
 constexpr int kCompactTitleGap = 3;
 constexpr int kCompactPeakRightInset = 1;
@@ -136,14 +139,6 @@ constexpr double RegionCentreX(const PanelRegion& region) {
 constexpr double RegionCentreY(const PanelRegion& region) {
     return (static_cast<double>(region.top) + static_cast<double>(region.bottom)) / 2.0;
 }
-
-constexpr double RegionLeft(const PanelRegion& region) { return static_cast<double>(region.left); }
-
-constexpr double RegionTop(const PanelRegion& region) { return static_cast<double>(region.top); }
-
-constexpr double RegionRight(const PanelRegion& region) { return static_cast<double>(region.right); }
-
-constexpr double RegionBottom(const PanelRegion& region) { return static_cast<double>(region.bottom); }
 
 constexpr double kGFullScale = 0.5;
 constexpr double kGComfortGood = 0.15;
@@ -413,7 +408,8 @@ void DrawSpeedLimitSign(HDC dc, PixelTarget target, const BaseInput& input, cons
     if (hasLimit) _snwprintf_s(limitText, _countof(limitText), _TRUNCATE, L"%ld", limitKmh);
     const int icx = static_cast<int>(cx), icy = static_cast<int>(cy);
     DrawTextIn(dc, limitKmh >= 100 ? fonts.limitWide : fonts.limit, RGB(22, 26, 30), limitText,
-        RECT{icx - 20, icy - 13, icx + 20, icy + 14}, DT_CENTER);
+        RECT{icx - kSignLimitTextHalfWidth, icy - kSignLimitTextAboveCentre,
+            icx + kSignLimitTextHalfWidth, icy + kSignLimitTextBelowCentre}, DT_CENTER);
 }
 
 Rgb GComfortColor(double g) {
@@ -426,9 +422,9 @@ constexpr Rgb LonAxisColor(bool light) { return light ? Rgb{103, 65, 217} : Rgb{
 constexpr double kDividerAlpha = 0.12;
 
 void DrawBidirectionalCenterTick(PixelTarget target, const PanelRegion& band, bool light) {
-    const double top = RegionTop(band);
-    const double bottom = RegionBottom(band);
-    const double cx = (RegionLeft(band) + RegionRight(band)) / 2.0;
+    const double top = static_cast<double>(band.top);
+    const double bottom = static_cast<double>(band.bottom);
+    const double cx = RegionCentreX(band);
     const Rgb color = light ? Rgb{0, 0, 0} : Rgb{255, 255, 255};
     const double alpha = light ? 0.35 : 0.45;
     FillShape(target, cx - 2.0, top - 1.0, cx + 2.0, bottom + 1.0,
@@ -438,11 +434,11 @@ void DrawBidirectionalCenterTick(PixelTarget target, const PanelRegion& band, bo
 }
 
 void DrawBidirectionalTrack(PixelTarget target, const PanelRegion& band, bool light) {
-    const double left = RegionLeft(band);
-    const double top = RegionTop(band);
-    const double right = RegionRight(band);
-    const double bottom = RegionBottom(band);
-    const double radius = (bottom - top) / 2.0;
+    const double left = static_cast<double>(band.left);
+    const double top = static_cast<double>(band.top);
+    const double right = static_cast<double>(band.right);
+    const double bottom = static_cast<double>(band.bottom);
+    const double radius = band.Height() / 2.0;
     const Rgb color = light ? Rgb{0, 0, 0} : Rgb{255, 255, 255};
     FillShape(target, left - 1.0, top - 1.0, right + 1.0, bottom + 1.0,
         [=](double px, double py) { return SdRoundRect(px, py, left, top, right, bottom, radius); },
@@ -457,8 +453,8 @@ constexpr double kCursorRadius = 1.0;
 void DrawPedalCursor(PixelTarget target, const PanelRegion& band, double cursorX, Rgb coreColor, Rgb glowColor, bool light) {
     const double left = cursorX - kCursorHalfWidth;
     const double right = cursorX + kCursorHalfWidth;
-    const double top = RegionTop(band) - kCursorOutsetY;
-    const double bottom = RegionBottom(band) + kCursorOutsetY;
+    const double top = static_cast<double>(band.top) - kCursorOutsetY;
+    const double bottom = static_cast<double>(band.bottom) + kCursorOutsetY;
     FillShape(target, left - 4.0, top - 4.0, right + 4.0, bottom + 4.0,
         [=](double px, double py) { return SdRoundRect(px, py, left, top, right, bottom, kCursorRadius); },
         Solid(glowColor), light ? 0.45 : 0.70, 3.0);
@@ -473,8 +469,8 @@ void DrawPedalCursor(PixelTarget target, const PanelRegion& band, double cursorX
 }
 
 void DrawPedalCursors(PixelTarget target, const PanelRegion& band, const PedalInput& pedals, bool light) {
-    const double cx = (RegionLeft(band) + RegionRight(band)) / 2.0;
-    const double halfSpan = (RegionRight(band) - RegionLeft(band)) / 2.0;
+    const double cx = RegionCentreX(band);
+    const double halfSpan = band.Width() / 2.0;
     struct CursorSpec {
         std::optional<float> input;
         double direction;
@@ -495,17 +491,15 @@ void DrawPedalCursors(PixelTarget target, const PanelRegion& band, const PedalIn
 void DrawBidirectionalBar(PixelTarget target, const PanelRegion& band,
     double valueG, bool available, Rgb startColor, Rgb endColor, bool light) {
     if (available && valueG != 0.0) {
-        const double left = RegionLeft(band);
-        const double top = RegionTop(band);
-        const double right = RegionRight(band);
-        const double bottom = RegionBottom(band);
+        const double top = static_cast<double>(band.top);
+        const double bottom = static_cast<double>(band.bottom);
         const double ratio = std::clamp(std::abs(valueG) / kGFullScale, 0.0, 1.0);
-        const double cx = (left + right) / 2.0;
-        const double span = ((right - left) / 2.0) * ratio;
+        const double cx = RegionCentreX(band);
+        const double span = band.Width() / 2.0 * ratio;
         if (span >= 0.5) {
             const double fillLeft = valueG > 0.0 ? cx : cx - span;
             const double fillRight = valueG > 0.0 ? cx + span : cx;
-            const double radius = (bottom - top) / 2.0;
+            const double radius = band.Height() / 2.0;
             const bool positive = valueG > 0.0;
             const double pillLeft = positive ? std::min(fillLeft - radius, fillRight - 2.0 * radius) : fillLeft;
             const double pillRight = positive ? fillRight : std::max(fillRight + radius, fillLeft + 2.0 * radius);
@@ -555,7 +549,7 @@ void DrawGMeterDial(HDC dc, PixelTarget target, const BaseInput& input, const Pa
     const PanelRegion& dial = input.geometry.regions.gMeterDial;
     const double cx = RegionCentreX(dial);
     const double cy = RegionCentreY(dial);
-    const double R = dial.Height() / 2.0;
+    const double R = dial.Width() / 2.0;
     constexpr double F = kGFaceRadius;
     FillShape(target, cx - R - 5, cy - R - 3, cx + R + 5, cy + R + 7,
         [=](double px, double py) { return SdCircle(px, py, cx, cy + 1.5, R); }, Solid({0, 0, 0}), pal.shadowAlpha, 3.0);

@@ -437,6 +437,19 @@ int ChangedPixels(const PixelSnapshot& before, const SurfaceFrame& after, const 
     return changed;
 }
 
+int ChangedPixelsOutsideInterior(const PixelSnapshot& before, const SurfaceFrame& after,
+    const PanelRegion& interior) {
+    int changed = 0;
+    for (int y = 0; y < after.PanelHeight(); ++y)
+        for (int x = 0; x < after.PanelWidth(); ++x) {
+            const bool inside = x >= interior.left && x < interior.right && y >= interior.top &&
+                y < interior.bottom;
+            if (inside) continue;
+            if (before.PanelAt(x, y) != PanelPixel(after, x, y)) ++changed;
+        }
+    return changed;
+}
+
 constexpr bool IsLatitudeInk(uint32_t p) {
     return BlueOf(p) - RedOf(p) >= InkChannelSeparation && GreenOf(p) - RedOf(p) >= InkChannelSeparation;
 }
@@ -620,7 +633,7 @@ int CornerInset(const SurfaceFrame& frame) {
     return 0;
 }
 
-PanelRegion PanelInterior(const SurfaceFrame& frame) {
+PanelRegion PanelInsideRim(const SurfaceFrame& frame) {
     const int inset = CornerInset(frame);
     return PanelRegion{inset, inset, frame.PanelWidth() - inset, frame.PanelHeight() - inset};
 }
