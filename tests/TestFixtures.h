@@ -282,7 +282,6 @@ void DriveFrame(const FakeScsApi& fake, const MotionStep& step) {
     PublishEvent(fake, SCS_TELEMETRY_EVENT_frame_end);
 }
 
-constexpr int RimClearance = 4;
 constexpr int InkChannelSeparation = 25;
 constexpr int DominantChannelFloor = 150;
 constexpr int PlateHighlightFloor = 400;
@@ -382,19 +381,6 @@ bool SamePixels(const PixelSnapshot& snapshot, const SurfaceFrame& frame) {
         std::equal(snapshot.pixels.begin(), snapshot.pixels.end(), frame.Pixels());
 }
 
-PanelRegion SpeedColumn(const PanelGeometry& geometry, const SurfaceFrame& frame) {
-    return PanelRegion{0, 0, geometry.speedColumnWidth, frame.PanelHeight()};
-}
-
-PanelRegion GMeterColumn(const PanelGeometry& geometry, const SurfaceFrame& frame) {
-    return PanelRegion{geometry.speedColumnWidth, 0, frame.PanelWidth(), frame.PanelHeight()};
-}
-
-PanelRegion InsideRim(const SurfaceFrame& frame) {
-    return PanelRegion{RimClearance, RimClearance, frame.PanelWidth() - RimClearance,
-        frame.PanelHeight() - RimClearance};
-}
-
 PanelRegion BelowPanel(const SurfaceFrame& frame) {
     return PanelRegion{-frame.Margin(), frame.PanelHeight(), frame.PanelWidth() + frame.Margin(),
         frame.PanelHeight() + frame.Margin()};
@@ -427,11 +413,19 @@ int MaxAlphaIn(const SurfaceFrame& frame, const PanelRegion& region) {
     return widest;
 }
 
-int MaxBlueOverRed(const SurfaceFrame& frame, const PanelRegion& region) {
+int EdgeBlueOverRed(const SurfaceFrame& frame) {
     int widest = 0;
-    for (int y = region.top; y < region.bottom; ++y)
-        for (int x = region.left; x < region.right; ++x)
-            widest = std::max(widest, BlueOf(PanelPixel(frame, x, y)) - RedOf(PanelPixel(frame, x, y)));
+    const auto measure = [&widest, &frame](int x, int y) {
+        widest = std::max(widest, BlueOf(PanelPixel(frame, x, y)) - RedOf(PanelPixel(frame, x, y)));
+    };
+    for (int x = 0; x < frame.PanelWidth(); ++x) {
+        measure(x, 0);
+        measure(x, frame.PanelHeight() - 1);
+    }
+    for (int y = 0; y < frame.PanelHeight(); ++y) {
+        measure(0, y);
+        measure(frame.PanelWidth() - 1, y);
+    }
     return widest;
 }
 
@@ -737,9 +731,9 @@ PanelRegion SignFace(const PanelRegion& sign, const SurfaceFrame& frame) {
 }
 
 PanelRegion PlateBrightRegion(const PanelGeometry& geometry, const SurfaceFrame& frame) {
-    const PanelRegion column = GMeterColumn(geometry, frame);
-    const PixelBounds lit = InkBounds(frame, column, PlateHighlight);
-    if (lit.Empty()) return column;
+    const PanelRegion dial = geometry.regions.gMeterDial;
+    const PixelBounds lit = InkBounds(frame, dial, PlateHighlight);
+    if (lit.Empty()) return dial;
     return RegionOf(lit);
 }
 
