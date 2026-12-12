@@ -9,6 +9,9 @@ if ($actualHash -ne $expectedHash) { throw "doctest.h does not match the pinned 
 & (Join-Path $HaulETARoot 'tests\CppRules.Tests.ps1')
 if ($LASTEXITCODE -ne 0) { throw 'The C++ rule gate harness failed.' }
 
+& (Join-Path $HaulETARoot 'tests\Docs.Tests.ps1')
+if ($LASTEXITCODE -ne 0) { throw 'The documentation pairing harness failed.' }
+
 $shell = Enter-DevShell
 Invoke-HaulETAConfigure -Shell $shell
 Invoke-HaulETABuild -Shell $shell -Preset tests
