@@ -57,8 +57,11 @@
 
 - `thirdparty\` 不受注释与词法门禁约束；`build\` 作为生成产物排除在外。
 - `Check-Comments.ps1` 与 `Check-CppRules.ps1` 打印 `<path>:<line>: <finding>`，出现任一违规时以 `1` 退出。
+- `Check-Docs.ps1` 校验配对文档的一致性记录，输出 `<path>: <message>`，通过时不输出任何内容，出现任一不一致时以 `1` 退出。
+- 改动配对文档任一侧后，应以 `.\Check-Docs.ps1 -Write` 重新记录；未重记录的改动会被该门禁与 CI 拒绝。
 - `Gate.Comments` 与 `Gate.CppRules` 两个 CMake 目标在任何编译目标构建之前运行这两个门禁，出现违规即中止。
 - `Test.ps1` 额外执行 `tests\CppRules.Tests.ps1`。
+- `Test.ps1` 额外执行 `tests\Docs.Tests.ps1`。
 - 静态分析经 `Analyze.ps1` 单独运行，非测试单元用 `rulesets\HaulETA.ruleset`，测试用 `rulesets\HaulETA.tests.ruleset`。因 `Build.ps1`、`Test.ps1` 与 `Render-Docs.ps1` 均不运行分析器，贡献者交接改动前应执行 `Analyze.ps1`。
 
 <!-- BCP 14 一致性条款 -->

@@ -94,10 +94,9 @@ function New-InjectedGate {
 }
 
 function Invoke-Gate {
-    param([string]$Directory, [switch]$WriteMode)
+    param([string]$Directory, [string]$Gate = $injectedGate)
     $collected = New-Object System.Collections.Generic.List[string]
-    if ($WriteMode) { $raw = & $injectedGate -Root $Directory -Write }
-    else { $raw = & $injectedGate -Root $Directory }
+    $raw = & $Gate -Root $Directory
     foreach ($item in $raw) { $collected.Add([string]$item) }
     return [pscustomobject]@{ ExitCode = $LASTEXITCODE; Output = $collected }
 }
@@ -319,7 +318,7 @@ $cases = @(
         ExpectedExit = 0
         Contains = @()
         After = {
-            param($dir, $result)
+            param($dir)
             $problems = @()
             $path = Join-Path $dir $recordName
             if (-not (Test-Path -LiteralPath $path)) { $problems += 'the record file was not created' }
@@ -332,7 +331,7 @@ $cases = @(
         ExpectedExit = 0
         Contains = @()
         After = {
-            param($dir, $result)
+            param($dir)
             $problems = @()
             $path = Join-Path $dir $recordName
             $before = [System.IO.File]::ReadAllBytes($path)
@@ -351,7 +350,7 @@ $cases = @(
         ExpectedExit = 0
         Contains = @()
         After = {
-            param($dir, $result)
+            param($dir)
             $problems = @()
             $text = Get-RecordText -Directory $dir
             if ($text.Contains("`r")) { $problems += 'the record file contains a carriage return' }
@@ -378,7 +377,11 @@ $cases = @(
                 '',
                 '## 备注',
                 '',
-                '第二次。'
+                '第二次。',
+                '',
+                '## 备注',
+                '',
+                '第三次。'
             )
             $en = @(
                 '# Sample document',
@@ -393,7 +396,11 @@ $cases = @(
                 '',
                 '## Notes',
                 '',
-                'Second.'
+                'Second.',
+                '',
+                '## Notes',
+                '',
+                'Third.'
             )
             New-Pair -Directory $dir -Zh $zh -En $en
             Invoke-Record -Directory $dir
@@ -401,10 +408,10 @@ $cases = @(
         ExpectedExit = 0
         Contains = @()
         After = {
-            param($dir, $result)
+            param($dir)
             $problems = @()
             $actual = Get-RecordKeys -Text (Get-RecordText -Directory $dir)
-            $expected = @('/示例文档', '/示例文档/备注', '/示例文档/备注~2')
+            $expected = @('/示例文档', '/示例文档/备注', '/示例文档/备注~2', '/示例文档/备注~3')
             if (($actual -join '|') -ne ($expected -join '|')) { $problems += "record keys are '$($actual -join ',')', expected '$($expected -join ',')'" }
             return $problems
         }
@@ -421,7 +428,7 @@ $cases = @(
         ExpectedExit = 0
         Contains = @()
         After = {
-            param($dir, $result)
+            param($dir)
             $problems = @()
             $text = Get-RecordText -Directory $dir
             if ($text.Contains("`r")) { $problems += 'the record file contains a carriage return' }
@@ -470,6 +477,14 @@ $cases = @(
         }
         ExpectedExit = 1
         Contains = @('README.md.i18n.json: section /示例文档/附录 is not recorded')
+    },
+    @{
+        Name = 'repository-documents-are-in-sync'
+        Setup = { param($dir) }
+        Gate = $gate
+        Target = $root
+        ExpectedExit = 0
+        Contains = @()
     }
 )
 
@@ -485,10 +500,14 @@ function Test-Case {
     New-Item -ItemType Directory -Path $dir -Force | Out-Null
     $problems = New-Object System.Collections.Generic.List[string]
     $result = $null
+    $gatePath = $injectedGate
+    if ($Case.Gate) { $gatePath = [string]$Case.Gate }
+    $target = $dir
+    if ($Case.Target) { $target = [string]$Case.Target }
 
     try {
         & $Case.Setup $dir
-        $result = Invoke-Gate -Directory $dir -WriteMode:($Case.WriteMode -eq $true)
+        $result = Invoke-Gate -Directory $target -Gate $gatePath
         if ($result.ExitCode -ne $Case.ExpectedExit) {
             $problems.Add("exit code $($result.ExitCode), expected $($Case.ExpectedExit)")
         }
@@ -503,7 +522,7 @@ function Test-Case {
             $problems.Add("expected no output, found $($result.Output.Count) line(s)")
         }
         if ($Case.ContainsKey('After')) {
-            foreach ($problem in (& $Case.After $dir $result)) { $problems.Add($problem) }
+            foreach ($problem in (& $Case.After $dir)) { $problems.Add($problem) }
         }
     }
     catch {
