@@ -2,6 +2,15 @@
 
 [简体中文](CHANGELOG.md) | [English](CHANGELOG.en.md)
 
+## 0.3.0
+
+- 调整 G-meter 动态：平滑改用 one-euro 滤波，采样节拍由 50 ms 收紧至 33 ms，拖尾保留 36 个样本，`VehicleBodyAcceleration` 取 40 ms 的 `MotionFrame` 窗口
+- `Detailed` 模式的纵向读数带新增油门与制动踏板游标
+- 浅色主题的卡片表面由纸面贴图改为程序化微点表面
+- 移除 `Main panel` 边缘的大灯与驻车灯辉光及对应遥测读取
+- 仓库不再随附预编译 DLL，预编译 DLL 仅由 release 提供
+- 工程与文档：构建迁移到 CMake 与预设并删除手写构建驱动，静态分析拆为独立目标，`README` 与 `CHANGELOG` 改为双语文档并接入文档门禁，工程治理文档转为中文
+
 ## 0.2.0
 
 - 新增加速度显示单位选择（`g` 或 `m/s²`，`[appearance] acceleration_units`），所有 G-meter 视图均按两位小数格式化
