@@ -14,7 +14,7 @@ HaulETA Simple 在一个紧凑的主面板中显示当前限速与车辆所受�
 
 ![HaulETA Simple 的 G-meter 显示模式](docs/gmeter.png)
 
-由左至右为 `Classic`、`Compact` 与 `Detailed` 三种显示模式；上行为深色主题，下行为浅色主题；`Detailed` 的纵向条上显示油门与制动踏板游标。
+由左至右为 `Classic`、`Compact` 与 `Detailed` 三种风格；`Detailed` 的纵向条上显示油门与制动踏板游标。
 
 > 由 **LLM** 构建。插件的代码、设计、贴图流程与文档均与 LLM 协作完成。
 

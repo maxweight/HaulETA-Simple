@@ -16,7 +16,7 @@ HaulETA Simple shows the current speed limit and the acceleration acting on the 
 
 ![HaulETA Simple G-meter display modes](docs/gmeter.png)
 
-From left to right: the `Classic`, `Compact` and `Detailed` display modes. The top row uses the dark theme, the bottom row the light theme; the `Detailed` longitude band carries the throttle and brake pedal cursors.
+From left to right: the `Classic`, `Compact` and `Detailed` styles; the `Detailed` longitude band carries the throttle and brake pedal cursors.
 
 > Built with an **LLM**. The plugin's code, design, texture pipeline, and documentation were all produced in collaboration with an LLM.
 
