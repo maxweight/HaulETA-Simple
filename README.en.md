@@ -8,29 +8,26 @@
 
 **Version 0.2.0** · see [CHANGELOG.md](CHANGELOG.md)
 
-This repository (`maxweight/HaulETA-Simple`) is an independent, heavily customized fork of [Sosan992/HaulETA-Simple](https://github.com/Sosan992/HaulETA-Simple) and does not track upstream releases.
+This repository (`maxweight/HaulETA-Simple`) is an independent fork of [Sosan992/HaulETA-Simple](https://github.com/Sosan992/HaulETA-Simple), heavily customized and not following upstream releases.
 
-HaulETA Simple displays the current speed limit and the G-forces acting on the cab in one compact main panel. The panel supports dark and light themes, allows separating the G-meter into a separate card, and provides six languages.
+HaulETA Simple shows the current speed limit and the acceleration acting on the vehicle in one compact Main panel. The panel provides dark and light themes, can detach the G-meter into a separate card, and is available in six languages.
 
 ![HaulETA Simple preview](docs/preview.png)
 
-> Built with an **LLM** — the plugin's code, design, textures pipeline and documentation were created in collaboration with an LLM.
+> Built with an **LLM**. The plugin's code, design, texture pipeline, and documentation were all produced in collaboration with an LLM.
 
 ---
 
 ## Features
 
 | | |
-|---|---|
-| **Speed limit** | Current speed limit from the GPS as a road-sign style speed limit badge. |
-| **G-meter** | Displays cab lateral and longitudinal forces computed from `VehicleBodyVelocity`, orientation, and physics timestamps (including turning centripetal acceleration) in `Classic` (dial), `Compact`, or `Detailed` (bidirectional bars) mode, in `g` or `m/s²`. |
-| **Themes** | *Dark (carbon)*: carbon fibre and brushed metal. *Light*: micro-dot card with soft shadow, violet accents, and a violet frame around the G-meter face. |
-| **Separate G-meter** | Show the G-meter as a separate card anywhere on screen; the main panel shrinks to the speed limit column. |
-| **Show / hide** | Show or hide the G-meter; the main panel adapts automatically. |
-| **Units** | Speed limit in `km/h` or `mph`; acceleration in `g` or `m/s²`. |
+| --- | --- |
+| **Speed limit** | The current speed limit as a speed-limit sign, in `km/h` or `mph`. |
+| **G-meter** | The acceleration acting on the vehicle, covering centripetal and longitudinal acceleration, in several visual styles and with `g` or `m/s²` as the unit; the G-meter can be detached from the Main panel or hidden |
+| **Themes** | *Dark (carbon)*: carbon fibre and brushed metal. *Light*: micro-dot card with a soft shadow, violet accents, and a violet frame around the G-meter face. |
 | **Languages** | English (default), Magyar, Русский, Türkçe, Deutsch, Polski. |
-| **TM Real Walk aware** | With the TM Real Walk plugin, the panels hide while walking outside the truck and return when sitting back inside. |
-| **Smooth & light** | Anti-aliased drawing with per-pixel transparency; animations run only during active changes. |
+| **TM Real Walk aware** | With the TM Real Walk plugin, the panels hide while walking outside the truck and return once the driver sits back inside. |
+| **Smooth & light** | Anti-aliased drawing with per-pixel transparency; animations run only while values actually change. |
 
 ## Requirements
 
@@ -39,33 +36,27 @@ HaulETA Simple displays the current speed limit and the G-forces acting on the c
 
 ## Installation
 
-1. Download [`bin/HaulETA.dll`](bin/HaulETA.dll) from this repository (or build from source using the instructions below).
-2. Copy the DLL into the game's plugin folder, for example:
-   ```text
-   ...\steamapps\common\Euro Truck Simulator 2\bin\win_x64\plugins\
-   ```
-   Create the `plugins` folder if absent. For ATS, use `American Truck Simulator\bin\win_x64\plugins\`.
-3. Start the game. When SDK plugins are installed, confirm the startup SDK notice with OK.
+Download the plugin from a release, or build the DLL from source.
 
-> Only the single DLL is needed: all textures are embedded as resources. Keep only one HaulETA DLL in the `plugins` folder.
+Copy the DLL into the game's plugin directory, e.g. `...\steamapps\common\Euro Truck Simulator 2\bin\win_x64\plugins\`. If the `plugins` directory does not exist, create it.
 
 ### Building from source
 
-Requirements: **Visual Studio** with the *Desktop development with C++* workload (CMake and Ninja are included and resolved automatically). The SCS Telemetry SDK headers are included in `thirdparty\scs_sdk_include\`.
+Requirements: **Visual Studio** with the *Desktop development with C++* workload (CMake and Ninja are included and resolved automatically). The SCS Telemetry SDK headers are in `thirdparty\scs_sdk_include\`.
 
 | Entry point | What it does |
 | --- | --- |
 | `.\Build.ps1` | Configures preset `default` and builds the plugin DLL (`build\cmake\HaulETA.dll`). |
-| `.\Test.ps1` | Verifies the vendored doctest checksum, runs source gates, and executes `build\cmake\HaulETA.tests.exe` via CTest. |
+| `.\Test.ps1` | Verifies the checksum of the vendored doctest, runs the source gates, and runs `build\cmake\HaulETA.tests.exe` through CTest. |
 | `.\Render-Docs.ps1` | Builds `build\cmake\Render-Docs.exe` and regenerates `docs\preview.png` and `docs\settings.png`. |
-| `.\Analyze.ps1` | Runs MSVC `/analyze` static analysis across all plugin and test translation units. |
+| `.\Analyze.ps1` | Runs MSVC `/analyze` static analysis on all plugin and test translation units. |
 
 ```powershell
 .\Build.ps1
 .\Test.ps1
 ```
 
-All compiler and linker outputs are placed under `build\cmake\`. `Build.ps1` compiles the textures in `assets\` into the DLL as resources; if textures or panel dimensions change, regenerate them first with:
+All compiler and linker output is placed in `build\cmake\`. `Build.ps1` compiles the textures in `assets\` into DLL resources; if textures or panel dimensions change, regenerate the textures first with:
 
 ```powershell
 .\Prepare-Textures.ps1
@@ -73,30 +64,30 @@ All compiler and linker outputs are placed under `build\cmake\`. `Build.ps1` com
 
 ## Usage
 
-The main panel appears when driving starts and hides while the game is paused or minimized.
+The Main panel appears when driving starts and hides while the game is paused or minimized.
 
 | Hotkey | Action |
-|---|---|
-| **Ctrl+F11** | Moving mode: the panels show an accent-coloured rim and can be dragged with the mouse. Press again to lock and save positions. |
+| --- | --- |
+| **Ctrl+F11** | Moving mode: the panel shows an accent-coloured border and can be dragged with the mouse. Pressing the key again locks the panel and saves its position. |
 | **Ctrl+F12** | Open or close the settings window. |
 
 ### Settings window (Ctrl+F12)
 
-A minimalist yellow-and-black window drawn directly by the plugin. Drag by the header; close with ×, **Done**, or Esc.
+A minimalist yellow-and-black window drawn directly by the plugin. Drag the title bar to move the window; close the window with ×, **Done**, or Esc.
 
 ![HaulETA Simple settings](docs/settings.png)
 
-- **Window transparency** of all panels (0–80%)
+- **Window transparency** – applies to all panels (0–80%)
 - **Background** – Dark (carbon) or Light
 - **Language** – English, Magyar, Русский, Türkçe, Deutsch, Polski
 - **Units** – Kilometres per hour · km/h, or Miles per hour · mph
 - **Acceleration units** – `g` or `m/s²`
 - **Show** – show or hide the G-meter
 - **G-meter display** – `Classic`, `Compact`, or `Detailed`
-- **Separate elements** – G-meter as a separate element
-- **Preview** – live Main panel and G-meter preview in the selected theme, units, and display mode
+- **Separate elements** – show the G-meter as a separate element
+- **Preview** – live preview of the Main panel and the G-meter in the selected theme, units, and display mode
 
-Every panel stays clamped inside the game window. Settings are stored in `%LOCALAPPDATA%\HaulETA-Simple\settings.ini`:
+All panels are clamped inside the game window. Settings are stored in `%LOCALAPPDATA%\HaulETA-Simple\settings.ini`:
 
 ```ini
 ; main panel position (set with Ctrl+F11)
@@ -120,28 +111,28 @@ show_gmeter=1
 gmeter_display=classic
 ```
 
-Keep comments on their own lines — trailing comments on value lines become part of the value.
+A comment at the end of a value line becomes part of the value, so comments must be on their own line.
 
 ## How it works
 
-HaulETA Simple is a native plugin for the official **SCS Telemetry SDK**. The plugin only reads telemetry and never modifies truck or game state.
+HaulETA Simple is a native plugin for the official **SCS Telemetry SDK**. The plugin only reads telemetry and never modifies the truck or the game state.
 
-| Telemetry channel / event | Used for |
-|---|---|
-| `truck.navigation.speed.limit` | Speed limit badge |
-| `truck.local.velocity.linear`, `truck.world.placement`, `frame_start` / `frame_end` | G-meter (`VehicleBodyAcceleration` computed from `VehicleBodyVelocity`, orientation, and physics timestamps to include turning centripetal acceleration) |
+| Telemetry channel / event | Purpose |
+| --- | --- |
+| `truck.navigation.speed.limit` | Speed-limit sign |
+| `truck.local.velocity.linear`, `truck.world.placement`, `frame_start` / `frame_end` | G-meter (`VehicleBodyAcceleration` computed from `VehicleBodyVelocity`, orientation, and physics timestamps, so that turning centripetal acceleration is included) |
 
-The panels render as layered Windows windows with GDI into 32-bit bitmaps (anti-aliased signed-distance shapes and per-pixel alpha via `UpdateLayeredWindow`).
+The panel is rendered as a layered window, drawn with GDI into 32-bit bitmaps (anti-aliased signed-distance shapes, with per-pixel alpha applied through `UpdateLayeredWindow`).
 
 ## Credits & licenses
 
-- **Built with an LLM.**
-- **SCS Telemetry SDK** © SCS Software – see `thirdparty\scs_sdk_include\SCS-SDK-LICENSE.txt`.
-- **Textures** – free CC0 materials from [ambientCG](https://ambientcg.com): Fabric004 (carbon weave) and Metal009 (brushed metal).
-- **Fonts** – Bahnschrift / Segoe UI, as installed with Windows (not bundled).
+- **Built with an LLM**
+- **SCS Telemetry SDK** © SCS Software – see `thirdparty\scs_sdk_include\SCS-SDK-LICENSE.txt`
+- **Textures** – free CC0 assets from [ambientCG](https://ambientcg.com): Fabric004 (carbon weave) and Metal009 (brushed metal)
+- **Fonts** – Bahnschrift / Segoe UI, installed with Windows and not bundled
 
-Euro Truck Simulator 2 and American Truck Simulator are trademarks of SCS Software. This is an unofficial fan project and is not affiliated with or endorsed by SCS Software.
+Euro Truck Simulator 2 and American Truck Simulator are trademarks of SCS Software. This project is an unofficial fan project, not affiliated with or endorsed by SCS Software.
 
 ## Translations
 
-Translations into English, Russian, Turkish, German and Polish were made with an LLM. Corrections from native speakers are welcome via issues or pull requests.
+The English, Russian, Turkish, German, and Polish translations were produced with an LLM. Corrections from native speakers are welcome via issues or pull requests.
