@@ -90,7 +90,7 @@ A minimalist yellow-and-black window drawn directly by the plugin. Drag the titl
 All panels are clamped inside the game window. Settings are stored in `%LOCALAPPDATA%\HaulETA-Simple\settings.ini`:
 
 ```ini
-; main panel position (set with Ctrl+F11)
+; Main panel position (set with Ctrl+F11)
 [simple]
 x=1881
 y=1333
