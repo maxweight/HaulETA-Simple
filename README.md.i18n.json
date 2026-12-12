@@ -1,0 +1,58 @@
+{
+  "/hauleta-simple": {
+    "zh": "7f9eba39ac2f7027",
+    "en": "24cbdb17f715862d"
+  },
+  "/hauleta-simple/功能": {
+    "zh": "6c0065e74f40db05",
+    "en": "4f6036fd4d200666"
+  },
+  "/hauleta-simple/运行要求": {
+    "zh": "857e31f6aef7ab60",
+    "en": "a1b2f19b4f73bfa0"
+  },
+  "/hauleta-simple/安装": {
+    "zh": "32873a00e387957e",
+    "en": "a86aebab2382307a"
+  },
+  "/hauleta-simple/使用": {
+    "zh": "ca1dde86b15c0c7d",
+    "en": "66a9296feaeefd57"
+  },
+  "/hauleta-simple/使用/设置窗口-ctrl-f12": {
+    "zh": "7309903399e539f7",
+    "en": "1f703e0e1347e7cb"
+  },
+  "/hauleta-simple/工作原理": {
+    "zh": "bb400ff07ccee400",
+    "en": "bf2650f81f2e7e80"
+  },
+  "/hauleta-simple/从源码构建": {
+    "zh": "308db9e732e6c588",
+    "en": "612510f5b5eef80a"
+  },
+  "/hauleta-simple/从源码构建/静态分析": {
+    "zh": "cf8b3dcf9ee90ee9",
+    "en": "48f96f9a43a712ca"
+  },
+  "/hauleta-simple/从源码构建/严格的编译器配置": {
+    "zh": "397b850637115bc7",
+    "en": "a5e364d6ee390be9"
+  },
+  "/hauleta-simple/从源码构建/受限的-c-源码规则": {
+    "zh": "bf66b8c97aae7ae6",
+    "en": "7ded4ac20c3c7050"
+  },
+  "/hauleta-simple/从源码构建/仓库布局": {
+    "zh": "0a563fca83427ed7",
+    "en": "ef4ffdc5c7b7ef6d"
+  },
+  "/hauleta-simple/致谢与许可": {
+    "zh": "fe5b54e37b9e9c4b",
+    "en": "850bfb0cc7a1efec"
+  },
+  "/hauleta-simple/翻译": {
+    "zh": "19c9ac1289937afc",
+    "en": "85aafff4d4891d1e"
+  }
+}

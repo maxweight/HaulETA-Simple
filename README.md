@@ -1,197 +1,199 @@
 # HaulETA Simple
 
-**A lightweight telemetry overlay plugin for Euro Truck Simulator 2 and American Truck Simulator.**
+[简体中文](README.md) | [English](README.en.md)
 
-**Version 0.2.0** · see [CHANGELOG.md](CHANGELOG.md)
+**面向 Euro Truck Simulator 2 与 American Truck Simulator 的轻量遥测叠层插件。**
 
-This repository (`maxweight/HaulETA-Simple`) is an independent, heavily customized fork of [Sosan992/HaulETA-Simple](https://github.com/Sosan992/HaulETA-Simple) and does not track upstream releases.
+**版本 0.2.0** · 见 [CHANGELOG.md](CHANGELOG.md)
 
-HaulETA Simple displays the current speed limit and the G-forces acting on the cab in one compact main panel. The panel supports dark and light themes, allows separating the G-meter into a separate card, and provides six languages.
+本仓库（`maxweight/HaulETA-Simple`）是 [Sosan992/HaulETA-Simple](https://github.com/Sosan992/HaulETA-Simple) 的独立分支，已作大幅定制，不跟随上游发布。
 
-![HaulETA Simple preview](docs/preview.png)
+HaulETA Simple 在一个紧凑的主面板中显示当前限速与作用在驾驶室上的 G 力。面板支持深色与浅色主题，允许将 G 表分离为独立卡片，并提供六种语言。
 
-> Built with an **LLM** — the plugin's code, design, textures pipeline and documentation were created in collaboration with an LLM.
+![HaulETA Simple 预览](docs/preview.png)
+
+> 以 **LLM** 构建——插件的代码、设计、贴图流程与文档均与 LLM 协作完成。
 
 ---
 
-## Features
+## 功能
 
 | | |
 |---|---|
-| **Speed limit** | Current speed limit from the GPS as a road-sign style speed limit badge. |
-| **G-meter** | Displays cab lateral and longitudinal forces computed from `VehicleBodyVelocity`, orientation, and physics timestamps (including turning centripetal acceleration) in `Classic` (dial), `Compact`, or `Detailed` (bidirectional bars) mode, in `g` or `m/s²`. |
-| **Themes** | *Dark (carbon)*: carbon fibre and brushed metal. *Light*: micro-dot card with soft shadow, violet accents, and a violet frame around the G-meter face. |
-| **Separate G-meter** | Show the G-meter as a separate card anywhere on screen; the main panel shrinks to the speed limit column. |
-| **Show / hide** | Show or hide the G-meter; the main panel adapts automatically. |
-| **Units** | Speed limit in `km/h` or `mph`; acceleration in `g` or `m/s²`. |
-| **Languages** | English (default), Magyar, Русский, Türkçe, Deutsch, Polski. |
-| **TM Real Walk aware** | With the TM Real Walk plugin, the panels hide while walking outside the truck and return when sitting back inside. |
-| **Smooth & light** | Anti-aliased drawing with per-pixel transparency; animations run only during active changes. |
+| **限速** | 以路牌样式的限速标牌显示来自 GPS 的当前限速。 |
+| **G 表** | 显示按 `VehicleBodyVelocity`、朝向与物理时间戳（含转弯向心加速度）计算出的驾驶室横向与纵向受力，可选 `Classic`（表盘）、`Compact` 或 `Detailed`（双向条）模式，单位为 `g` 或 `m/s²`。 |
+| **主题** | *深色（碳纤维）*：碳纤维与拉丝金属。*浅色*：带柔和阴影的微点卡片，紫色点缀，G 表表面带紫色外框。 |
+| **独立 G 表** | 将 G 表作为独立卡片显示在屏幕任意位置；主面板收缩为限速栏。 |
+| **显示 / 隐藏** | 显示或隐藏 G 表；主面板自动适配。 |
+| **单位** | 限速以 `km/h` 或 `mph` 显示；加速度以 `g` 或 `m/s²` 显示。 |
+| **语言** | 英语（默认）、Magyar、Русский、Türkçe、Deutsch、Polski。 |
+| **识别 TM Real Walk** | 配合 TM Real Walk 插件时，在车外步行期间面板隐藏，回到车内坐下后恢复。 |
+| **流畅轻量** | 逐像素透明的抗锯齿绘制；动画仅在发生实际变化期间运行。 |
 
-## Requirements
+## 运行要求
 
-- Windows 10 or 11, 64-bit
-- Euro Truck Simulator 2 or American Truck Simulator (64-bit)
+- Windows 10 或 11，64 位
+- Euro Truck Simulator 2 或 American Truck Simulator（64 位）
 
-## Installation
+## 安装
 
-1. Download [`bin/HaulETA.dll`](bin/HaulETA.dll) from this repository (or build from source using the instructions below).
-2. Copy the DLL into the game's plugin folder, for example:
+1. 从本仓库下载 [`bin/HaulETA.dll`](bin/HaulETA.dll)（或按下文说明从源码构建）。
+2. 将 DLL 复制到游戏的插件目录，如：
    ```text
    ...\steamapps\common\Euro Truck Simulator 2\bin\win_x64\plugins\
    ```
-   Create the `plugins` folder if absent. For ATS, use `American Truck Simulator\bin\win_x64\plugins\`.
-3. Start the game. When SDK plugins are installed, confirm the startup SDK notice with OK.
+   若 `plugins` 目录不存在，请自行创建。ATS 请使用 `American Truck Simulator\bin\win_x64\plugins\`。
+3. 启动游戏。安装 SDK 插件后，以 OK 确认启动时的 SDK 提示。
 
-> Only the single DLL is needed: all textures are embedded as resources. Keep only one HaulETA DLL in the `plugins` folder.
+> 仅需这一个 DLL：全部贴图均以资源形式内嵌。`plugins` 目录中只保留一个 HaulETA DLL。
 
-## Usage
+## 使用
 
-The main panel appears when driving starts and hides while the game is paused or minimized.
+主面板在开始行驶时出现，在游戏暂停或最小化时隐藏。
 
-| Hotkey | Action |
+| 热键 | 操作 |
 |---|---|
-| **Ctrl+F11** | Moving mode: the panels show an accent-coloured rim and can be dragged with the mouse. Press again to lock and save positions. |
-| **Ctrl+F12** | Open or close the settings window. |
+| **Ctrl+F11** | 移动模式：面板显示强调色边框，可用鼠标拖动。再次按下即锁定并保存位置。 |
+| **Ctrl+F12** | 打开或关闭设置窗口。 |
 
-### Settings window (Ctrl+F12)
+### 设置窗口（Ctrl+F12）
 
-A minimalist yellow-and-black window drawn directly by the plugin. Drag by the header; close with ×, **Done**, or Esc.
+由插件直接绘制的极简黄黑窗口。拖动标题栏移动；以 ×、**Done** 或 Esc 关闭。
 
-![HaulETA Simple settings](docs/settings.png)
+![HaulETA Simple 设置](docs/settings.png)
 
-- **Window transparency** of all panels (0–80%)
-- **Background** – Dark (carbon) or Light
-- **Language** – English, Magyar, Русский, Türkçe, Deutsch, Polski
-- **Units** – Kilometres per hour · km/h, or Miles per hour · mph
-- **Acceleration units** – `g` or `m/s²`
-- **Show** – show or hide the G-meter
-- **G-meter display** – `Classic`, `Compact`, or `Detailed`
-- **Separate elements** – G-meter as a separate element
-- **Preview** – live Main panel and G-meter preview in the selected theme, units, and display mode
+- **窗口透明度**，适用于全部面板（0–80%）
+- **背景** – 深色（碳纤维）或浅色
+- **语言** – English、Magyar、Русский、Türkçe、Deutsch、Polski
+- **单位** – Kilometres per hour · km/h，或 Miles per hour · mph
+- **加速度单位** – `g` 或 `m/s²`
+- **显示** – 显示或隐藏 G 表
+- **G 表显示** – `Classic`、`Compact` 或 `Detailed`
+- **分离元素** – 将 G 表作为独立元素
+- **预览** – 按所选主题、单位与显示模式实时预览主面板与 G 表
 
-Every panel stays clamped inside the game window. Settings are stored in `%LOCALAPPDATA%\HaulETA-Simple\settings.ini`:
+全部面板均被限制在游戏窗口之内。设置保存在 `%LOCALAPPDATA%\HaulETA-Simple\settings.ini`：
 
 ```ini
-; main panel position (set with Ctrl+F11)
+; 主面板位置（以 Ctrl+F11 设置）
 [simple]
 x=1881
 y=1333
 saved=1
-; transparency in percent, 0-80
+; 透明度，百分比，0-80
 [transparency]
 slider=4
-; theme: 0 = dark, 1 = light / language: en, hu, ru, tr, de, pl / units: kmh or mph / acceleration_units: g or ms2
+; 主题：0 = 深色，1 = 浅色 / 语言：en、hu、ru、tr、de、pl / 单位：kmh 或 mph / 加速度单位：g 或 ms2
 [appearance]
 theme=0
 language=en
 units=kmh
 acceleration_units=g
-; separate: 1 = shown as a separate element / show: 0 = hidden / gmeter_display: classic, compact, or detailed
+; separate：1 = 作为独立元素显示 / show：0 = 隐藏 / gmeter_display：classic、compact 或 detailed
 [layout]
 gmeter_separate=0
 show_gmeter=1
 gmeter_display=classic
 ```
 
-Keep comments on their own lines — trailing comments on value lines become part of the value.
+注释应单独占一行——写在值所在行尾的注释会成为值的一部分。
 
-## How it works
+## 工作原理
 
-HaulETA Simple is a native plugin for the official **SCS Telemetry SDK**. The plugin only reads telemetry and never modifies truck or game state.
+HaulETA Simple 是官方 **SCS Telemetry SDK** 的原生插件。插件仅读取遥测数据，从不修改卡车或游戏状态。
 
-| Telemetry channel / event | Used for |
+| 遥测通道 / 事件 | 用途 |
 |---|---|
-| `truck.navigation.speed.limit` | Speed limit badge |
-| `truck.local.velocity.linear`, `truck.world.placement`, `frame_start` / `frame_end` | G-meter (`VehicleBodyAcceleration` computed from `VehicleBodyVelocity`, orientation, and physics timestamps to include turning centripetal acceleration) |
+| `truck.navigation.speed.limit` | 限速标牌 |
+| `truck.local.velocity.linear`、`truck.world.placement`、`frame_start` / `frame_end` | G 表（按 `VehicleBodyVelocity`、朝向与物理时间戳计算 `VehicleBodyAcceleration`，以计入转弯向心加速度） |
 
-The panels render as layered Windows windows with GDI into 32-bit bitmaps (anti-aliased signed-distance shapes and per-pixel alpha via `UpdateLayeredWindow`).
+面板以分层窗口的形式渲染，经 GDI 绘入 32 位位图（抗锯齿的有符号距离图形，并通过 `UpdateLayeredWindow` 实现逐像素 alpha）。
 
-## Building from source
+## 从源码构建
 
-Requirements: **Visual Studio** with the *Desktop development with C++* workload (CMake and Ninja are included and resolved automatically). The SCS Telemetry SDK headers are included in `thirdparty\scs_sdk_include\`.
+要求：安装 **Visual Studio** 并勾选 *使用 C++ 的桌面开发* 工作负载（CMake 与 Ninja 随附其中并自动解析）。SCS Telemetry SDK 头文件位于 `thirdparty\scs_sdk_include\`。
 
-| Entry point | What it does |
+| 入口 | 作用 |
 | --- | --- |
-| `.\Build.ps1` | Configures preset `default` and builds the plugin DLL (`build\cmake\HaulETA.dll`). |
-| `.\Test.ps1` | Verifies the vendored doctest checksum, runs source gates, and executes `build\cmake\HaulETA.tests.exe` via CTest. |
-| `.\Render-Docs.ps1` | Builds `build\cmake\Render-Docs.exe` and regenerates `docs\preview.png` and `docs\settings.png`. |
-| `.\Analyze.ps1` | Runs MSVC `/analyze` static analysis across all plugin and test translation units. |
+| `.\Build.ps1` | 配置 preset `default` 并构建插件 DLL（`build\cmake\HaulETA.dll`）。 |
+| `.\Test.ps1` | 校验随仓库附带的 doctest 校验和，运行源码门禁，并通过 CTest 执行 `build\cmake\HaulETA.tests.exe`。 |
+| `.\Render-Docs.ps1` | 构建 `build\cmake\Render-Docs.exe`，并重新生成 `docs\preview.png` 与 `docs\settings.png`。 |
+| `.\Analyze.ps1` | 对全部插件与测试翻译单元运行 MSVC `/analyze` 静态分析。 |
 
 ```powershell
 .\Build.ps1
 .\Test.ps1
 ```
 
-All compiler and linker outputs are placed under `build\cmake\`. `Build.ps1` compiles the textures in `assets\` into the DLL as resources; if textures or panel dimensions change, regenerate them first with:
+所有编译器与链接器输出均置于 `build\cmake\`。`Build.ps1` 将 `assets\` 中的贴图编译为 DLL 资源；若贴图或面板尺寸发生变化，请先用下列命令重新生成：
 
 ```powershell
 .\Prepare-Textures.ps1
 ```
 
-### Static analysis
+### 静态分析
 
-Static analysis is decoupled from `Build.ps1`, `Test.ps1`, and `Render-Docs.ps1` to keep local iteration fast. Run it explicitly before submitting changes:
+静态分析与 `Build.ps1`、`Test.ps1`、`Render-Docs.ps1` 解耦，以保持本地迭代的速度。提交改动前应显式运行：
 
 ```powershell
 .\Analyze.ps1
 ```
 
-### Strict compiler configuration
+### 严格的编译器配置
 
-Every target compiles with `/W4 /WX /permissive- /sdl /GR- /EHsc` against the static C runtime, with Windows SDK, STL, and vendored headers isolated via `/external:W0` and `/external:I`. All compiler flags, analyzer flags, rule set paths, and target dependencies are centralized in `CMakePresets.json` and enforced by `CMakeLists.txt`.
+全部目标均以 `/W4 /WX /permissive- /sdl /GR- /EHsc` 针对静态 C 运行时编译，并通过 `/external:W0` 与 `/external:I` 隔离 Windows SDK、STL 与随仓库附带的头文件。全部编译器标志、分析器标志、规则集路径与目标依赖均集中于 `CMakePresets.json`，并由 `CMakeLists.txt` 强制执行。
 
-Static analysis adds `/analyze /analyze:plugin EspXEngine.dll /analyze:external-` using `rulesets\HaulETA.ruleset` for plugin and renderer sources (`rulesets\HaulETA.tests.ruleset` for unit tests). Both rule sets include `NativeRecommendedRules` and `CppCoreCheckRules`.
+静态分析以 `rulesets\HaulETA.ruleset` 追加 `/analyze /analyze:plugin EspXEngine.dll /analyze:external-`，适用于插件与渲染器源码（单元测试使用 `rulesets\HaulETA.tests.ruleset`）。两个规则集均包含 `NativeRecommendedRules` 与 `CppCoreCheckRules`。
 
-Thirteen Core Check rules are excluded because their suggested fixes are structurally unavailable here:
+十三条 Core Check 规则被排除，原因在于其建议的修法在此处结构上不可用：
 
-| Excluded rules | Category | Reason |
+| 被排除的规则 | 类别 | 原因 |
 | --- | --- | --- |
-| `C26429`, `C26430`, `C26446`, `C26459`, `C26472`, `C26481`, `C26482`, `C26485`, `C26490`, `C26491` | GSL idioms | Guidelines Support Library is not vendored; Win32/SCS boundaries establish these contracts and banned casts are enforced lexically. |
-| `C26440`, `C26447`, `C26455` | `noexcept` adoption | Conflicts between functions that could be `noexcept` and existing `noexcept` functions calling throwing STL allocations. |
+| `C26429`、`C26430`、`C26446`、`C26459`、`C26472`、`C26481`、`C26482`、`C26485`、`C26490`、`C26491` | GSL 惯用法 | 未随仓库附带 Guidelines Support Library；Win32/SCS 边界确立上述契约，被禁止的强制转换由词法检查执行。 |
+| `C26440`、`C26447`、`C26455` | `noexcept` 采用 | 可标记为 `noexcept` 的函数与既有 `noexcept` 函数之间存在冲突，后者所调用的 STL 分配可能抛出异常。 |
 
-The test rule set additionally excludes `C26426` (global initializer) due to doctest's `TEST_CASE` macro expansion. Native buffer-overrun and null-pointer checks (`C6001`, `C6385`, `C6386`) remain enabled.
+因 doctest 的 `TEST_CASE` 宏展开，测试规则集额外排除 `C26426`（全局初始化器）。原生的缓冲区溢出与空指针检查（`C6001`、`C6385`、`C6386`）保持启用。
 
-### Restricted C++ source rules
+### 受限的 C++ 源码规则
 
-`Check-CppRules.ps1` is a lexical gate that scans project C++ sources with comments and literals stripped, so keywords inside comments, string literals and raw-string literals never match. The gate rejects `new`, `delete` (other than `= delete`), `malloc`, `calloc`, `realloc`, `free`, `goto`, `using namespace`, `try`, `catch`, `throw`, `dynamic_cast` and `typeid`; it permits only seven preprocessor directives (`WIN32_LEAN_AND_MEAN`, `NOMINMAX`, the two SCS telemetry declaration renames with their `#undef` lines, and `DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN`) and restricts `reinterpret_cast` to the Win32/SCS boundary functions `FontInstalled`, `FindGameWindowCallback` and `FindGameWindow`, listed in `$castAllowList` inside the gate. Findings print as `<path>:<line>: <message>` and exit 1. The `Gate.Comments` and `Gate.CppRules` CMake targets run both checkers, and every compilation target depends on both, so a finding aborts the build before an object file is written; `Test.ps1` also runs `tests\CppRules.Tests.ps1`. Both checkers walk the repository recursively and skip `thirdparty\` and `build\`.
+`Check-CppRules.ps1` 是词法门禁，扫描项目 C++ 源码时会剥离注释与字面量，因此注释、字符串字面量与原始字符串字面量中的关键字永不匹配。该门禁拒绝 `new`、`delete`（`= delete` 除外）、`malloc`、`calloc`、`realloc`、`free`、`goto`、`using namespace`、`try`、`catch`、`throw`、`dynamic_cast` 与 `typeid`；仅允许七条预处理指令（`WIN32_LEAN_AND_MEAN`、`NOMINMAX`、两处 SCS 遥测声明改写及其 `#undef` 行，以及 `DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN`），并将 `reinterpret_cast` 限制在 Win32/SCS 边界函数 `FontInstalled`、`FindGameWindowCallback` 与 `FindGameWindow`，三者列于门禁内的 `$castAllowList`。发现项以 `<path>:<line>: <message>` 形式打印并以 1 退出。`Gate.Comments` 与 `Gate.CppRules` 两个 CMake 目标运行这两个检查器，且每个编译目标均依赖两者，因此一旦出现发现项，即在写出目标文件之前中止构建；`Test.ps1` 亦运行 `tests\CppRules.Tests.ps1`。两个检查器均递归遍历仓库，并跳过 `thirdparty\` 与 `build\`。
 
-### Repository layout
+### 仓库布局
 
-| Path | Content |
+| 路径 | 内容 |
 | --- | --- |
-| `HaulETA.cpp` | SCS telemetry entry points and Win32 overlay host |
-| `src\` | Plugin modules |
-| `HaulETA.rc` | Texture resources |
-| `CMakeLists.txt` | CMake targets, analysis targets, and source gate dependencies |
-| `CMakePresets.json` | Configure, build, and test presets with centralized compiler and analyzer flags |
-| `Enter-DevShell.ps1` | Visual Studio DevShell initialization and shared build helpers |
-| `Build.ps1` | Builds the plugin DLL |
-| `Test.ps1` | Builds and runs the doctest suite via CTest |
-| `Render-Docs.ps1` | Builds the renderer and regenerates documentation screenshots |
-| `Analyze.ps1` | Runs static analysis across plugin and test targets |
-| `Check-Comments.ps1` | Comment gate for project `.cpp`, `.h`, `.rc`, and `.ps1` files |
-| `Check-CppRules.ps1` | Lexical C++ rule gate and macro whitelist |
-| `Scan-CppSource.ps1` | Shared comment and literal scanner helpers |
-| `Prepare-Textures.ps1` | Regenerates texture bitmaps from `textures_src\` |
-| `tests\` | Doctest suite split by plugin module, shared test fixtures, and `CppRules.Tests.ps1` |
-| `tools\` | Off-screen screenshot renderer (`Render-Docs.cpp`) |
-| `bin\` | Built plugin DLL distributed with the repository |
-| `assets\` | Pre-sized texture bitmaps |
-| `textures_src\` | Source texture maps |
-| `thirdparty\` | Vendored dependencies (SCS Telemetry SDK headers and doctest) |
-| `rulesets\` | MSVC static analysis rule sets |
-| `docs\` | Documentation images, ADRs (`adr\`), and agent notes (`agents\`) |
+| `HaulETA.cpp` | SCS 遥测入口点与 Win32 叠层宿主 |
+| `src\` | 插件模块 |
+| `HaulETA.rc` | 贴图资源 |
+| `CMakeLists.txt` | CMake 目标、分析目标与源码门禁依赖 |
+| `CMakePresets.json` | 配置、构建与测试 preset，集中存放编译器与分析器标志 |
+| `Enter-DevShell.ps1` | Visual Studio DevShell 初始化与共享构建辅助 |
+| `Build.ps1` | 构建插件 DLL |
+| `Test.ps1` | 构建插件，并通过 CTest 运行 doctest 套件 |
+| `Render-Docs.ps1` | 构建渲染器，并重新生成文档截图 |
+| `Analyze.ps1` | 对插件与测试目标运行静态分析 |
+| `Check-Comments.ps1` | 项目 `.cpp`、`.h`、`.rc` 与 `.ps1` 文件的注释门禁 |
+| `Check-CppRules.ps1` | 词法 C++ 规则门禁与宏白名单 |
+| `Scan-CppSource.ps1` | 共享的注释与字面量扫描辅助 |
+| `Prepare-Textures.ps1` | 从 `textures_src\` 重新生成贴图位图 |
+| `tests\` | 按插件模块拆分的 doctest 套件、共享测试夹具与 `CppRules.Tests.ps1` |
+| `tools\` | 离屏截图渲染器（`Render-Docs.cpp`） |
+| `bin\` | 随仓库分发的已构建插件 DLL |
+| `assets\` | 预生成尺寸的贴图位图 |
+| `textures_src\` | 源贴图映射 |
+| `thirdparty\` | 随仓库附带的依赖（SCS Telemetry SDK 头文件与 doctest） |
+| `rulesets\` | MSVC 静态分析规则集 |
+| `docs\` | 文档图片、ADR（`adr\`）与 agent 笔记（`agents\`） |
 
-## Credits & licenses
+## 致谢与许可
 
-- **Built with an LLM.**
-- **SCS Telemetry SDK** © SCS Software – see `thirdparty\scs_sdk_include\SCS-SDK-LICENSE.txt`.
-- **Textures** – free CC0 materials from [ambientCG](https://ambientcg.com): Fabric004 (carbon weave) and Metal009 (brushed metal).
-- **Fonts** – Bahnschrift / Segoe UI, as installed with Windows (not bundled).
+- **以 LLM 构建。**
+- **SCS Telemetry SDK** © SCS Software – 见 `thirdparty\scs_sdk_include\SCS-SDK-LICENSE.txt`。
+- **贴图** – 来自 [ambientCG](https://ambientcg.com) 的免费 CC0 素材：Fabric004（碳纤维编织）与 Metal009（拉丝金属）。
+- **字体** – Bahnschrift / Segoe UI，随 Windows 安装，未随包附带。
 
-Euro Truck Simulator 2 and American Truck Simulator are trademarks of SCS Software. This is an unofficial fan project and is not affiliated with or endorsed by SCS Software.
+Euro Truck Simulator 2 与 American Truck Simulator 是 SCS Software 的商标。本项目为非官方爱好者项目，与 SCS Software 无隶属关系，亦未获其认可。
 
-## Translations
+## 翻译
 
-Translations into English, Russian, Turkish, German and Polish were made with an LLM. Corrections from native speakers are welcome via issues or pull requests.
+英语、俄语、土耳其语、德语与波兰语译文由 LLM 完成。欢迎母语者通过 issue 或拉取请求指正。

@@ -10,6 +10,7 @@ if (-not $Root) { $Root = Split-Path -Parent $MyInvocation.MyCommand.Path }
 $Root = [System.IO.Path]::GetFullPath($Root)
 
 $pairs = @(
+    @{ Zh = 'README.md'; En = 'README.en.md' }
 )
 
 $switchPattern = '^\s*\[[^\]]+\]\([^)]+\)\s*\|\s*\[[^\]]+\]\([^)]+\)\s*$'
