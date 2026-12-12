@@ -1,3 +1,3 @@
-# Evolve independently from the parent repository
+# 与父仓库独立演进
 
-`maxweight/HaulETA-Simple` is maintained as a heavily customized fork of `Sosan992/HaulETA-Simple` without any commitment to track, merge, or maintain parity with upstream releases. Separating from the upstream roadmap allows breaking changes to scope, internal architecture, and configuration without cross-repository coordination, while accepting that upstream fixes or features will only be ported selectively if needed.
+`maxweight/HaulETA-Simple` 是 `Sosan992/HaulETA-Simple` 的深度定制分支，不承诺跟踪、合并上游发布，或与之保持一致。
