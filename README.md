@@ -75,15 +75,15 @@ HaulETA Simple 在一个紧凑的主面板中显示当前限速与车辆所受�
 
 ![HaulETA Simple 设置](docs/settings.png)
 
-- **窗口透明度**，适用于全部面板（0–80%）
-- **背景** – 深色（碳纤维）或浅色
-- **语言** – English、Magyar、Русский、Türkçe、Deutsch、Polski
-- **单位** – Kilometres per hour · km/h，或 Miles per hour · mph
-- **加速度单位** – `g` 或 `m/s²`
-- **显示** – 显示或隐藏 G-meter
-- **G-meter 显示** – `Classic`、`Compact` 或 `Detailed`
-- **分离元素** – 将 G-meter 作为独立元素
-- **预览** – 按所选主题、单位与显示模式实时预览主面板与 G-meter
+- **窗口透明度**（Window transparency），适用于全部面板（0–80%）
+- **背景**（Background）– 深色（碳纤维）或浅色
+- **语言**（Language）– English、Magyar、Русский、Türkçe、Deutsch、Polski
+- **单位**（Units）– Kilometres per hour · km/h，或 Miles per hour · mph
+- **加速度单位**（Acceleration units）– `g` 或 `m/s²`
+- **显示**（Show）– 显示或隐藏 G-meter
+- **G-meter 显示**（G-meter display）– `Classic`、`Compact` 或 `Detailed`
+- **分离元素**（Separate elements）– 将 G-meter 作为独立元素
+- **预览**（Preview）– 按所选主题、单位与显示模式实时预览主面板与 G-meter
 
 全部面板均被限制在游戏窗口之内。设置保存在 `%LOCALAPPDATA%\HaulETA-Simple\settings.ini`：
 
