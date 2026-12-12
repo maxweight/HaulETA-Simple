@@ -11,6 +11,7 @@ $Root = [System.IO.Path]::GetFullPath($Root)
 
 $pairs = @(
     @{ Zh = 'README.md'; En = 'README.en.md' }
+    @{ Zh = 'CHANGELOG.md'; En = 'CHANGELOG.en.md' }
 )
 
 $switchPattern = '^\s*\[[^\]]+\]\([^)]+\)\s*\|\s*\[[^\]]+\]\([^)]+\)\s*$'
