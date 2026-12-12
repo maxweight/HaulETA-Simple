@@ -1,3 +1,3 @@
 # 与父仓库独立演进
 
-`maxweight/HaulETA-Simple` 是 `Sosan992/HaulETA-Simple` 的深度定制分支，不承诺跟踪、合并上游发布，或与之保持一致。与上游路线图脱钩，使范围、内部架构与配置上的破坏性改动无须跨仓库协调；代价是上游的修复或功能仅在需要时择优移植。
+`maxweight/HaulETA-Simple` 是 `Sosan992/HaulETA-Simple` 的深度定制分支，不承诺跟踪、合并上游发布，或与之保持一致。
