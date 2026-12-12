@@ -1,139 +1,141 @@
-# HaulETA Simple changelog
+# HaulETA Simple 更新日志
+
+[简体中文](CHANGELOG.md) | [English](CHANGELOG.en.md)
 
 ## 0.2.0
 
-- Added acceleration display unit selection (`g` or `m/s²`, `[appearance] acceleration_units`) with two-decimal formatting across all G-meter views.
-- Added G-meter display modes (`Classic`, `Compact`, and `Detailed`, `[layout] gmeter_display`), removed the vertical divider in the combined Main panel, and inverted the SCS longitudinal axis so forward acceleration is positive.
-- Consolidated vendored dependencies under `thirdparty\`, enabled a zero-warning `/analyze` C++ Core Check baseline with `Check-CppRules.ps1`, unified the MSVC build pipeline in `Invoke-MsvcBuild.ps1`, and split the codebase into `src\` modules (`Telemetry`, `Settings`, `Overlay`, `PanelCompositor`, `SettingsMenu`).
+- 新增加速度显示单位选择（`g` 或 `m/s²`，`[appearance] acceleration_units`），所有 G-meter 视图均按两位小数格式化。
+- 新增 G-meter 显示模式（`Classic`、`Compact` 与 `Detailed`，`[layout] gmeter_display`），移除合并式主面板中的竖分隔线，并反转 SCS 纵向轴，使正向加速度为正。
+- 将随仓库内置的依赖统一置于 `thirdparty\` 之下，以 `Check-CppRules.ps1` 建立零警告的 `/analyze` C++ Core Check 基线，把 MSVC 构建流水线统一到 `Invoke-MsvcBuild.ps1`，并将代码库拆分为 `src\` 下的模块（`Telemetry`、`Settings`、`Overlay`、`PanelCompositor`、`SettingsMenu`）。
 
 ## 0.2.0-beta.1
 
-- Independent customized fork of `Sosan992/HaulETA-Simple` maintained at `maxweight/HaulETA-Simple`, without following upstream releases.
-- Focused the overlay on the speed-limit badge and G-meter (188 × 104 px combined panel, or 72 × 104 px when the G-meter is detached or hidden), removing the route/ETA column, detachable route card, fuel gauge, fatigue figure, and local clock.
-- Replaced `truck.local.acceleration.linear` with `VehicleBodyAcceleration` computed inside `Telemetry` from consecutive `MotionFrame` samples (`truck.local.velocity.linear`, `truck.world.placement` orientation, and `frame_start` / `frame_end` physics timestamps) so centripetal acceleration during turns is included.
-- Added a dedicated `GMeter` model driven by the 50 ms wall-clock timer for smoothing, fading trail, and peak hold.
-- Updated the `Ctrl+F12` settings window to a single speed-limit preview tile and G-meter layout controls, and renamed the `[transparency]` key in `settings.ini` to `slider`.
-- Added unit tests via vendored doctest v2.5.3 (`Test.ps1`), comment enforcement (`Check-Comments.ps1`), and an off-screen documentation screenshot renderer (`Render-Docs.ps1`).
-- Consolidated the vendored SCS Telemetry SDK headers, the SDK license, and the doctest package under `thirdparty\`, and pointed the include roots of `Build.ps1`, `Test.ps1`, and `Render-Docs.ps1` at `thirdparty\scs_sdk_include\` and `thirdparty\`.
+- `Sosan992/HaulETA-Simple` 的独立定制分支，维护于 `maxweight/HaulETA-Simple`，不跟随上游发布。
+- 将覆盖层收拢到限速标志与 G-meter（合并面板 188 × 104 px，G-meter 分离或隐藏时为 72 × 104 px），移除路线与 ETA 栏、可分离路线卡片、油量表、疲劳人形与本地时钟。
+- 以 `Telemetry` 内由相邻 `MotionFrame` 采样（`truck.local.velocity.linear`、`truck.world.placement` 朝向，以及 `frame_start` / `frame_end` 物理时间戳）计算出的 `VehicleBodyAcceleration` 取代 `truck.local.acceleration.linear`，从而涵盖转弯时的向心加速度。
+- 新增独立的 `GMeter` 模型，由 50 ms 墙钟定时器驱动，负责平滑、拖尾淡出与峰值保持。
+- 把 `Ctrl+F12` 设置窗口改为单个限速预览图块加 G-meter 布局控件，并将 `settings.ini` 中的 `[transparency]` 键更名为 `slider`。
+- 新增单元测试（经随仓库内置的 doctest v2.5.3，`Test.ps1`）、注释门禁（`Check-Comments.ps1`）与离屏文档截图渲染器（`Render-Docs.ps1`）。
+- 将随仓库内置的 SCS Telemetry SDK 头文件、SDK 许可证与 doctest 包统一置于 `thirdparty\` 之下，并把 `Build.ps1`、`Test.ps1` 与 `Render-Docs.ps1` 的包含根指向 `thirdparty\scs_sdk_include\` 与 `thirdparty\`。
 
 ## 0.1.10
 
-- New settings window (Ctrl+F12) in a minimalist yellow-and-black look, drawn entirely by the plugin: black window with a yellow accent bar, capital grey labels, yellow slider, custom drop-downs (the open list marks the chosen entry in yellow with a tick), yellow checkboxes and a yellow "Done" button. Two columns; drag it by its header, close it with ×, Done or Esc. It stays above the panels while open.
-- Units: new drop-down "Kilometres per hour · km/h" / "Miles per hour · mph". With mph the speed-limit sign, its unit label and the distance left (panel and route card) are shown in mph and miles. Saved in settings.ini ([appearance] units = kmh / mph).
-- Show / hide: three new checkboxes under "Show" switch the G-meter, the "from → to" part of the route card and the time left / ETA (route column) on and off, independently of the "Separate elements" choice. The main panel gets shorter by every hidden column; the route card adapts (from → to with time left, only from → to, only time left / ETA, or no card). Saved in settings.ini ([layout] show_gmeter, show_fromto, show_eta).
-- Live preview in the settings window: speed limit, speed and distance left in the chosen units.
-- All new texts are translated into the six languages.
+- 全新设置窗口（Ctrl+F12），极简黄黑外观，完全由插件绘制：黑色窗口配黄色强调条、大写灰色标签、黄色滑块、自绘下拉列表（展开的列表以黄色与对勾标出当前项）、黄色复选框与黄色“完成”按钮。分两栏；拖动标题栏即可移动，×、完成或 Esc 均可关闭。窗口打开期间始终位于面板之上。
+- 单位：新增下拉选项“千米每小时 · km/h”与“英里每小时 · mph”。选定 mph 后，限速标志、其单位标注与剩余距离（面板与路线卡片）均以 mph 与英里显示。保存在 settings.ini（[appearance] units = kmh / mph）。
+- 显示与隐藏：“显示”下的三个新复选框分别开关 G-meter、路线卡片中的“从 → 到”部分与剩余时间 / ETA（路线栏），且与“分离元素”选项无关。每隐藏一栏，主面板随之变短；路线卡片相应调整（“从 → 到”加剩余时间、仅有“从 → 到”、仅有剩余时间 / ETA，或无卡片）。保存在 settings.ini（[layout] show_gmeter, show_fromto, show_eta）。
+- 设置窗口内提供实时预览：限速、车速与剩余距离，均按所选单位显示。
+- 所有新增文本均已译为六种语言。
 
 ## 0.1.9
 
-- With the TM Real Walk plugin: every panel (main panel, detached G-meter and route card) hides automatically when the driver gets out of the truck and comes back when he sits in the truck again. HaulETA reads TM Real Walk's `[walker] enter/exit at world` lines from the game's log (game.log.txt) four times a second. Without TM Real Walk nothing changes. In moving mode (Ctrl+F11) the panels stay visible.
+- 配合 TM Real Walk 插件时：驾驶员下车后所有面板（主面板、分离的 G-meter 与路线卡片）自动隐藏，重新坐进驾驶室后恢复显示。HaulETA 每秒四次从游戏日志（game.log.txt）读取 TM Real Walk 的 `[walker] enter/exit at world` 行。未安装 TM Real Walk 时行为不变。移动模式（Ctrl+F11）下各面板保持可见。
 
 ## 0.1.8
 
-- Versions are numbered 0.x.y from now on (0.1.8 follows 1.7; the window titles show "HaulETA Simple 0.1.8").
-- Settings window (Ctrl+F12): the checkbox labels ("G-meter as a separate element", "Route separate") are now white and readable. Windows' visual styles drew them in a dark colour on the dark background; the checkboxes now draw without the visual style, so the plugin's white text colour applies.
+- 自此版本号改为 0.x.y 形式（0.1.8 紧接 1.7；窗口标题显示“HaulETA Simple 0.1.8”）。
+- 设置窗口（Ctrl+F12）：复选框标签（“G-meter as a separate element”“Route separate”）现为白色，可读。Windows 视觉样式原先把它们以深色绘制在深色背景上；现在复选框不套用视觉样式，因而插件自身的白色文字颜色生效。
 
 ## 1.7
 
-- English is now the default language: a new install (no language saved in settings.ini yet) starts in English, and English is the first entry of the language drop-down. A language chosen earlier in Ctrl+F12 is kept.
-- An unknown language code in settings.ini also falls back to English.
+- 英语现为默认语言：全新安装（settings.ini 中尚未保存语言）以英语启动，且英语为语言下拉列表的首项。此前在 Ctrl+F12 中选定的语言保持不变。
+- settings.ini 中无法识别的语言代码同样回退为英语。
 
 ## 1.6
 
-- Languages: a new "Nyelv / Language" drop-down in the Ctrl+F12 settings window. Besides Hungarian, the plugin is translated into the five languages most used by ETS2 players according to Steam review languages: English, Russian (Русский), Turkish (Türkçe), German (Deutsch) and Polish (Polski).
-- Everything is translated: panel headings and texts, the route card, the "rest now" warning, the hotkey warnings, and the settings window itself (title, labels, theme names, checkboxes). The language is switched immediately and saved in settings.ini ([appearance] language = hu / en / ru / tr / de / pl); the default stays Hungarian.
-- Texts that would not fit their column (e.g. the Turkish and Polish "rest now" warning) are drawn with a smaller font, and headings are shortened with an ellipsis instead of overflowing.
+- 语言：Ctrl+F12 设置窗口新增“Nyelv / Language”下拉列表。除匈牙利语外，插件另译为按 Steam 评测语言统计的 ETS2 玩家最常用的五种语言：英语、俄语（Русский）、土耳其语（Türkçe）、德语（Deutsch）与波兰语（Polski）。
+- 全部内容均已译出：面板标题与文本、路线卡片、“立即休息”提示、热键提示，以及设置窗口本身（标题、标签、主题名称、复选框）。切换语言即时生效并保存在 settings.ini（[appearance] language = hu / en / ru / tr / de / pl）；默认语言仍为匈牙利语。
+- 放不进所在栏位的文本（如土耳其语与波兰语的“立即休息”提示）以小一号字体绘制，标题则以省略号截短，不再溢出。
 
 ## 1.5
 
-- Background themes: a new "Háttér" drop-down in the Ctrl+F12 settings window switches every panel between "Sötét (karbon)" (the existing dark look) and "Világos", a light theme based on a modern app design.
-- Light theme: white paper card with a soft drop shadow, near-black text and grey headings, violet accent (arrival time, progress bar, fuel level), violet frames with light faces around the analog fuel gauge and the G-meter, and the local time in a black pill. The headlight and blinker edge glow work in both themes.
-- New free CC0 texture for the light theme: ambientCG Paper001, scaled to 788 × 104 px (its aspect ratio is kept while tiling) and built into the DLL.
-- The theme applies to the detached G-meter and route cards too and is saved in settings.ini ([appearance] theme = 0 dark, 1 light). The settings window itself stays dark.
+- 背景主题：Ctrl+F12 设置窗口新增“Háttér”下拉列表，可在“Sötét (karbon)”（既有的深色外观）与“Világos”（基于现代应用设计的浅色主题）之间切换所有面板。
+- 浅色主题：白色纸面卡片配柔和投影，近黑文字与灰色标题，紫色强调色（到达时间、进度条、油量），模拟油量表与 G-meter 周围为紫色边框配浅色表面，本地时间置于黑色胶囊形底块中。大灯与转向灯的边缘辉光在两种主题下均可用。
+- 浅色主题新增一张免费 CC0 贴图：ambientCG Paper001，缩放至 788 × 104 px（平铺时保持其宽高比），并编入 DLL。
+- 主题同样适用于分离的 G-meter 与路线卡片，并保存在 settings.ini（[appearance] theme = 0 深色，1 浅色）。设置窗口本身保持深色。
 
 ## 1.4
 
-- Ctrl+F12 is now a settings window: besides the transparency slider (now for every panel) it has checkboxes for detachable elements.
-- "G-méter külön elemként": the G-meter leaves the panel and becomes its own small card (114 × 104 px) that can be placed anywhere on the monitor.
-- "Útvonal külön": the route column leaves the panel and becomes a route card (400 × 104 px) showing where from and where to (city and company from the current job), the time left in large digits, the distance left, the estimated arrival and a progress bar. Without a job it shows "Nincs aktív fuvar" and still follows the GPS route.
-- The main panel gets shorter by the detached columns (788 → 672 / 492 / 376 px).
-- Detached cards appear above the main panel by default; move them with Ctrl+F11 and drag. Their positions and the checkbox choices are saved in settings.ini ([gmeter], [routecard], [layout]).
-- The cards have the same look as the panel, including the back-lit headlight and blinker edge glow, and every window is kept inside the game window.
-- Uses the job configuration of the telemetry SDK (source.city, source.company, destination.city, destination.company).
+- Ctrl+F12 现为设置窗口：除透明度滑块（现已对所有面板生效）外，还提供可分离元素的复选框。
+- “G-méter külön elemként”：G-meter 脱离面板，成为独立小卡片（114 × 104 px），可放置在显示器任意位置。
+- “Útvonal külön”：路线栏脱离面板，成为路线卡片（400 × 104 px），显示起点与终点（取自当前任务的城镇与公司）、大字体的剩余时间、剩余距离、预计到达时间与进度条。无任务时显示“Nincs aktív fuvar”，仍跟随 GPS 路线。
+- 每分离出一栏，主面板随之变短（788 → 672 / 492 / 376 px）。
+- 分离出的卡片默认位于主面板之上；以 Ctrl+F11 加拖动移动它们。其位置与复选框选择保存在 settings.ini（[gmeter]、[routecard]、[layout]）。
+- 卡片外观与面板一致，含背光大灯与转向灯边缘辉光；所有窗口均保持在游戏窗口之内。
+- 使用遥测 SDK 的任务配置（source.city、source.company、destination.city、destination.company）。
 
 ## 1.3
 
-- G-meter for the Coaches DLC: a new column at the right end with a round brushed-metal dial. A dot shows the force the passengers feel (sideways and forward/back, 0.5 g at the edge) with a short fading trail; next to it the current value and a peak that is held for 5 s and then sinks slowly.
-- Comfort colours for passengers: green under 0.15 g, amber under 0.30 g, red above.
-- Uses the truck.local.acceleration.linear telemetry channel, smoothed and updated about 20 times a second; the rest of the panel is reused between updates, so it stays light on the CPU.
-- The panel is now 788 × 104 px (was 672 × 104) and the window 816 × 132 px. The textures were re-sized from the same CC0 sources: carbon background 788 × 104, glow diffuser 816 × 132 and a new 62 × 62 brushed-metal bezel for the G-meter.
-- The panel is always kept inside the game window: a position saved near the right edge for the narrower panel is shifted left on screen instead of being cut off.
-- The panel position is now saved only when you move it (Ctrl+F11), so a temporary on-screen shift never overwrites the saved position.
+- 面向 Coaches DLC 的 G-meter：最右端新增一栏，内含圆形拉丝金属表盘。一个圆点表示乘客所受的力（横向与前后方向，边缘为 0.5 g），并带一段短拖尾；其旁为当前数值，以及保持 5 s 后缓慢下降的峰值。
+- 面向乘客的舒适度配色：低于 0.15 g 为绿色，低于 0.30 g 为琥珀色，更高为红色。
+- 使用 truck.local.acceleration.linear 遥测通道，经平滑后每秒更新约 20 次；更新之间复用面板其余部分，因而 CPU 占用很低。
+- 面板现为 788 × 104 px（原 672 × 104），窗口为 816 × 132 px。贴图按同样的 CC0 来源重新调整尺寸：碳纤背景 788 × 104，辉光扩散层 816 × 132，并为 G-meter 新增 62 × 62 的拉丝金属表框。
+- 面板始终保持在游戏窗口之内：为较窄面板保存在贴近右边缘的位置时，显示时会左移，而不被裁切。
+- 面板位置现在仅在移动时（Ctrl+F11）保存，屏幕上的临时位移不会覆盖已保存的位置。
 
 ## 1.2
 
-- Headlight frame glow in the same back-lit style as the blinker glow: parking lights make the whole panel edge glow faint white, low beam a stronger white and high beam blue; with no lights on there is no glow.
-- Follows the truck.light.parking, truck.light.beam.low and truck.light.beam.high telemetry channels. Switching between the stages cross-fades smoothly (white to blue and back).
-- While a blinker flashes, its amber glow takes over on its side and the headlight colour returns in between the flashes.
-- Uses the same CC0 frosted-plastic diffuser texture (ambientCG Plastic004, 700 × 132 px) as the blinker glow; no new texture files were needed.
+- 大灯边框辉光，风格与转向灯辉光同为背光式：示廓灯使整个面板边缘泛出微弱白光，近光灯为更强的白光，远光灯为蓝光；未开灯时无辉光。
+- 跟随 truck.light.parking、truck.light.beam.low 与 truck.light.beam.high 遥测通道。各档位之间平滑交叉淡入淡出（白与蓝互相过渡）。
+- 转向灯闪烁时，其所在侧的琥珀色辉光接管该侧，闪烁间隙恢复大灯颜色。
+- 使用与转向灯辉光相同的 CC0 磨砂塑料扩散贴图（ambientCG Plastic004，700 × 132 px）；无须新增贴图文件。
 
 ## 1.1
 
-- Blinker back-light: while the left or right indicator flashes, that side of the panel edge glows amber in step with the lamp, as if lit from behind (both sides for the hazard lights). The glow rises quickly and fades softly like a bulb.
-- Uses the truck.light.lblinker / truck.light.rblinker telemetry channels; a free CC0 frosted-plastic texture (ambientCG Plastic004) diffuses the light, scaled to 700 × 132 px and built into the DLL.
-- The overlay window is now 14 px larger on every side for the glow; the saved panel position is unchanged.
-- Blinker animation frames reuse the already drawn panel, so the effect stays light on the CPU.
+- 转向灯背光：左或右转向灯闪烁时，面板该侧边缘随灯同步泛出琥珀色，如同自背后照亮（双闪时两侧同时）。辉光快速升起、柔和淡出，效果类似灯泡。
+- 使用 truck.light.lblinker / truck.light.rblinker 遥测通道；由一张免费 CC0 磨砂塑料贴图（ambientCG Plastic004）漫射光线，缩放至 700 × 132 px 后编入 DLL。
+- 为容纳辉光，覆盖窗口四边各扩大 14 px；已保存的面板位置不变。
+- 转向灯动画帧复用已绘制的面板，因而该效果对 CPU 负担很轻。
 
 ## 1.0
 
-- First stable release: version number changed from 0.7 to 1.0. Same features and look as 0.7.
+- 首个稳定版本：版本号由 0.7 改为 1.0。功能与外观与 0.7 相同。
 
 ## 0.7
 
-- New dark, modern look: carbon-fibre panel background with smooth anti-aliased rounded corners, shown with per-pixel transparency.
-- Brushed-metal bezels around the fuel gauge and the clock; free CC0 textures from ambientCG, scaled to their exact on-screen sizes (672 × 104, 76 × 64 and 120 × 42 px) and built into the DLL.
-- Bahnschrift typeface (Segoe UI fallback), spaced column headings and a blue accent colour; the estimated arrival time is highlighted.
-- The fuel gauge stays analog: anti-aliased needle with a metal pivot, and the scale arc fills up to the current level (blue, amber under a quarter, red in the reserve zone).
-- Route progress bar under the departure and arrival times.
-- Fatigue figure redrawn smoothly; its fill is green, amber or red depending on the time left until the next rest.
-- The clock shows large blue (day) / green (evening) digits on a dark glass face instead of seven-segment digits.
-- Blue rim while the panel is in moving mode (Ctrl+F11); the transparency window uses the new colours.
+- 全新的深色现代外观：碳纤面板背景配平滑抗锯齿圆角，以逐像素透明方式呈现。
+- 油量表与时钟周围加装拉丝金属表框；使用来自 ambientCG 的免费 CC0 贴图，缩放到屏幕上的实际尺寸（672 × 104、76 × 64 与 120 × 42 px），并编入 DLL。
+- 采用 Bahnschrift 字体（回退为 Segoe UI）、加宽字距的栏标题与蓝色强调色；预计到达时间加以突出。
+- 油量表仍为模拟式：抗锯齿指针配金属轴心，刻度弧填充至当前油量（蓝色，低于四分之一为琥珀色，备用区为红色）。
+- 出发时间与到达时间下方新增路线进度条。
+- 疲劳人形改为平滑重绘；其填充色按距下次休息的剩余时间取绿色、琥珀色或红色。
+- 时钟改为在深色玻璃表面上显示大号蓝色（白天）/ 绿色（夜间）数字，不再使用七段数码管。
+- 面板处于移动模式（Ctrl+F11）时显示蓝色外框；透明度窗口采用新配色。
 
 ## 0.6
 
-- Fatigue figure drains from the top down: the head empties first, then the torso and arms, finally the legs down to the feet.
+- 疲劳人形自上而下退去：头部先排空，其后是躯干与手臂，最后是双腿直至脚部。
 
 ## 0.5
 
-- Fatigue figure: the arms and legs now drain too, not just the torso. Every part empties at the same rate — head and torso from the top down, arms and legs from the hands and feet towards the torso.
-- Live countdown under the figure showing the in-game time left until the next rest (h:mm); red under one hour, "PIHENJ!" when a rest is due, "--:--" without data.
+- 疲劳人形：手臂与双腿现在也一并退去，不再只有躯干。各部位以相同速率排空——头与躯干自上而下，手臂与双腿自手与脚朝躯干方向。
+- 人形下方实时倒计时，显示距下次休息的游戏内时间（h:mm）；不足一小时为红色，需要休息时显示“PIHENJ!”，无数据时显示“--:--”。
 
 ## 0.4
 
-- Flicker-free drawing: the panel is painted off-screen and copied in one step.
-- Larger, more readable text throughout the panel and the transparency window; the panel is now 672 × 104 px.
-- Fuel gauge redesigned: framed dial with E, 1/2 and F markings, major/minor ticks, a red reserve zone and a thicker needle.
-- Larger seven-segment clock digits.
-- American Truck Simulator (amtrucks.exe) is recognised as well as ETS2.
-- The fatigue scale adapts to the largest rest value the game reports and can be set with [fatigue] full_minutes in settings.ini.
-- If Ctrl+F11 or Ctrl+F12 cannot be registered, the panel shows it and a warning goes to the game log.
-- Removed leftover code for the old separate clock and speed-limit windows; fonts are created once instead of on every repaint.
+- 无闪烁绘制：面板先绘制到离屏，再一次性拷贝。
+- 面板与透明度窗口内全部文字更大、更易读；面板现为 672 × 104 px。
+- 油量表重新设计：带外框的表盘，标有 E、1/2 与 F，主次刻度，红色备用区，指针加粗。
+- 七段数码管时钟数字加大。
+- 除 ETS2 外，亦能识别 American Truck Simulator（amtrucks.exe）。
+- 疲劳刻度按游戏报告的最大休息值自适应，并可在 settings.ini 中以 [fatigue] full_minutes 设定。
+- 若 Ctrl+F11 或 Ctrl+F12 无法注册，面板会显示该情况，并向游戏日志写入一条警告。
+- 移除旧版独立时钟窗口与限速窗口的残留代码；字体只创建一次，不再每次重绘时创建。
 
 ## 0.3
 
-- Added a live analog fuel gauge using current fuel amount and the truck's tank capacity.
-- Added an outlined human figure whose black fill decreases as the next rest state approaches.
-- Reworked the center layout so both indicators fit between the arrival time and local clock.
+- 新增实时模拟油量表，依据当前油量与卡车油箱容量。
+- 新增描边人形，其黑色填充随下次休息状态临近而减少。
+- 重做中间布局，使两个指示器均能容纳于到达时间与本地时钟之间。
 
 ## 0.2
 
-- Increased the combined panel size to 550 × 90 px.
-- Removed the clock bitmap skin; the functional digital clock is drawn directly into the panel.
-- Smoothed the speed-limit circle by drawing it at four times the target resolution and downsampling it.
-- Kept Ctrl+F11 panel movement and Ctrl+F12 transparency controls.
+- 合并面板尺寸增大至 550 × 90 px。
+- 移除时钟位图皮肤；功能性的数字时钟直接绘制在面板内。
+- 限速圆圈改为按目标分辨率的四倍绘制再降采样，从而更平滑。
+- 保留 Ctrl+F11 面板移动与 Ctrl+F12 透明度控制。
 
 ## 0.1
 
-- First Simple release: one 550 × 85 px panel combines route departure/ETA, the red GPS speed-limit circle, and the local-time clock.
-- Reuses the 0.8 visual style and clock skin; clock digits change from blue to green at in-game 17:30.
-- Ctrl+F11 moves the combined panel; Ctrl+F12 opens its saved transparency slider.
+- 首个 Simple 版本：单块 550 × 85 px 面板整合路线出发时间 / ETA、红色 GPS 限速圆圈与本地时钟。
+- 复用 0.8 的视觉风格与时钟皮肤；时钟数字在游戏内 17:30 由蓝转绿。
+- Ctrl+F11 移动合并面板；Ctrl+F12 打开其可保存的透明度滑块。
