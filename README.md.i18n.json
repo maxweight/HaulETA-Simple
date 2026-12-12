@@ -1,11 +1,11 @@
 {
   "/hauleta-simple": {
     "zh": "57d8254481fbb576",
-    "en": "24cbdb17f715862d"
+    "en": "995b42cbd627d7a2"
   },
   "/hauleta-simple/功能": {
     "zh": "406f728712683c31",
-    "en": "4f6036fd4d200666"
+    "en": "ed41e23e948cb94a"
   },
   "/hauleta-simple/运行要求": {
     "zh": "857e31f6aef7ab60",
@@ -13,30 +13,30 @@
   },
   "/hauleta-simple/安装": {
     "zh": "9dbcc43f850f7dec",
-    "en": "a86aebab2382307a"
+    "en": "cfd7aa38ee83b07b"
   },
   "/hauleta-simple/安装/源码构建": {
     "zh": "21840b67be43cefd",
-    "en": "87863dd6104b6057"
+    "en": "067e57e21dd58930"
   },
   "/hauleta-simple/使用": {
     "zh": "b10d052b387efab7",
-    "en": "66a9296feaeefd57"
+    "en": "15c5a5f6bbfb7c04"
   },
   "/hauleta-simple/使用/设置窗口-ctrl-f12": {
     "zh": "d6209a0d63b073da",
-    "en": "1f703e0e1347e7cb"
+    "en": "5e6e868c428afe70"
   },
   "/hauleta-simple/工作原理": {
     "zh": "20bedab1db6a3c8f",
-    "en": "bf2650f81f2e7e80"
+    "en": "34856728dde3f5ca"
   },
   "/hauleta-simple/致谢与许可": {
     "zh": "f233ae9ad5b88caa",
-    "en": "850bfb0cc7a1efec"
+    "en": "4f8440455d245f8d"
   },
   "/hauleta-simple/翻译": {
     "zh": "19c9ac1289937afc",
-    "en": "85aafff4d4891d1e"
+    "en": "590a252fc5cc1a3e"
   }
 }
