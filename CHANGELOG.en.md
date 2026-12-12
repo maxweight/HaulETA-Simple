@@ -24,13 +24,13 @@
 
 - New settings window (Ctrl+F12) in a minimalist yellow-and-black look, drawn entirely by the plugin: black window with a yellow accent bar, capital grey labels, yellow slider, custom drop-downs (the open list marks the chosen entry in yellow with a tick), yellow checkboxes and a yellow "Done" button. Two columns; drag it by its header, close it with ×, Done or Esc. It stays above the panels while open.
 - Units: new drop-down "Kilometres per hour · km/h" / "Miles per hour · mph". With mph the speed-limit sign, its unit label and the distance left (panel and route card) are shown in mph and miles. Saved in settings.ini ([appearance] units = kmh / mph).
-- Show / hide: three new checkboxes under "Show" switch the G-meter, the "from → to" part of the route card and the time left / ETA (route column) on and off, independently of the "Separate elements" choice. The main panel gets shorter by every hidden column; the route card adapts (from → to with time left, only from → to, only time left / ETA, or no card). Saved in settings.ini ([layout] show_gmeter, show_fromto, show_eta).
+- Show / hide: three new checkboxes under "Show" switch the G-meter, the "from → to" part of the route card and the time left / ETA (route column) on and off, independently of the "Separate elements" choice. The Main panel gets shorter by every hidden column; the route card adapts (from → to with time left, only from → to, only time left / ETA, or no card). Saved in settings.ini ([layout] show_gmeter, show_fromto, show_eta).
 - Live preview in the settings window: speed limit, speed and distance left in the chosen units.
 - All new texts are translated into the six languages.
 
 ## 0.1.9
 
-- With the TM Real Walk plugin: every panel (main panel, detached G-meter and route card) hides automatically when the driver gets out of the truck and comes back when he sits in the truck again. HaulETA reads TM Real Walk's `[walker] enter/exit at world` lines from the game's log (game.log.txt) four times a second. Without TM Real Walk nothing changes. In moving mode (Ctrl+F11) the panels stay visible.
+- With the TM Real Walk plugin: every panel (Main panel, detached G-meter and route card) hides automatically when the driver gets out of the truck and comes back when he sits in the truck again. HaulETA reads TM Real Walk's `[walker] enter/exit at world` lines from the game's log (game.log.txt) four times a second. Without TM Real Walk nothing changes. In moving mode (Ctrl+F11) the panels stay visible.
 
 ## 0.1.8
 
@@ -60,8 +60,8 @@
 - Ctrl+F12 is now a settings window: besides the transparency slider (now for every panel) it has checkboxes for detachable elements.
 - "G-méter külön elemként": the G-meter leaves the panel and becomes its own small card (114 × 104 px) that can be placed anywhere on the monitor.
 - "Útvonal külön": the route column leaves the panel and becomes a route card (400 × 104 px) showing where from and where to (city and company from the current job), the time left in large digits, the distance left, the estimated arrival and a progress bar. Without a job it shows "Nincs aktív fuvar" and still follows the GPS route.
-- The main panel gets shorter by the detached columns (788 → 672 / 492 / 376 px).
-- Detached cards appear above the main panel by default; move them with Ctrl+F11 and drag. Their positions and the checkbox choices are saved in settings.ini ([gmeter], [routecard], [layout]).
+- The Main panel gets shorter by the detached columns (788 → 672 / 492 / 376 px).
+- Detached cards appear above the Main panel by default; move them with Ctrl+F11 and drag. Their positions and the checkbox choices are saved in settings.ini ([gmeter], [routecard], [layout]).
 - The cards have the same look as the panel, including the back-lit headlight and blinker edge glow, and every window is kept inside the game window.
 - Uses the job configuration of the telemetry SDK (source.city, source.company, destination.city, destination.company).
 
