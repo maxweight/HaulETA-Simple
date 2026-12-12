@@ -1,9 +1,9 @@
 ## 规则
 
-- 源代码不得含注释。
-- 非显然的取舍（如原因、不变量、权衡）应记入提交信息中专设的 `Rationale` 段。
-- C++ 代码应遵循受限的 C++17 子集；编写或修改 C++ 源码、构建脚本或 lint 规则之前，应先读 `CODING_STANDARD.md`。
-- 改动应以 .\Build.ps1、.\Test.ps1 与 .\Analyze.ps1 验证（渲染或 docs 资源变动时另加 .\Render-Docs.ps1）；.\Analyze.ps1 不在构建入口之内，交付前应显式执行。
+- 源代码不得含注释
+- 非显然的取舍（如原因、不变量、权衡）应记入提交信息中专设的 `Rationale` 段
+- C++ 代码应遵循受限的 C++17 子集；编写或修改 C++ 源码、构建脚本或 lint 规则之前，应先读 `CODING_STANDARD.md`
+- 改动应以 .\Build.ps1、.\Test.ps1 与 .\Analyze.ps1 验证（渲染或 docs 资源变动时另加 .\Render-Docs.ps1）；.\Analyze.ps1 不在构建入口之内，交付前应显式执行
 - `CHANGELOG.md` 仅发布版本时可修改
 
 ## Agent skills

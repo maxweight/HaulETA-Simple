@@ -2,4 +2,4 @@
 
 维护者以中文为规范语言，只能对中文表述负责。`README` 与 `CHANGELOG` 保留英文版，属惯例。文档以中文版为准，英文版由中文版译出，并在首个内容块内声明该派生地位。两版的一致性由按标题节记录两侧摘要的记录文件维持，改动任一侧后应重新记录，未重记录的改动由 CI 拒绝。门禁只证明记录与当前内容相符，不证明译文准确。
 
-工程治理文档不设英文版，包括 `AGENTS.md`、`CODING_STANDARD.md`、`GLOSSARY.md`、`docs/adr/` 与 `docs/agents/`，增设英文版会带来维护负担
+工程治理文档不设英文版，包括 `AGENTS.md`、`CODING_STANDARD.md`、`GLOSSARY.md`、`docs/adr/` 与 `docs/agents/`，增设英文版会带来维护负担。

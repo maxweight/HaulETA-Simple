@@ -8,7 +8,7 @@
 
 本仓库（`maxweight/HaulETA-Simple`）是 [Sosan992/HaulETA-Simple](https://github.com/Sosan992/HaulETA-Simple) 的独立分支，已作大幅定制，不跟随上游发布。
 
-HaulETA Simple 在一个紧凑的主面板中显示当前限速与作用在驾驶室上的 G 力。面板支持深色与浅色主题，允许将 G 表分离为独立卡片，并提供六种语言。
+HaulETA Simple 在一个紧凑的主面板中显示当前限速与作用在驾驶室上的 G 力。面板支持深色与浅色主题，允许将 G-meter分离为独立卡片，并提供六种语言。
 
 ![HaulETA Simple 预览](docs/preview.png)
 
@@ -21,10 +21,10 @@ HaulETA Simple 在一个紧凑的主面板中显示当前限速与作用在驾�
 | | |
 |---|---|
 | **限速** | 以路牌样式的限速标牌显示来自 GPS 的当前限速。 |
-| **G 表** | 显示按 `VehicleBodyVelocity`、朝向与物理时间戳（含转弯向心加速度）计算出的驾驶室横向与纵向受力，可选 `Classic`（表盘）、`Compact` 或 `Detailed`（双向条）模式，单位为 `g` 或 `m/s²`。 |
-| **主题** | *深色（碳纤维）*：碳纤维与拉丝金属。*浅色*：带柔和阴影的微点卡片，紫色点缀，G 表表面带紫色外框。 |
-| **独立 G 表** | 将 G 表作为独立卡片显示在屏幕任意位置；主面板收缩为限速栏。 |
-| **显示 / 隐藏** | 显示或隐藏 G 表；主面板自动适配。 |
+| **G-meter** | 显示按 `VehicleBodyVelocity`、朝向与物理时间戳（含转弯向心加速度）计算出的驾驶室横向与纵向受力，可选 `Classic`（表盘）、`Compact` 或 `Detailed`（双向条）模式，单位为 `g` 或 `m/s²`。 |
+| **主题** | *深色（碳纤维）*：碳纤维与拉丝金属。*浅色*：带柔和阴影的微点卡片，紫色点缀，G-meter表面带紫色外框。 |
+| **独立 G-meter** | 将 G-meter作为独立卡片显示在屏幕任意位置；主面板收缩为限速栏。 |
+| **显示 / 隐藏** | 显示或隐藏 G-meter；主面板自动适配。 |
 | **单位** | 限速以 `km/h` 或 `mph` 显示；加速度以 `g` 或 `m/s²` 显示。 |
 | **语言** | 英语（默认）、Magyar、Русский、Türkçe、Deutsch、Polski。 |
 | **识别 TM Real Walk** | 配合 TM Real Walk 插件时，在车外步行期间面板隐藏，回到车内坐下后恢复。 |
@@ -37,13 +37,13 @@ HaulETA Simple 在一个紧凑的主面板中显示当前限速与作用在驾�
 
 ## 安装
 
-1. 从本仓库下载 [`bin/HaulETA.dll`](bin/HaulETA.dll)（或按下文说明从源码构建）。
+1. 从本仓库下载 [`bin/HaulETA.dll`](bin/HaulETA.dll)（或按下文说明从源码构建）
 2. 将 DLL 复制到游戏的插件目录，如：
    ```text
    ...\steamapps\common\Euro Truck Simulator 2\bin\win_x64\plugins\
    ```
    若 `plugins` 目录不存在，请自行创建。ATS 请使用 `American Truck Simulator\bin\win_x64\plugins\`。
-3. 启动游戏。安装 SDK 插件后，以 OK 确认启动时的 SDK 提示。
+3. 启动游戏。安装 SDK 插件后，以 OK 确认启动时的 SDK 提示
 
 > 仅需这一个 DLL：全部贴图均以资源形式内嵌。`plugins` 目录中只保留一个 HaulETA DLL。
 
@@ -67,10 +67,10 @@ HaulETA Simple 在一个紧凑的主面板中显示当前限速与作用在驾�
 - **语言** – English、Magyar、Русский、Türkçe、Deutsch、Polski
 - **单位** – Kilometres per hour · km/h，或 Miles per hour · mph
 - **加速度单位** – `g` 或 `m/s²`
-- **显示** – 显示或隐藏 G 表
-- **G 表显示** – `Classic`、`Compact` 或 `Detailed`
-- **分离元素** – 将 G 表作为独立元素
-- **预览** – 按所选主题、单位与显示模式实时预览主面板与 G 表
+- **显示** – 显示或隐藏 G-meter
+- **G-meter显示** – `Classic`、`Compact` 或 `Detailed`
+- **分离元素** – 将 G-meter作为独立元素
+- **预览** – 按所选主题、单位与显示模式实时预览主面板与 G-meter
 
 全部面板均被限制在游戏窗口之内。设置保存在 `%LOCALAPPDATA%\HaulETA-Simple\settings.ini`：
 
@@ -105,7 +105,7 @@ HaulETA Simple 是官方 **SCS Telemetry SDK** 的原生插件。插件仅读取
 | 遥测通道 / 事件 | 用途 |
 |---|---|
 | `truck.navigation.speed.limit` | 限速标牌 |
-| `truck.local.velocity.linear`、`truck.world.placement`、`frame_start` / `frame_end` | G 表（按 `VehicleBodyVelocity`、朝向与物理时间戳计算 `VehicleBodyAcceleration`，以计入转弯向心加速度） |
+| `truck.local.velocity.linear`、`truck.world.placement`、`frame_start` / `frame_end` | G-meter（按 `VehicleBodyVelocity`、朝向与物理时间戳计算 `VehicleBodyAcceleration`，以计入转弯向心加速度） |
 
 面板以分层窗口的形式渲染，经 GDI 绘入 32 位位图（抗锯齿的有符号距离图形，并通过 `UpdateLayeredWindow` 实现逐像素 alpha）。
 
@@ -187,10 +187,10 @@ HaulETA Simple 是官方 **SCS Telemetry SDK** 的原生插件。插件仅读取
 
 ## 致谢与许可
 
-- **以 LLM 构建。**
-- **SCS Telemetry SDK** © SCS Software – 见 `thirdparty\scs_sdk_include\SCS-SDK-LICENSE.txt`。
-- **贴图** – 来自 [ambientCG](https://ambientcg.com) 的免费 CC0 素材：Fabric004（碳纤维编织）与 Metal009（拉丝金属）。
-- **字体** – Bahnschrift / Segoe UI，随 Windows 安装，未随包附带。
+- **以 LLM 构建**
+- **SCS Telemetry SDK** © SCS Software – 见 `thirdparty\scs_sdk_include\SCS-SDK-LICENSE.txt`
+- **贴图** – 来自 [ambientCG](https://ambientcg.com) 的免费 CC0 素材：Fabric004（碳纤维编织）与 Metal009（拉丝金属）
+- **字体** – Bahnschrift / Segoe UI，随 Windows 安装，未随包附带
 
 Euro Truck Simulator 2 与 American Truck Simulator 是 SCS Software 的商标。本项目为非官方爱好者项目，与 SCS Software 无隶属关系，亦未获其认可。
 
