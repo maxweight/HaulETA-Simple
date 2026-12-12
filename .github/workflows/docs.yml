@@ -1,0 +1,16 @@
+name: Docs
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  document-pairing:
+    name: Document pairing
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+      - name: Check document pairing
+        shell: pwsh
+        run: ./Check-Docs.ps1
