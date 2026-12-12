@@ -12,6 +12,10 @@ HaulETA Simple 在一个紧凑的主面板中显示当前限速与车辆所受�
 
 ![HaulETA Simple 预览](docs/preview.png)
 
+![HaulETA Simple 的 G-meter 显示模式](docs/gmeter.png)
+
+由左至右为 `Classic`、`Compact` 与 `Detailed` 三种显示模式；上行为深色主题，下行为浅色主题；`Detailed` 的纵向条上显示油门与制动踏板游标。
+
 > 由 **LLM** 构建。插件的代码、设计、贴图流程与文档均与 LLM 协作完成。
 
 ---
@@ -46,7 +50,7 @@ HaulETA Simple 在一个紧凑的主面板中显示当前限速与车辆所受�
 | ------------------- | -------------------------------------------------------------------------------------------------- |
 | `.\Build.ps1`       | 配置 preset `default` 并构建插件 DLL（`build\cmake\HaulETA.dll`）。                                |
 | `.\Test.ps1`        | 校验随仓库附带的 doctest 校验和，运行源码门禁，并通过 CTest 执行 `build\cmake\HaulETA.tests.exe`。 |
-| `.\Render-Docs.ps1` | 构建 `build\cmake\Render-Docs.exe`，并重新生成 `docs\preview.png` 与 `docs\settings.png`。         |
+| `\Render-Docs.ps1` | 构建 `build\cmake\Render-Docs.exe`，并重新生成 `docs\preview.png`、`docs\settings.png` 与 `docs\gmeter.png`。 |
 | `.\Analyze.ps1`     | 对全部插件与测试翻译单元运行 MSVC `/analyze` 静态分析。                                            |
 
 ```powershell

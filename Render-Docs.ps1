@@ -11,7 +11,8 @@ if (-not (Test-Path -LiteralPath $output)) { throw "The build produced no render
 
 $previewOut = Join-Path $HaulETARoot 'docs\preview.png'
 $settingsOut = Join-Path $HaulETARoot 'docs\settings.png'
-$rendererExitCode = Invoke-HaulETAProcess -FilePath $output -WorkingDirectory $HaulETARoot -Arguments @($previewOut, $settingsOut)
+$gmeterOut = Join-Path $HaulETARoot 'docs\gmeter.png'
+$rendererExitCode = Invoke-HaulETAProcess -FilePath $output -WorkingDirectory $HaulETARoot -Arguments @($previewOut, $settingsOut, $gmeterOut)
 if ($rendererExitCode -ne 0) { throw "Render tool exited with code $rendererExitCode" }
-Write-Host "Rendered $previewOut and $settingsOut"
+Write-Host "Rendered $previewOut, $settingsOut and $gmeterOut"
 exit 0

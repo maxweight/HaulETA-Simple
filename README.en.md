@@ -14,6 +14,10 @@ HaulETA Simple shows the current speed limit and the acceleration acting on the 
 
 ![HaulETA Simple preview](docs/preview.png)
 
+![HaulETA Simple G-meter display modes](docs/gmeter.png)
+
+From left to right: the `Classic`, `Compact` and `Detailed` display modes. The top row uses the dark theme, the bottom row the light theme; the `Detailed` longitude band carries the throttle and brake pedal cursors.
+
 > Built with an **LLM**. The plugin's code, design, texture pipeline, and documentation were all produced in collaboration with an LLM.
 
 ---
@@ -48,7 +52,7 @@ Requirements: **Visual Studio** with the *Desktop development with C++* workload
 | --- | --- |
 | `.\Build.ps1` | Configures preset `default` and builds the plugin DLL (`build\cmake\HaulETA.dll`). |
 | `.\Test.ps1` | Verifies the checksum of the vendored doctest, runs the source gates, and runs `build\cmake\HaulETA.tests.exe` through CTest. |
-| `.\Render-Docs.ps1` | Builds `build\cmake\Render-Docs.exe` and regenerates `docs\preview.png` and `docs\settings.png`. |
+| `.\Render-Docs.ps1` | Builds `build\cmake\Render-Docs.exe` and regenerates `docs\preview.png`, `docs\settings.png` and `docs\gmeter.png`. |
 | `.\Analyze.ps1` | Runs MSVC `/analyze` static analysis on all plugin and test translation units. |
 
 ```powershell
