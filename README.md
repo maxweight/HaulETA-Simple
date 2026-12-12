@@ -8,7 +8,7 @@
 
 本仓库（`maxweight/HaulETA-Simple`）是 [Sosan992/HaulETA-Simple](https://github.com/Sosan992/HaulETA-Simple) 的独立分支，已作大幅定制，不跟随上游发布。
 
-HaulETA Simple 在一个紧凑的主面板中显示当前限速与作用在驾驶室上的 G 力。面板支持深色与浅色主题，允许将 G-meter分离为独立卡片，并提供六种语言。
+HaulETA Simple 在一个紧凑的主面板中显示当前限速与作用在驾驶室上的 G 力。面板支持深色与浅色主题，允许将 G-meter 分离为独立卡片，并提供六种语言。
 
 ![HaulETA Simple 预览](docs/preview.png)
 
@@ -22,8 +22,8 @@ HaulETA Simple 在一个紧凑的主面板中显示当前限速与作用在驾�
 |---|---|
 | **限速** | 以路牌样式的限速标牌显示来自 GPS 的当前限速。 |
 | **G-meter** | 显示按 `VehicleBodyVelocity`、朝向与物理时间戳（含转弯向心加速度）计算出的驾驶室横向与纵向受力，可选 `Classic`（表盘）、`Compact` 或 `Detailed`（双向条）模式，单位为 `g` 或 `m/s²`。 |
-| **主题** | *深色（碳纤维）*：碳纤维与拉丝金属。*浅色*：带柔和阴影的微点卡片，紫色点缀，G-meter表面带紫色外框。 |
-| **独立 G-meter** | 将 G-meter作为独立卡片显示在屏幕任意位置；主面板收缩为限速栏。 |
+| **主题** | *深色（碳纤维）*：碳纤维与拉丝金属。*浅色*：带柔和阴影的微点卡片，紫色点缀，G-meter 表面带紫色外框。 |
+| **独立 G-meter** | 将 G-meter 作为独立卡片显示在屏幕任意位置；主面板收缩为限速栏。 |
 | **显示 / 隐藏** | 显示或隐藏 G-meter；主面板自动适配。 |
 | **单位** | 限速以 `km/h` 或 `mph` 显示；加速度以 `g` 或 `m/s²` 显示。 |
 | **语言** | 英语（默认）、Magyar、Русский、Türkçe、Deutsch、Polski。 |
@@ -68,8 +68,8 @@ HaulETA Simple 在一个紧凑的主面板中显示当前限速与作用在驾�
 - **单位** – Kilometres per hour · km/h，或 Miles per hour · mph
 - **加速度单位** – `g` 或 `m/s²`
 - **显示** – 显示或隐藏 G-meter
-- **G-meter显示** – `Classic`、`Compact` 或 `Detailed`
-- **分离元素** – 将 G-meter作为独立元素
+- **G-meter 显示** – `Classic`、`Compact` 或 `Detailed`
+- **分离元素** – 将 G-meter 作为独立元素
 - **预览** – 按所选主题、单位与显示模式实时预览主面板与 G-meter
 
 全部面板均被限制在游戏窗口之内。设置保存在 `%LOCALAPPDATA%\HaulETA-Simple\settings.ini`：
