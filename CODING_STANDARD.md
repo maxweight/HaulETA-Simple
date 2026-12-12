@@ -16,7 +16,7 @@
 
 ## 语言子集规则
 
-| 禁止的构造 | 应改用 |
+| 不得使用 | 应使用 |
 |---|---|
 | `new`、`delete`（`= delete` 除外）、`malloc`、`calloc`、`realloc`、`free` | 自动存储期、`std::vector`、`std::string`、`std::optional` |
 | `goto` | 循环、提前返回、`break`、`continue` |
@@ -63,9 +63,6 @@
 - `Test.ps1` 额外执行 `tests\CppRules.Tests.ps1`
 - `Test.ps1` 额外执行 `tests\Docs.Tests.ps1`
 - 静态分析经 `Analyze.ps1` 单独运行，非测试单元用 `rulesets\HaulETA.ruleset`，测试用 `rulesets\HaulETA.tests.ruleset`。因 `Build.ps1`、`Test.ps1` 与 `Render-Docs.ps1` 均不运行分析器，贡献者交接改动前应执行 `Analyze.ps1`
-
-<!-- BCP 14 一致性条款 -->
-本文档中的关键词 "MUST"、"MUST NOT"、"REQUIRED"、"SHALL"、"SHALL NOT"、"SHOULD"、"SHOULD NOT"、"RECOMMENDED"、"NOT RECOMMENDED"、"MAY" 与 "OPTIONAL"，仅当以全大写形式出现时，应按 BCP 14 [RFC2119] [RFC8174] 所述解释。
 
 ## 模块接缝与测试质量规则
 
