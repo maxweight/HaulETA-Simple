@@ -49,6 +49,28 @@ HaulETA Simple displays the current speed limit and the G-forces acting on the c
 
 > Only the single DLL is needed: all textures are embedded as resources. Keep only one HaulETA DLL in the `plugins` folder.
 
+### Building from source
+
+Requirements: **Visual Studio** with the *Desktop development with C++* workload (CMake and Ninja are included and resolved automatically). The SCS Telemetry SDK headers are included in `thirdparty\scs_sdk_include\`.
+
+| Entry point | What it does |
+| --- | --- |
+| `.\Build.ps1` | Configures preset `default` and builds the plugin DLL (`build\cmake\HaulETA.dll`). |
+| `.\Test.ps1` | Verifies the vendored doctest checksum, runs source gates, and executes `build\cmake\HaulETA.tests.exe` via CTest. |
+| `.\Render-Docs.ps1` | Builds `build\cmake\Render-Docs.exe` and regenerates `docs\preview.png` and `docs\settings.png`. |
+| `.\Analyze.ps1` | Runs MSVC `/analyze` static analysis across all plugin and test translation units. |
+
+```powershell
+.\Build.ps1
+.\Test.ps1
+```
+
+All compiler and linker outputs are placed under `build\cmake\`. `Build.ps1` compiles the textures in `assets\` into the DLL as resources; if textures or panel dimensions change, regenerate them first with:
+
+```powershell
+.\Prepare-Textures.ps1
+```
+
 ## Usage
 
 The main panel appears when driving starts and hides while the game is paused or minimized.
@@ -110,36 +132,6 @@ HaulETA Simple is a native plugin for the official **SCS Telemetry SDK**. The pl
 | `truck.local.velocity.linear`, `truck.world.placement`, `frame_start` / `frame_end` | G-meter (`VehicleBodyAcceleration` computed from `VehicleBodyVelocity`, orientation, and physics timestamps to include turning centripetal acceleration) |
 
 The panels render as layered Windows windows with GDI into 32-bit bitmaps (anti-aliased signed-distance shapes and per-pixel alpha via `UpdateLayeredWindow`).
-
-## Building from source
-
-Requirements: **Visual Studio** with the *Desktop development with C++* workload (CMake and Ninja are included and resolved automatically). The SCS Telemetry SDK headers are included in `thirdparty\scs_sdk_include\`.
-
-| Entry point | What it does |
-| --- | --- |
-| `.\Build.ps1` | Configures preset `default` and builds the plugin DLL (`build\cmake\HaulETA.dll`). |
-| `.\Test.ps1` | Verifies the vendored doctest checksum, runs source gates, and executes `build\cmake\HaulETA.tests.exe` via CTest. |
-| `.\Render-Docs.ps1` | Builds `build\cmake\Render-Docs.exe` and regenerates `docs\preview.png` and `docs\settings.png`. |
-| `.\Analyze.ps1` | Runs MSVC `/analyze` static analysis across all plugin and test translation units. |
-
-```powershell
-.\Build.ps1
-.\Test.ps1
-```
-
-All compiler and linker outputs are placed under `build\cmake\`. `Build.ps1` compiles the textures in `assets\` into the DLL as resources; if textures or panel dimensions change, regenerate them first with:
-
-```powershell
-.\Prepare-Textures.ps1
-```
-
-### Static analysis
-
-Static analysis is decoupled from `Build.ps1`, `Test.ps1`, and `Render-Docs.ps1` to keep local iteration fast. Run it explicitly before submitting changes:
-
-```powershell
-.\Analyze.ps1
-```
 
 ## Credits & licenses
 

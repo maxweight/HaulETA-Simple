@@ -8,24 +8,24 @@
 
 本仓库（`maxweight/HaulETA-Simple`）是 [Sosan992/HaulETA-Simple](https://github.com/Sosan992/HaulETA-Simple) 的独立分支，已作大幅定制，不跟随上游发布。
 
-HaulETA Simple 在一个紧凑的主面板中显示当前限速与作用在驾驶室上的 G 力。面板支持深色与浅色主题，允许将 G-meter 分离为独立卡片，并提供六种语言。
+HaulETA Simple 在一个紧凑的主面板中显示当前限速与车辆所受的加速度。面板支持深色与浅色主题，并允许将 G-meter 分离为独立卡片，并提供六种语言。
 
 ![HaulETA Simple 预览](docs/preview.png)
 
-> 以 **LLM** 构建——插件的代码、设计、贴图流程与文档均与 LLM 协作完成。
+> 由 **LLM** 构建。插件的代码、设计、贴图流程与文档均与 LLM 协作完成。
 
 ---
 
 ## 功能
 
-| | |
-|---|---|
-| **限速** | 以限速标牌样式显示当前限速，单位可选 `km/h` 或 `mph`。 |
-| **G-meter** | 显示车辆所受的加速度，囊括向心加速度和前后加速度，拥有多种视觉风格，单位可选 `g` 或 `m/s²`，可从主面板中分离，可隐藏 |
-| **主题** | *深色（碳纤维）*：碳纤维与拉丝金属。*浅色*：带柔和阴影的微点卡片，紫色点缀，G-meter 表面带紫色外框。 |
-| **语言** | 英语（默认）、Magyar、Русский、Türkçe、Deutsch、Polski。 |
-| **识别 TM Real Walk** | 配合 TM Real Walk 插件时，在车外步行期间面板隐藏，回到车内坐下后恢复。 |
-| **流畅轻量** | 逐像素透明的抗锯齿绘制；动画仅在发生实际变化期间运行。 |
+|                       |                                                                                                                      |
+| --------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| **限速**              | 以限速标牌样式显示当前限速，单位可选 `km/h` 或 `mph`。                                                               |
+| **G-meter**           | 显示车辆所受的加速度，囊括向心加速度和前后加速度，拥有多种视觉风格，单位可选 `g` 或 `m/s²`，可从主面板中分离，可隐藏 |
+| **主题**              | *深色（碳纤维）*：碳纤维与拉丝金属。*浅色*：带柔和阴影的微点卡片，紫色点缀，G-meter 表面带紫色外框。                 |
+| **语言**              | 英语（默认）、Magyar、Русский、Türkçe、Deutsch、Polski。                                                             |
+| **识别 TM Real Walk** | 配合 TM Real Walk 插件时，在车外步行期间面板隐藏，回到车内坐下后恢复。                                               |
+| **流畅轻量**          | 逐像素透明的抗锯齿绘制；动画仅在发生实际变化期间运行。                                                               |
 
 ## 运行要求
 
@@ -38,16 +38,36 @@ HaulETA Simple 在一个紧凑的主面板中显示当前限速与作用在驾�
 
 将 DLL 复制到游戏的插件目录，如 `...\steamapps\common\Euro Truck Simulator 2\bin\win_x64\plugins\`，若 `plugins` 目录不存在，请自行创建。
 
-**源码构建**
+### 源码构建
+
+要求：安装 **Visual Studio** 并勾选 *使用 C++ 的桌面开发* 工作负载（CMake 与 Ninja 随附其中并自动解析）。SCS Telemetry SDK 头文件位于 `thirdparty\scs_sdk_include\`。
+
+| 入口                | 作用                                                                                               |
+| ------------------- | -------------------------------------------------------------------------------------------------- |
+| `.\Build.ps1`       | 配置 preset `default` 并构建插件 DLL（`build\cmake\HaulETA.dll`）。                                |
+| `.\Test.ps1`        | 校验随仓库附带的 doctest 校验和，运行源码门禁，并通过 CTest 执行 `build\cmake\HaulETA.tests.exe`。 |
+| `.\Render-Docs.ps1` | 构建 `build\cmake\Render-Docs.exe`，并重新生成 `docs\preview.png` 与 `docs\settings.png`。         |
+| `.\Analyze.ps1`     | 对全部插件与测试翻译单元运行 MSVC `/analyze` 静态分析。                                            |
+
+```powershell
+.\Build.ps1
+.\Test.ps1
+```
+
+所有编译器与链接器输出均置于 `build\cmake\`。`Build.ps1` 将 `assets\` 中的贴图编译为 DLL 资源；若贴图或面板尺寸发生变化，请先用下列命令重新生成：
+
+```powershell
+.\Prepare-Textures.ps1
+```
 
 ## 使用
 
 主面板在开始行驶时出现，在游戏暂停或最小化时隐藏。
 
-| 热键 | 操作 |
-|---|---|
+| 热键         | 操作                                                                   |
+| ------------ | ---------------------------------------------------------------------- |
 | **Ctrl+F11** | 移动模式：面板显示强调色边框，可用鼠标拖动。再次按下即锁定并保存位置。 |
-| **Ctrl+F12** | 打开或关闭设置窗口。 |
+| **Ctrl+F12** | 打开或关闭设置窗口。                                                   |
 
 ### 设置窗口（Ctrl+F12）
 
@@ -89,48 +109,18 @@ show_gmeter=1
 gmeter_display=classic
 ```
 
-注释应单独占一行——写在值所在行尾的注释会成为值的一部分。
+由于写在值所在行尾的注释会成为值的一部分，注释应单独占一行。
 
 ## 工作原理
 
 HaulETA Simple 是官方 **SCS Telemetry SDK** 的原生插件。插件仅读取遥测数据，从不修改卡车或游戏状态。
 
-| 遥测通道 / 事件 | 用途 |
-|---|---|
-| `truck.navigation.speed.limit` | 限速标牌 |
+| 遥测通道 / 事件                                                                     | 用途                                                                                                      |
+| ----------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| `truck.navigation.speed.limit`                                                      | 限速标牌                                                                                                  |
 | `truck.local.velocity.linear`、`truck.world.placement`、`frame_start` / `frame_end` | G-meter（按 `VehicleBodyVelocity`、朝向与物理时间戳计算 `VehicleBodyAcceleration`，以计入转弯向心加速度） |
 
 面板以分层窗口的形式渲染，经 GDI 绘入 32 位位图（抗锯齿的有符号距离图形，并通过 `UpdateLayeredWindow` 实现逐像素 alpha）。
-
-## 从源码构建
-
-要求：安装 **Visual Studio** 并勾选 *使用 C++ 的桌面开发* 工作负载（CMake 与 Ninja 随附其中并自动解析）。SCS Telemetry SDK 头文件位于 `thirdparty\scs_sdk_include\`。
-
-| 入口 | 作用 |
-| --- | --- |
-| `.\Build.ps1` | 配置 preset `default` 并构建插件 DLL（`build\cmake\HaulETA.dll`）。 |
-| `.\Test.ps1` | 校验随仓库附带的 doctest 校验和，运行源码门禁，并通过 CTest 执行 `build\cmake\HaulETA.tests.exe`。 |
-| `.\Render-Docs.ps1` | 构建 `build\cmake\Render-Docs.exe`，并重新生成 `docs\preview.png` 与 `docs\settings.png`。 |
-| `.\Analyze.ps1` | 对全部插件与测试翻译单元运行 MSVC `/analyze` 静态分析。 |
-
-```powershell
-.\Build.ps1
-.\Test.ps1
-```
-
-所有编译器与链接器输出均置于 `build\cmake\`。`Build.ps1` 将 `assets\` 中的贴图编译为 DLL 资源；若贴图或面板尺寸发生变化，请先用下列命令重新生成：
-
-```powershell
-.\Prepare-Textures.ps1
-```
-
-### 静态分析
-
-静态分析与 `Build.ps1`、`Test.ps1`、`Render-Docs.ps1` 解耦，以保持本地迭代的速度。提交改动前应显式运行：
-
-```powershell
-.\Analyze.ps1
-```
 
 ## 致谢与许可
 
