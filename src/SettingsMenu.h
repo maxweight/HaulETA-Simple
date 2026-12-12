@@ -14,7 +14,7 @@
 #include "Settings.h"
 #include "Telemetry.h"
 
-constexpr wchar_t kVersionTitle[] = L"HaulETA Simple 0.2.0";
+constexpr wchar_t kVersionTitle[] = L"HaulETA Simple 0.3.0";
 
 constexpr int kOpacityMenuWidth = 760;
 constexpr int kOpacityMenuHeight = 712;

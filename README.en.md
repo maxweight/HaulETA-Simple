@@ -6,13 +6,17 @@
 
 **A lightweight telemetry overlay plugin for Euro Truck Simulator 2 and American Truck Simulator.**
 
-**Version 0.2.0** · see [CHANGELOG.md](CHANGELOG.md)
+**Version 0.3.0** · see [CHANGELOG.md](CHANGELOG.md)
 
 This repository (`maxweight/HaulETA-Simple`) is an independent fork of [Sosan992/HaulETA-Simple](https://github.com/Sosan992/HaulETA-Simple), heavily customized and not following upstream releases.
 
 HaulETA Simple shows the current speed limit and the acceleration acting on the vehicle in one compact Main panel. The panel provides dark and light themes, can detach the G-meter into a separate card, and is available in six languages.
 
 ![HaulETA Simple preview](docs/preview.png)
+
+![HaulETA Simple G-meter display modes](docs/gmeter.png)
+
+From left to right: the `Classic`, `Compact` and `Detailed` styles; the `Detailed` longitude band carries the throttle and brake pedal cursors.
 
 > Built with an **LLM**. The plugin's code, design, texture pipeline, and documentation were all produced in collaboration with an LLM.
 
@@ -48,7 +52,7 @@ Requirements: **Visual Studio** with the *Desktop development with C++* workload
 | --- | --- |
 | `.\Build.ps1` | Configures preset `default` and builds the plugin DLL (`build\cmake\HaulETA.dll`). |
 | `.\Test.ps1` | Verifies the checksum of the vendored doctest, runs the source gates, and runs `build\cmake\HaulETA.tests.exe` through CTest. |
-| `.\Render-Docs.ps1` | Builds `build\cmake\Render-Docs.exe` and regenerates `docs\preview.png` and `docs\settings.png`. |
+| `.\Render-Docs.ps1` | Builds `build\cmake\Render-Docs.exe` and regenerates `docs\preview.png`, `docs\settings.png` and `docs\gmeter.png`. |
 | `.\Analyze.ps1` | Runs MSVC `/analyze` static analysis on all plugin and test translation units. |
 
 ```powershell

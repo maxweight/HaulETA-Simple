@@ -17,6 +17,15 @@ $pairs = @(
 $switchPattern = '^\s*\[[^\]]+\]\([^)]+\)\s*\|\s*\[[^\]]+\]\([^)]+\)\s*$'
 $declarationPattern = 'chinese original is authoritative'
 $headingPattern = '^(#{1,6})[ \t]+(\S.*?)[ \t]*$'
+$imageDocuments = @('README.md', 'README.en.md')
+$imageReferencePattern = '!\[[^\]]*\]\(([^)\s]+)\)'
+$versionSources = @(
+    @{ Name = 'README.md'; Pattern = '\*\*版本 ([0-9][0-9.]*)\*\*' }
+    @{ Name = 'README.en.md'; Pattern = '\*\*Version ([0-9][0-9.]*)\*\*' }
+    @{ Name = 'Build.ps1'; Pattern = 'Built HaulETA Simple v([0-9][0-9.]*)' }
+    @{ Name = 'src/SettingsMenu.h'; Pattern = 'kVersionTitle\[\] = L"HaulETA Simple ([0-9][0-9.]*)' }
+)
+$binaryDirectory = 'bin'
 
 function Split-DocumentLines {
     param([string]$Text)
@@ -208,6 +217,82 @@ function Get-LevelSequence {
     return ($levels -join ',')
 }
 
+function Get-ImageReferences {
+    param([string]$Path)
+
+    $references = New-Object System.Collections.Generic.List[string]
+    $text = [System.IO.File]::ReadAllText($Path)
+    foreach ($match in [regex]::Matches($text, $imageReferencePattern)) {
+        $target = $match.Groups[1].Value
+        if ($target.StartsWith('docs/', [System.StringComparison]::Ordinal)) { $references.Add($target) }
+    }
+    return $references
+}
+
+function Get-ImageFindings {
+    $problems = New-Object System.Collections.Generic.List[string]
+    $referenced = @{}
+    $present = $false
+    foreach ($name in $imageDocuments) {
+        $path = Join-Path $Root $name
+        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { continue }
+        $present = $true
+        $references = Get-ImageReferences -Path $path
+        $referenced[$name] = $references
+        foreach ($reference in $references) {
+            if (-not (Test-Path -LiteralPath (Join-Path $Root $reference) -PathType Leaf)) {
+                $problems.Add("${name}: the referenced image $reference is missing")
+            }
+        }
+    }
+    if (-not $present) { return $problems }
+
+    $docsPath = Join-Path $Root 'docs'
+    if (-not (Test-Path -LiteralPath $docsPath -PathType Container)) { return $problems }
+    foreach ($file in (Get-ChildItem -LiteralPath $docsPath -File -Filter '*.png' | Sort-Object -Property Name)) {
+        $relative = 'docs/' + $file.Name
+        foreach ($name in $imageDocuments) {
+            if (-not $referenced.ContainsKey($name)) { continue }
+            if (-not $referenced[$name].Contains($relative)) {
+                $problems.Add("${relative}: the image is not referenced by $name")
+            }
+        }
+    }
+    return $problems
+}
+
+function Get-VersionFindings {
+    $problems = New-Object System.Collections.Generic.List[string]
+    $versionPath = Join-Path $Root 'VERSION.txt'
+    if (-not (Test-Path -LiteralPath $versionPath -PathType Leaf)) { return $problems }
+    $version = ([System.IO.File]::ReadAllText($versionPath)).Trim()
+
+    foreach ($source in $versionSources) {
+        $path = Join-Path $Root $source.Name
+        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
+            $problems.Add("$($source.Name): the version line is missing")
+            continue
+        }
+        $match = [regex]::Match([System.IO.File]::ReadAllText($path), $source.Pattern)
+        if (-not $match.Success) {
+            $problems.Add("$($source.Name): the version line is missing")
+            continue
+        }
+        if ($match.Groups[1].Value -ne $version) {
+            $problems.Add("$($source.Name): the version $($match.Groups[1].Value) does not match VERSION.txt ($version)")
+        }
+    }
+    return $problems
+}
+
+function Get-BinaryFindings {
+    $problems = New-Object System.Collections.Generic.List[string]
+    if (Test-Path -LiteralPath (Join-Path $Root $binaryDirectory)) {
+        $problems.Add("${binaryDirectory}: the repository ships a prebuilt binary directory")
+    }
+    return $problems
+}
+
 $findings = New-Object System.Collections.Generic.List[string]
 
 foreach ($pair in $pairs) {
@@ -316,6 +401,12 @@ foreach ($pair in $pairs) {
             $findings.Add("${recordName}: the recorded section $recordKey is not present in the documents")
         }
     }
+}
+
+if (-not $Write) {
+    foreach ($problem in (Get-ImageFindings)) { $findings.Add($problem) }
+    foreach ($problem in (Get-VersionFindings)) { $findings.Add($problem) }
+    foreach ($problem in (Get-BinaryFindings)) { $findings.Add($problem) }
 }
 
 foreach ($line in $findings) { Write-Output $line }

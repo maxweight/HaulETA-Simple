@@ -94,12 +94,13 @@ GForceReading DemoSurfaceGForce() {
 }
 
 bool RenderSurfaceSample(const TelemetrySnapshot& snapshot, const GForceReading& gForce, bool light,
-    bool separate, MainPanelCompositor& compositor,
+    bool separate, GMeterDisplayMode mode, MainPanelCompositor& compositor,
     std::vector<uint32_t>& out, int outW, int outH, int x, int y) {
     MainPanelRequest request;
     request.lightTheme = light;
     request.showGMeter = true;
     request.gMeterSeparate = separate;
+    request.gMeterDisplayMode = mode;
     request.speedLimitMps = snapshot.speedLimitMps;
     request.gForce = gForce;
     request.pedals = PedalInput{snapshot.effectiveThrottle, snapshot.effectiveBrake};
@@ -111,10 +112,53 @@ bool RenderSurfaceSample(const TelemetrySnapshot& snapshot, const GForceReading&
     return true;
 }
 
+constexpr GMeterDisplayMode kComparisonModes[] = {
+    GMeterDisplayMode::Classic,
+    GMeterDisplayMode::Compact,
+    GMeterDisplayMode::Detailed,
+};
+
+constexpr int kComparisonMarginX = 18;
+constexpr int kComparisonMarginY = 12;
+constexpr int kComparisonColumnGap = 16;
+constexpr int kComparisonRowGap = 4;
+
+int ComparisonColumnWidth(GMeterDisplayMode mode) {
+    return LayoutPanels(PanelLayoutChoice{true, false, mode}).main.WindowWidth();
+}
+
+int ComparisonColumnHeight() {
+    return LayoutPanels(PanelLayoutChoice{true, false, GMeterDisplayMode::Classic}).main.WindowHeight();
+}
+
+bool RenderComparison(const TelemetrySnapshot& snapshot, const GForceReading& gForce,
+    MainPanelCompositor& compositor, const wchar_t* path) {
+    constexpr int kModeCount = static_cast<int>(std::size(kComparisonModes));
+    const int rowHeight = ComparisonColumnHeight();
+    int width = 2 * kComparisonMarginX + kComparisonColumnGap * (kModeCount - 1);
+    for (const GMeterDisplayMode mode : kComparisonModes) width += ComparisonColumnWidth(mode);
+    const int height = 2 * kComparisonMarginY + 2 * rowHeight + kComparisonRowGap;
+
+    std::vector<uint32_t> canvas;
+    FillCheckerboard(canvas, width, height);
+
+    bool rendered = true;
+    int x = kComparisonMarginX;
+    for (const GMeterDisplayMode mode : kComparisonModes) {
+        rendered = RenderSurfaceSample(snapshot, gForce, false, false, mode, compositor,
+            canvas, width, height, x, kComparisonMarginY) && rendered;
+        rendered = RenderSurfaceSample(snapshot, gForce, true, false, mode, compositor,
+            canvas, width, height, x, kComparisonMarginY + rowHeight + kComparisonRowGap) && rendered;
+        x += ComparisonColumnWidth(mode) + kComparisonColumnGap;
+    }
+
+    return SavePng(path, width, height, canvas) && rendered;
+}
+
 }
 
 int wmain(int argc, const wchar_t* const* argv) {
-    if (argc < 3) return 2;
+    if (argc < 4) return 2;
     if (FAILED(CoInitializeEx(nullptr, COINIT_MULTITHREADED))) return 1;
 
     const HINSTANCE module = GetModuleHandleW(nullptr);
@@ -135,16 +179,17 @@ int wmain(int argc, const wchar_t* const* argv) {
 
     const GForceReading demoGForce = DemoSurfaceGForce();
     bool samplesRendered =
-        RenderSurfaceSample(snapshot, demoGForce, false, false,
+        RenderSurfaceSample(snapshot, demoGForce, false, false, GMeterDisplayMode::Classic,
             compositor, preview, kPreviewW, kPreviewH, 18, 12);
-    samplesRendered = RenderSurfaceSample(snapshot, demoGForce, true, false,
+    samplesRendered = RenderSurfaceSample(snapshot, demoGForce, true, false, GMeterDisplayMode::Classic,
         compositor, preview, kPreviewW, kPreviewH, 18, 148) && samplesRendered;
-    samplesRendered = RenderSurfaceSample(snapshot, demoGForce, false, true,
+    samplesRendered = RenderSurfaceSample(snapshot, demoGForce, false, true, GMeterDisplayMode::Classic,
         compositor, preview, kPreviewW, kPreviewH, 250, 12) && samplesRendered;
-    samplesRendered = RenderSurfaceSample(snapshot, demoGForce, true, true,
+    samplesRendered = RenderSurfaceSample(snapshot, demoGForce, true, true, GMeterDisplayMode::Classic,
         compositor, preview, kPreviewW, kPreviewH, 250, 148) && samplesRendered;
 
     const bool previewOk = SavePng(argv[1], kPreviewW, kPreviewH, preview);
+    const bool comparisonOk = RenderComparison(snapshot, demoGForce, compositor, argv[3]);
 
     SettingsMenu menu(module);
     const MenuView view = menu.Render(menuState, snapshot, GForceReading{});
@@ -158,5 +203,5 @@ int wmain(int argc, const wchar_t* const* argv) {
     }
 
     CoUninitialize();
-    return (samplesRendered && previewOk && settingsOk) ? 0 : 1;
+    return (samplesRendered && previewOk && settingsOk && comparisonOk) ? 0 : 1;
 }

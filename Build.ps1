@@ -11,5 +11,5 @@ Invoke-HaulETABuild -Shell $shell -Preset default
 
 $output = Join-Path $HaulETABinaryDirectory 'HaulETA.dll'
 if (-not (Test-Path -LiteralPath $output)) { throw "The build produced no DLL at $output" }
-Write-Host "Built HaulETA Simple v0.2.0: $output"
+Write-Host "Built HaulETA Simple v0.3.0: $output"
 exit 0

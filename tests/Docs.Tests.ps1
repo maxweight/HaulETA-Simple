@@ -82,6 +82,46 @@ function New-BasePair {
     New-Pair -Directory $Directory -Zh (Get-ZhLines) -En (Get-EnLines)
 }
 
+function Set-DocText {
+    param([string]$Path, [string]$Old, [string]$New)
+    $text = [System.IO.File]::ReadAllText($Path)
+    [System.IO.File]::WriteAllText($Path, $text.Replace($Old, $New))
+}
+
+function New-BinaryDirectory {
+    param([string]$Directory)
+    $bin = Join-Path $Directory 'bin'
+    New-Item -ItemType Directory -Path $bin -Force | Out-Null
+    [System.IO.File]::WriteAllText((Join-Path $bin 'HaulETA.dll'), 'binary')
+}
+
+function New-AssetRoot {
+    param([string]$Directory, [string]$Version = '0.3.0')
+
+    $zh = Get-ZhLines
+    $en = Get-EnLines
+    $zh = @($zh[0..3]) + @("**版本 $Version** · 见 [CHANGELOG.md](CHANGELOG.md)", '') + @($zh[4..($zh.Count - 1)])
+    $en = @($en[0..4]) + @('', "**Version $Version** · see [CHANGELOG.md](CHANGELOG.md)") + @($en[5..($en.Count - 1)])
+    $zh = $zh + @('', '![预览](docs/preview.png)')
+    $en = $en + @('', '![preview](docs/preview.png)')
+    New-Pair -Directory $Directory -Zh $zh -En $en
+
+    [System.IO.File]::WriteAllText((Join-Path $Directory 'VERSION.txt'), $Version + "`n")
+    [System.IO.File]::WriteAllText((Join-Path $Directory 'Build.ps1'),
+        'Write-Host "Built HaulETA Simple v' + $Version + ': out"' + "`n")
+
+    $src = Join-Path $Directory 'src'
+    New-Item -ItemType Directory -Path $src -Force | Out-Null
+    [System.IO.File]::WriteAllText((Join-Path $src 'SettingsMenu.h'),
+        'constexpr wchar_t kVersionTitle[] = L"HaulETA Simple ' + $Version + '";' + "`n")
+
+    $docs = Join-Path $Directory 'docs'
+    New-Item -ItemType Directory -Path $docs -Force | Out-Null
+    [System.IO.File]::WriteAllText((Join-Path $docs 'preview.png'), 'png')
+
+    Invoke-Record -Directory $Directory
+}
+
 function New-InjectedGate {
     param([string]$Path, [string[]]$Entries)
 
@@ -485,6 +525,115 @@ $cases = @(
         Target = $root
         ExpectedExit = 0
         Contains = @()
+    },
+    @{
+        Name = 'asset-and-version-checks-pass'
+        Setup = { param($dir) New-AssetRoot -Directory $dir }
+        ExpectedExit = 0
+        Contains = @()
+    },
+    @{
+        Name = 'missing-referenced-image-is-reported'
+        Setup = {
+            param($dir)
+            New-AssetRoot -Directory $dir
+            Set-DocText -Path (Join-Path $dir $zhName) -Old 'docs/preview.png' -New 'docs/ghost.png'
+            Invoke-Record -Directory $dir
+        }
+        ExpectedExit = 1
+        Contains = @('README.md: the referenced image docs/ghost.png is missing')
+    },
+    @{
+        Name = 'unreferenced-image-is-reported'
+        Setup = {
+            param($dir)
+            New-AssetRoot -Directory $dir
+            [System.IO.File]::WriteAllText((Join-Path (Join-Path $dir 'docs') 'orphan.png'), 'png')
+        }
+        ExpectedExit = 1
+        Contains = @(
+            'docs/orphan.png: the image is not referenced by README.md',
+            'docs/orphan.png: the image is not referenced by README.en.md'
+        )
+    },
+    @{
+        Name = 'version-drift-in-readme-is-reported'
+        Setup = {
+            param($dir)
+            New-AssetRoot -Directory $dir
+            Set-DocText -Path (Join-Path $dir $zhName) -Old '**版本 0.3.0**' -New '**版本 0.2.9**'
+            Invoke-Record -Directory $dir
+        }
+        ExpectedExit = 1
+        Contains = @('README.md: the version 0.2.9 does not match VERSION.txt (0.3.0)')
+    },
+    @{
+        Name = 'version-drift-in-english-readme-is-reported'
+        Setup = {
+            param($dir)
+            New-AssetRoot -Directory $dir
+            Set-DocText -Path (Join-Path $dir $enName) -Old '**Version 0.3.0**' -New '**Version 0.2.9**'
+            Invoke-Record -Directory $dir
+        }
+        ExpectedExit = 1
+        Contains = @('README.en.md: the version 0.2.9 does not match VERSION.txt (0.3.0)')
+    },
+    @{
+        Name = 'version-drift-in-build-script-is-reported'
+        Setup = {
+            param($dir)
+            New-AssetRoot -Directory $dir
+            Set-DocText -Path (Join-Path $dir 'Build.ps1') -Old 'v0.3.0' -New 'v0.2.9'
+        }
+        ExpectedExit = 1
+        Contains = @('Build.ps1: the version 0.2.9 does not match VERSION.txt (0.3.0)')
+    },
+    @{
+        Name = 'version-drift-in-version-title-is-reported'
+        Setup = {
+            param($dir)
+            New-AssetRoot -Directory $dir
+            Set-DocText -Path (Join-Path $dir 'src/SettingsMenu.h') -Old '0.3.0' -New '0.2.9'
+        }
+        ExpectedExit = 1
+        Contains = @('src/SettingsMenu.h: the version 0.2.9 does not match VERSION.txt (0.3.0)')
+    },
+    @{
+        Name = 'missing-version-line-is-reported'
+        Setup = {
+            param($dir)
+            New-AssetRoot -Directory $dir
+            Set-DocText -Path (Join-Path $dir $enName) -Old "`n**Version 0.3.0** · see [CHANGELOG.md](CHANGELOG.md)" -New ''
+            Invoke-Record -Directory $dir
+        }
+        ExpectedExit = 1
+        Contains = @('README.en.md: the version line is missing')
+    },
+    @{
+        Name = 'prebuilt-binary-directory-is-reported'
+        Setup = {
+            param($dir)
+            New-AssetRoot -Directory $dir
+            New-BinaryDirectory -Directory $dir
+        }
+        ExpectedExit = 1
+        Contains = @('bin: the repository ships a prebuilt binary directory')
+    },
+    @{
+        Name = 'recording-does-not-change-the-asset-checks'
+        Setup = {
+            param($dir)
+            New-AssetRoot -Directory $dir
+            New-BinaryDirectory -Directory $dir
+            Set-DocText -Path (Join-Path $dir 'Build.ps1') -Old 'v0.3.0' -New 'v0.2.9'
+            $null = & $injectedGate -Root $dir -Write
+            if ($LASTEXITCODE -ne 0) { throw "recording failed with exit code $LASTEXITCODE" }
+        }
+        ExpectedExit = 1
+        Contains = @(
+            'bin: the repository ships a prebuilt binary directory',
+            'Build.ps1: the version 0.2.9 does not match VERSION.txt (0.3.0)'
+        )
     }
 )
 

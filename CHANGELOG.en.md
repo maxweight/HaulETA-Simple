@@ -4,6 +4,15 @@
 
 > This English version is a translation of the Chinese original. The Chinese original is authoritative.
 
+## 0.3.0
+
+- Retuned the G-meter dynamics: smoothing now uses a one-euro filter, the sampling cadence tightened from 50 ms to 33 ms, the trail keeps 36 samples, and `VehicleBodyAcceleration` comes from a 40 ms `MotionFrame` window.
+- Added throttle and brake pedal cursors to the `Detailed` mode longitude band.
+- Replaced the light-theme paper texture with a procedural micro-dot surface.
+- Removed the headlight and parking-light glow around the `Main panel` edge together with the telemetry readings behind it.
+- The repository no longer ships a prebuilt DLL; prebuilt DLLs come from releases only.
+- Build and documentation: moved the build to CMake and presets and deleted the handwritten build driver, split static analysis into dedicated targets, paired `README` and `CHANGELOG` bilingually behind a documentation gate, and turned the engineering governance documents into Chinese.
+
 ## 0.2.0
 
 - Added acceleration display unit selection (`g` or `m/s²`, `[appearance] acceleration_units`) with two-decimal formatting across all G-meter views.
