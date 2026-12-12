@@ -69,9 +69,9 @@ The Main panel appears when driving starts and hides while the game is paused or
 | Hotkey | Action |
 | --- | --- |
 | **Ctrl+F11** | Moving mode: the panel shows an accent-coloured border and can be dragged with the mouse. Pressing the key again locks the panel and saves its position. |
-| **Ctrl+F12** | Open or close the settings window. |
+| **Ctrl+F12** | Open or close the Settings menu. |
 
-### Settings window (Ctrl+F12)
+### Settings menu (Ctrl+F12)
 
 A minimalist yellow-and-black window drawn directly by the plugin. Drag the title bar to move the window; close the window with ×, **Done**, or Esc.
 
