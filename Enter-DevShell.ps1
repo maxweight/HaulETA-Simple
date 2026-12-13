@@ -1,6 +1,32 @@
 $HaulETARoot = $PSScriptRoot
 $HaulETABinaryDirectory = Join-Path $HaulETARoot 'build\cmake'
 
+function Set-HaulETAConsoleCodePage {
+    [CmdletBinding()]
+    param()
+
+    if (-not ('HaulETA.ConsoleCodePage' -as [type])) {
+        Add-Type -Namespace HaulETA -Name ConsoleCodePage -MemberDefinition @'
+[System.Runtime.InteropServices.DllImport("kernel32.dll")]
+public static extern uint GetACP();
+
+[System.Runtime.InteropServices.DllImport("kernel32.dll")]
+public static extern uint GetConsoleOutputCP();
+
+[System.Runtime.InteropServices.DllImport("kernel32.dll")]
+public static extern bool SetConsoleOutputCP(uint codePage);
+'@
+    }
+
+    $codePage = [HaulETA.ConsoleCodePage]::GetACP()
+    if ([HaulETA.ConsoleCodePage]::GetConsoleOutputCP() -eq $codePage) { return }
+
+    if (-not [HaulETA.ConsoleCodePage]::SetConsoleOutputCP($codePage)) {
+        $code = [System.Runtime.InteropServices.Marshal]::GetLastWin32Error()
+        throw "The console output code page could not be set to $codePage (Win32 error $code). CMake decodes the localized /showIncludes prefix of cl with the ANSI code page while cl emits it in the console code page, so a mismatch drops every header dependency."
+    }
+}
+
 function Get-VisualStudioInstallation {
     $vswhere = 'C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe'
     if (-not (Test-Path -LiteralPath $vswhere)) {
@@ -15,6 +41,8 @@ function Get-VisualStudioInstallation {
 function Enter-DevShell {
     [CmdletBinding()]
     param()
+
+    Set-HaulETAConsoleCodePage
 
     $installation = Get-VisualStudioInstallation
 
