@@ -28,8 +28,79 @@ struct PanelFonts {
     HFONT detailedValue = nullptr;
 };
 
-struct Surface {
-    PanelSize size;
+struct SurfaceStyle {
+    bool lightTheme = false;
+    bool dragMode = false;
+    bool operator==(const SurfaceStyle& other) const {
+        return lightTheme == other.lightTheme && dragMode == other.dragMode;
+    }
+};
+
+class LayerCanvas {
+public:
+    bool Resize(int width, int height) {
+        if (!frame.Create(width, height)) return false;
+        pixelWidth = width;
+        pixelHeight = height;
+        return true;
+    }
+
+    int Width() const { return pixelWidth; }
+    HDC Dc() const { return frame.Dc(); }
+    PixelTarget Target() const { return PixelTarget{frame.Pixels(), pixelWidth, pixelHeight}; }
+
+    bool StaticLayersMatch() const { return staticWidth == pixelWidth && staticHeight == pixelHeight; }
+
+    void KeepStaticLayers() {
+        GdiFlush();
+        staticLayers.assign(frame.Pixels(),
+            frame.Pixels() + static_cast<size_t>(pixelWidth) * pixelHeight);
+        staticWidth = pixelWidth;
+        staticHeight = pixelHeight;
+    }
+
+    void RestoreStaticLayers() {
+        if (!StaticLayersMatch()) return;
+        std::copy(staticLayers.begin(), staticLayers.end(), frame.Pixels());
+    }
+
+private:
+    Canvas frame;
+    std::vector<uint32_t> staticLayers;
+    int pixelWidth = 0;
+    int pixelHeight = 0;
+    int staticWidth = 0;
+    int staticHeight = 0;
+};
+
+class WindowSurface {
+public:
+    bool Stale(const PanelSize& size, const SurfaceStyle& style) const {
+        return !Matches(size) || !(style == currentStyle);
+    }
+
+    void Refresh(const LayerCanvas& canvas, const PanelSize& size, const SurfaceStyle& style, int from,
+        int to) {
+        if (!Matches(size)) Rebuild(size);
+        Slice(canvas, from, to);
+        Rim(style);
+        CompositeOntoWindow(style);
+        currentStyle = style;
+    }
+
+    SurfaceFrame Frame(bool active, bool updated) const {
+        return SurfaceFrame(frame.Pixels(), key, frame.Dc(), active, updated);
+    }
+
+private:
+    bool Matches(const PanelSize& size) const { return key == size && !mask.empty(); }
+    void Rebuild(const PanelSize& size);
+    void Slice(const LayerCanvas& canvas, int from, int to);
+    void Rim(const SurfaceStyle& style);
+    void CompositeOntoWindow(const SurfaceStyle& style);
+
+    PanelSize key;
+    SurfaceStyle currentStyle;
     std::vector<uint32_t> panel;
     std::vector<uint8_t> mask;
     std::vector<float> shadow;
@@ -48,15 +119,6 @@ bool SameGeometry(const PanelGeometry& left, const PanelGeometry& right) {
         left.speedColumnWidth == right.speedColumnWidth && left.gMeterColumnWidth == right.gMeterColumnWidth &&
         left.cardGap == right.cardGap;
 }
-
-struct BackgroundInput {
-    bool lightTheme = false;
-    int width = 0;
-    int height = 0;
-    bool operator==(const BackgroundInput& other) const {
-        return lightTheme == other.lightTheme && width == other.width && height == other.height;
-    }
-};
 
 struct BaseInput {
     PanelLayoutChoice layout;
@@ -88,31 +150,19 @@ struct DynamicInput {
     }
 };
 
-struct SurfaceInput {
-    PanelSize size;
-    bool lightTheme = false;
-    bool dragMode = false;
-    bool operator==(const SurfaceInput& other) const {
-        return size == other.size && lightTheme == other.lightTheme && dragMode == other.dragMode;
-    }
-};
-
 struct PanelLayerInputs {
-    BackgroundInput background;
     BaseInput base;
     DynamicInput dynamic;
-    SurfaceInput mainSurface;
-    SurfaceInput cardSurface;
+    SurfaceStyle mainStyle;
+    SurfaceStyle cardStyle;
 };
 
 struct LayerChanges {
-    bool background = false;
     bool base = false;
     bool dynamic = false;
 };
 
 struct LayerSet {
-    bool background = false;
     bool base = false;
     bool dynamic = false;
     bool surface = false;
@@ -284,9 +334,6 @@ constexpr bool PedalsDrawn(GMeterDisplayMode mode) { return mode == GMeterDispla
 PanelLayerInputs BuildLayerInputs(const MainPanelRequest& request, const PanelLayoutChoice& layout,
     const PanelGeometry& geometry) {
     PanelLayerInputs inputs;
-    inputs.background.lightTheme = request.lightTheme;
-    inputs.background.width = geometry.CompositeWidth();
-    inputs.background.height = geometry.main.height;
     inputs.base.layout = layout;
     inputs.base.geometry = geometry;
     inputs.base.lightTheme = request.lightTheme;
@@ -300,87 +347,121 @@ PanelLayerInputs BuildLayerInputs(const MainPanelRequest& request, const PanelLa
     inputs.dynamic.lightTheme = request.lightTheme;
     inputs.dynamic.language = ClampedLanguage(request.language);
     inputs.dynamic.geometry = geometry;
-    inputs.mainSurface.size = geometry.main;
-    inputs.mainSurface.lightTheme = request.lightTheme;
-    inputs.mainSurface.dragMode = request.dragMode;
-    inputs.cardSurface.size = geometry.card;
-    inputs.cardSurface.lightTheme = request.lightTheme;
-    inputs.cardSurface.dragMode = request.dragMode;
+    inputs.mainStyle = SurfaceStyle{request.lightTheme, request.dragMode};
+    inputs.cardStyle = SurfaceStyle{request.lightTheme, request.dragMode};
     return inputs;
 }
 
+constexpr bool CarriesMeter(const PanelLayoutChoice& layout) {
+    return layout.showGMeter && !layout.gMeterSeparate;
+}
+
+bool ShowsCard(const PanelLayoutChoice& layout) { return layout.CardShown(); }
+
+constexpr bool CanvasHasMeter(const PanelLayoutChoice& layout) { return layout.showGMeter; }
+
 constexpr LayerSet MainLayerSet(const PanelLayoutChoice& layout) {
-    return LayerSet{true, true, layout.showGMeter && !layout.gMeterSeparate, true};
+    return LayerSet{true, CarriesMeter(layout), true};
 }
 
 constexpr LayerSet CardLayerSet(const PanelLayoutChoice& layout) {
-    return LayerSet{false, true, layout.showGMeter, true};
+    return LayerSet{true, CanvasHasMeter(layout), true};
 }
 
-constexpr bool FrameUpdated(const LayerSet& layers, const LayerChanges& changes, bool surfaceChanged) {
-    return (layers.background && changes.background) || (layers.base && changes.base) ||
-        (layers.dynamic && changes.dynamic) || (layers.surface && surfaceChanged);
+constexpr bool FrameUpdated(const LayerSet& layers, const LayerChanges& changes, bool surfaceStale) {
+    return (layers.base && changes.base) || (layers.dynamic && changes.dynamic) ||
+        (layers.surface && surfaceStale);
 }
+
+class PanelComposer {
+public:
+    PanelFrames Compose(const PanelLayerInputs& inputs, const LayerChanges& changes,
+        const PanelGeometry& geometry, const PanelFonts& fonts, const PanelTextures& textures) {
+        if (!canvas.Resize(geometry.CompositeWidth(), geometry.main.height)) return PanelFrames{};
+        const PanelLayoutChoice& layout = inputs.base.layout;
+        const bool mainUpdated =
+            FrameUpdated(MainLayerSet(layout), changes, mainSurface.Stale(geometry.main, inputs.mainStyle));
+        const bool cardUpdated = ShowsCard(layout) && FrameUpdated(CardLayerSet(layout), changes,
+            cardSurface.Stale(geometry.card, inputs.cardStyle));
+        if (mainUpdated || cardUpdated) {
+            if (changes.base || !canvas.StaticLayersMatch()) {
+                PaintBackground(inputs.base.lightTheme, textures.carbon);
+                DrawStaticLayer(inputs.base, fonts, textures.metal);
+                canvas.KeepStaticLayers();
+            } else {
+                canvas.RestoreStaticLayers();
+            }
+            if (CanvasHasMeter(layout)) DrawDynamicLayer(inputs.dynamic, fonts);
+        }
+        return SliceFrames(inputs, geometry, mainUpdated, cardUpdated);
+    }
+
+private:
+    void PaintBackground(bool lightTheme, const Texture& carbon);
+    void DrawStaticLayer(const BaseInput& input, const PanelFonts& fonts, const Texture& metal);
+    void DrawDynamicLayer(const DynamicInput& input, const PanelFonts& fonts);
+    PanelFrames SliceFrames(const PanelLayerInputs& inputs, const PanelGeometry& geometry,
+        bool mainUpdated, bool cardUpdated);
+
+    LayerCanvas canvas;
+    WindowSurface mainSurface;
+    WindowSurface cardSurface;
+};
 
 constexpr const Palette& PaletteFor(bool lightTheme) { return lightTheme ? kLightPalette : kDarkPalette; }
 
 constexpr const UiText* TextFor(int language) { return &kTexts[ClampedLanguage(language)]; }
 
-std::vector<uint32_t> BuildPanelBackground(const BackgroundInput& input, const Texture* carbon) {
-    const int width = input.width;
-    const int height = input.height;
-    const bool woven = carbon && carbon->Valid();
-    std::vector<uint32_t> background(static_cast<size_t>(width) * height, 0);
+void PaintPanelBackground(PixelTarget canvas, bool lightTheme, const Texture& carbon) {
+    const int width = canvas.width;
+    const int height = canvas.height;
+    const bool woven = carbon.Valid();
     for (int y = 0; y < height; ++y) {
         const double t = static_cast<double>(y) / (height - 1.0);
         for (int x = 0; x < width; ++x) {
-            if (input.lightTheme) {
-                background[static_cast<size_t>(y) * width + x] = Pack(LightCardPixel(x, y));
+            if (lightTheme) {
+                canvas.pixels[static_cast<size_t>(y) * width + x] = Pack(LightCardPixel(x, y));
                 continue;
             }
-            const Rgb weave = woven ? carbon->At(x % carbon->width, y % carbon->height) : Rgb{52, 56, 60};
+            const Rgb weave = woven ? carbon.At(x % carbon.width, y % carbon.height) : Rgb{52, 56, 60};
             const double dx = std::abs(x - width / 2.0) / (width / 2.0);
             const double light = (0.50 + 0.24 * (1.0 - t)) * (1.0 - 0.16 * dx * dx);
             const Rgb tinted{static_cast<int>(weave.r * light) + 5, static_cast<int>(weave.g * light) + 8,
                 static_cast<int>(weave.b * light) + 12};
-            background[static_cast<size_t>(y) * width + x] = Pack(Scale(tinted, 1.0));
+            canvas.pixels[static_cast<size_t>(y) * width + x] = Pack(Scale(tinted, 1.0));
         }
     }
-    return background;
 }
 
-bool BuildPanelSurface(Surface& s, const SurfaceInput& input) {
-    const PanelSize& size = input.size;
-    if (s.size == size && !s.mask.empty()) return false;
-    s.size = size;
+void WindowSurface::Rebuild(const PanelSize& size) {
+    key = size;
     const int width = size.width;
     const int height = size.height;
     const int margin = size.margin;
-    s.panel.assign(static_cast<size_t>(width) * height, 0);
-    s.frame.Create(size.WindowWidth(), size.WindowHeight());
+    panel.assign(static_cast<size_t>(width) * height, 0);
+    frame.Create(size.WindowWidth(), size.WindowHeight());
 
-    s.mask.assign(static_cast<size_t>(width) * height, 0);
+    mask.assign(static_cast<size_t>(width) * height, 0);
     for (int y = 0; y < height; ++y)
         for (int x = 0; x < width; ++x) {
             const size_t i = static_cast<size_t>(y) * width + x;
             const double d = SdRoundRect(x + 0.5, y + 0.5, 0, 0, width, height, kPanelRadius);
-            s.mask[i] = static_cast<uint8_t>(std::lround(std::clamp(0.5 - d, 0.0, 1.0) * 255.0));
+            mask[i] = static_cast<uint8_t>(std::lround(std::clamp(0.5 - d, 0.0, 1.0) * 255.0));
         }
     auto shadowLayer = [width, height, margin](int wx, int wy, double yOffset, double opacity, double spread) {
         const double d = SdRoundRect(wx + 0.5, wy + 0.5, margin, margin + yOffset,
             margin + static_cast<double>(width), margin + static_cast<double>(height) + yOffset, kPanelRadius);
         return opacity * std::exp(-std::max(d, 0.0) / spread);
     };
-    s.shadow.assign(static_cast<size_t>(size.WindowWidth()) * size.WindowHeight(), 0.0f);
+    shadow.assign(static_cast<size_t>(size.WindowWidth()) * size.WindowHeight(), 0.0f);
     for (int wy = 0; wy < size.WindowHeight(); ++wy)
         for (int wx = 0; wx < size.WindowWidth(); ++wx) {
             const double farAlpha = shadowLayer(wx, wy, kShadowFarOffset, kShadowFarAlpha, kShadowFarSpread);
             const double nearAlpha = shadowLayer(wx, wy, kShadowNearOffset, kShadowNearAlpha, kShadowNearSpread);
             const double combined = 1.0 - (1.0 - farAlpha) * (1.0 - nearAlpha);
-            s.shadow[static_cast<size_t>(wy) * size.WindowWidth() + wx] =
+            shadow[static_cast<size_t>(wy) * size.WindowWidth() + wx] =
                 static_cast<float>(combined * WindowEdgeFade(size, wx, wy, kShadowEdgeFade));
         }
-    return true;
 }
 
 Rgb VioletFrame(double t) { return Mix(Rgb{136, 108, 255}, Rgb{84, 54, 214}, t); }
@@ -542,8 +623,7 @@ void GDialPoint(double centerX, double centerY, double right, double forward, do
 }
 
 void DrawGMeterDial(HDC dc, PixelTarget target, const BaseInput& input, const PanelFonts& fonts,
-    const Texture* metal) {
-    GdiFlush();
+    const Texture& metal) {
     const Palette& pal = PaletteFor(input.lightTheme);
     const UiText* text = TextFor(input.language);
     const PanelRegion& dial = input.geometry.regions.gMeterDial;
@@ -557,9 +637,9 @@ void DrawGMeterDial(HDC dc, PixelTarget target, const BaseInput& input, const Pa
         [=](double px, double py) { return SdCircle(px, py, cx, cy, R); },
         [=](double px, double py) {
             if (pal.light) return VioletFrame((py - (cy - R)) / (2 * R));
-            const bool woven = metal && metal->Valid();
+            const bool woven = metal.Valid();
             const Rgb base = woven ?
-                metal->At(static_cast<int>(px - (cx - R)), static_cast<int>(py - (cy - R))) : Rgb{150, 156, 162};
+                metal.At(static_cast<int>(px - (cx - R)), static_cast<int>(py - (cy - R))) : Rgb{150, 156, 162};
             return Scale(base, 1.12 - 0.38 * (py - (cy - R)) / (2 * R));
         });
     const Rgb faceTop = pal.light ? kLightFaceTop : Rgb{34, 39, 45};
@@ -678,7 +758,6 @@ void DrawGMeterDynamic(HDC dc, PixelTarget target, const DynamicInput& input, co
             ? fonts.smallLabel : fonts.compactValue;
         DrawTextIn(dc, latFont, Ref(latColor), latValue, RegionRect(regions.latitudeValue), DT_RIGHT);
         DrawTextIn(dc, lonFont, Ref(lonColor), lonValue, RegionRect(regions.longitudeValue), DT_RIGHT);
-        GdiFlush();
         return;
     }
 
@@ -704,7 +783,6 @@ void DrawGMeterDynamic(HDC dc, PixelTarget target, const DynamicInput& input, co
             DT_RIGHT);
         DrawTextIn(dc, fonts.detailedValue, Ref(peakColor), peakValue, RegionRect(regions.peakValue),
             DT_RIGHT);
-        GdiFlush();
         DrawBidirectionalBar(target, regions.latitudeBand,
             static_cast<double>(reading.bodyG.x), available,
             light ? Rgb{26, 115, 232} : Rgb{43, 142, 255},
@@ -714,7 +792,6 @@ void DrawGMeterDynamic(HDC dc, PixelTarget target, const DynamicInput& input, co
             light ? Rgb{91, 61, 245} : Rgb{124, 92, 255},
             light ? Rgb{132, 94, 247} : Rgb{177, 151, 252}, light);
         DrawPedalCursors(target, regions.longitudeBand, input.pedals, light);
-        GdiFlush();
         return;
     }
 
@@ -731,14 +808,10 @@ void DrawGMeterDynamic(HDC dc, PixelTarget target, const DynamicInput& input, co
     DrawTextIn(dc, fonts.gForcePeak,
         Ref(available ? GComfortColor(reading.peak) : pal.textLabel), peak, RegionRect(regions.peakValue),
         DT_LEFT);
-    GdiFlush();
 }
 
-void PaintPanelBase(HDC dc, uint32_t* canvasPixels, const BaseInput& input, const PanelFonts& fonts,
-    const Texture* metal, std::vector<uint32_t>& panelBase) {
-    const int width = input.geometry.CompositeWidth();
-    const int height = input.geometry.main.height;
-    const PixelTarget target{canvasPixels, width, height};
+void PaintPanelBase(HDC dc, PixelTarget target, const BaseInput& input, const PanelFonts& fonts,
+    const Texture& metal) {
     const PanelRegion& unitLabel = input.geometry.regions.unitLabel;
 
     DrawSpeedLimitSign(dc, target, input, fonts, input.geometry.regions.speedSign);
@@ -746,31 +819,30 @@ void PaintPanelBase(HDC dc, uint32_t* canvasPixels, const BaseInput& input, cons
 
     DrawTextIn(dc, fonts.unit, Ref(PaletteFor(input.lightTheme).textLabel),
         SpeedUnitText(TextFor(input.language), input.useMph), RegionRect(unitLabel), DT_CENTER);
+}
 
+void WindowSurface::Slice(const LayerCanvas& canvas, int from, int to) {
     GdiFlush();
-
-    panelBase.assign(canvasPixels, canvasPixels + static_cast<size_t>(width) * height);
+    const uint32_t* source = canvas.Target().pixels;
+    const int sourceWidth = canvas.Width();
+    for (int y = 0; y < key.height; ++y)
+        std::copy(source + static_cast<size_t>(y) * sourceWidth + from,
+            source + static_cast<size_t>(y) * sourceWidth + to,
+            panel.begin() + static_cast<size_t>(y) * key.width);
 }
 
-void CopyPanelColumns(Surface& s, const uint32_t* source, int sourceWidth, int x0, int x1, int to) {
-    for (int y = 0; y < s.size.height; ++y)
-        std::copy(source + static_cast<size_t>(y) * sourceWidth + x0,
-            source + static_cast<size_t>(y) * sourceWidth + x1,
-            s.panel.begin() + static_cast<size_t>(y) * s.size.width + to);
-}
-
-void FinishPanelSurface(Surface& s, const SurfaceInput& input) {
-    const Palette& pal = PaletteFor(input.lightTheme);
-    const PixelTarget target{s.panel.data(), s.size.width, s.size.height};
-    const double rimWidth = input.dragMode ? kDragRimWidth : static_cast<double>(kPanelRimWidth);
-    const double w = s.size.width, h = s.size.height;
+void WindowSurface::Rim(const SurfaceStyle& style) {
+    const Palette& pal = PaletteFor(style.lightTheme);
+    const PixelTarget target{panel.data(), key.width, key.height};
+    const double rimWidth = style.dragMode ? kDragRimWidth : static_cast<double>(kPanelRimWidth);
+    const double w = key.width, h = key.height;
     FillShape(target, 0, 0, w, h,
         [=](double px, double py) {
             const double d = SdRoundRect(px, py, 0, 0, w, h, kPanelRadius);
             return std::max(d, -(d + rimWidth));
-        }, Solid(input.dragMode ? pal.accent : pal.rim),
-        input.dragMode ? kDragRimAlpha : pal.rimAlpha);
-    if (input.lightTheme && !input.dragMode) {
+        }, Solid(style.dragMode ? pal.accent : pal.rim),
+        style.dragMode ? kDragRimAlpha : pal.rimAlpha);
+    if (style.lightTheme && !style.dragMode) {
         constexpr double highlightTop = static_cast<double>(kPanelRimWidth);
         constexpr double highlightBottom = highlightTop + 1.0;
         FillShape(target, 0, highlightTop, w, highlightBottom,
@@ -778,30 +850,30 @@ void FinishPanelSurface(Surface& s, const SurfaceInput& input) {
             Solid(kLightRim), kTopHighlightAlpha);
     }
 
-    for (size_t i = 0; i < s.mask.size(); ++i) {
-        const uint32_t a = s.mask[i];
-        const uint32_t p = s.panel[i];
+    for (size_t i = 0; i < mask.size(); ++i) {
+        const uint32_t a = mask[i];
+        const uint32_t p = panel[i];
         const uint32_t r = ((p >> 16) & 255) * a / 255;
         const uint32_t g = ((p >> 8) & 255) * a / 255;
         const uint32_t b = (p & 255) * a / 255;
-        s.panel[i] = (a << 24) | (r << 16) | (g << 8) | b;
+        panel[i] = (a << 24) | (r << 16) | (g << 8) | b;
     }
 }
 
-void ComposePanelFrame(Surface& s, const SurfaceInput& input) {
-    if (!s.frame.Pixels()) return;
-    const PanelSize& size = input.size;
-    const int margin = size.margin;
-    for (int wy = 0; wy < size.WindowHeight(); ++wy) {
-        uint32_t* row = s.frame.Pixels() + static_cast<size_t>(wy) * size.WindowWidth();
+void WindowSurface::CompositeOntoWindow(const SurfaceStyle& style) {
+    if (!frame.Pixels()) return;
+    const int margin = key.margin;
+    for (int wy = 0; wy < key.WindowHeight(); ++wy) {
+        uint32_t* row = frame.Pixels() + static_cast<size_t>(wy) * key.WindowWidth();
         const int py = wy - margin;
-        for (int wx = 0; wx < size.WindowWidth(); ++wx) {
+        for (int wx = 0; wx < key.WindowWidth(); ++wx) {
             uint32_t a = 0, r = 0, g = 0, b = 0;
-            if (input.lightTheme)
-                a = static_cast<uint32_t>(std::lround(s.shadow[static_cast<size_t>(wy) * size.WindowWidth() + wx] * 255.0));
+            if (style.lightTheme)
+                a = static_cast<uint32_t>(std::lround(
+                    shadow[static_cast<size_t>(wy) * key.WindowWidth() + wx] * 255.0));
             const int px = wx - margin;
-            if (px >= 0 && py >= 0 && px < size.width && py < size.height) {
-                const uint32_t p = s.panel[static_cast<size_t>(py) * size.width + px];
+            if (px >= 0 && py >= 0 && px < key.width && py < key.height) {
+                const uint32_t p = panel[static_cast<size_t>(py) * key.width + px];
                 const uint32_t pa = p >> 24;
                 const uint32_t keep = 255 - pa;
                 a = pa + a * keep / 255;
@@ -814,11 +886,31 @@ void ComposePanelFrame(Surface& s, const SurfaceInput& input) {
     }
 }
 
-void UpdateSurfaceFrame(Surface& s, const uint32_t* source, int sourceWidth, const SurfaceInput& input,
-    int x0, int x1) {
-    CopyPanelColumns(s, source, sourceWidth, x0, x1, 0);
-    FinishPanelSurface(s, input);
-    ComposePanelFrame(s, input);
+void PanelComposer::PaintBackground(bool lightTheme, const Texture& carbon) {
+    PaintPanelBackground(canvas.Target(), lightTheme, carbon);
+}
+
+void PanelComposer::DrawStaticLayer(const BaseInput& input, const PanelFonts& fonts,
+    const Texture& metal) {
+    PaintPanelBase(canvas.Dc(), canvas.Target(), input, fonts, metal);
+}
+
+void PanelComposer::DrawDynamicLayer(const DynamicInput& input, const PanelFonts& fonts) {
+    DrawGMeterDynamic(canvas.Dc(), canvas.Target(), input, fonts);
+}
+
+PanelFrames PanelComposer::SliceFrames(const PanelLayerInputs& inputs, const PanelGeometry& geometry,
+    bool mainUpdated, bool cardUpdated) {
+    if (mainUpdated)
+        mainSurface.Refresh(canvas, geometry.main, inputs.mainStyle, 0, geometry.main.width);
+    if (cardUpdated)
+        cardSurface.Refresh(canvas, geometry.card, inputs.cardStyle, geometry.CardColumnLeft(),
+            geometry.CompositeWidth());
+    PanelFrames frames;
+    frames.geometry = geometry;
+    frames.main = mainSurface.Frame(true, mainUpdated);
+    frames.gCard = cardSurface.Frame(ShowsCard(inputs.base.layout), cardUpdated);
+    return frames;
 }
 
 void BlendPremultiplied(PixelTarget target, const SurfaceFrame& source, int x, int y,
@@ -846,10 +938,6 @@ void BlendPremultiplied(PixelTarget target, const SurfaceFrame& source, int x, i
     }
 }
 
-SurfaceFrame MakeSurfaceFrame(const Surface& surface, bool active, bool updated) {
-    return SurfaceFrame(surface.frame.Pixels(), surface.size, surface.frame.Dc(), active, updated);
-}
-
 }
 
 void PanelFrames::BlitPreview(uint32_t* pixels, int width, int height, int panelX, int panelY,
@@ -871,18 +959,11 @@ struct MainPanelCompositor::CompositorState {
 
     PanelFrames Render(const MainPanelRequest& request);
 
-    Canvas canvas;
-    Surface mainSurface;
-    Surface cardSurface;
-    std::vector<uint32_t> background;
-    std::vector<uint32_t> panelBase;
+    PanelComposer composition;
     PanelFonts fonts;
     PanelTextures textures;
-    std::optional<BackgroundInput> backgroundInput;
     std::optional<BaseInput> baseInput;
     std::optional<DynamicInput> dynamicInput;
-    std::optional<SurfaceInput> mainSurfaceInput;
-    std::optional<SurfaceInput> cardSurfaceInput;
 };
 
 MainPanelCompositor::CompositorState::CompositorState(PanelTextures panelTextures)
@@ -913,55 +994,15 @@ PanelFrames MainPanelCompositor::CompositorState::Render(const MainPanelRequest&
     const PanelLayoutChoice choice{request.showGMeter, request.gMeterSeparate, request.gMeterDisplayMode};
     const PanelGeometry geometry = LayoutPanels(choice);
     const PanelLayerInputs inputs = BuildLayerInputs(request, choice, geometry);
-    const int compositeWidth = geometry.CompositeWidth();
-    const int panelHeight = geometry.main.height;
-    if (!canvas.Create(compositeWidth, panelHeight)) return PanelFrames{};
-
-    BuildPanelSurface(mainSurface, inputs.mainSurface);
-    BuildPanelSurface(cardSurface, inputs.cardSurface);
-
     LayerChanges changes;
-    changes.background = !backgroundInput || !(*backgroundInput == inputs.background);
     changes.base = !baseInput || !(*baseInput == inputs.base);
     changes.dynamic = !dynamicInput || !(*dynamicInput == inputs.dynamic);
 
-    if (changes.background) background = BuildPanelBackground(inputs.background, &textures.carbon);
-    if (changes.base) {
-        std::copy(background.begin(), background.end(), canvas.Pixels());
-        PaintPanelBase(canvas.Dc(), canvas.Pixels(), inputs.base, fonts, &textures.metal, panelBase);
-    }
+    const PanelFrames frames = composition.Compose(inputs, changes, geometry, fonts, textures);
+    if (!frames.main.Pixels()) return frames;
 
-    const bool mainSurfaceChanged = !mainSurfaceInput || !(*mainSurfaceInput == inputs.mainSurface);
-    const bool cardSurfaceChanged = !cardSurfaceInput || !(*cardSurfaceInput == inputs.cardSurface);
-    const bool mainUpdated = FrameUpdated(MainLayerSet(choice), changes, mainSurfaceChanged);
-    const bool cardUpdated =
-        choice.CardShown() && FrameUpdated(CardLayerSet(choice), changes, cardSurfaceChanged);
-
-    if (mainUpdated || cardUpdated) {
-        std::copy(panelBase.begin(), panelBase.end(), canvas.Pixels());
-        if (request.showGMeter) {
-            const PixelTarget target{canvas.Pixels(), compositeWidth, panelHeight};
-            DrawGMeterDynamic(canvas.Dc(), target, inputs.dynamic, fonts);
-        }
-    }
-
-    if (mainUpdated)
-        UpdateSurfaceFrame(mainSurface, canvas.Pixels(), compositeWidth, inputs.mainSurface, 0,
-            geometry.main.width);
-    if (cardUpdated)
-        UpdateSurfaceFrame(cardSurface, canvas.Pixels(), compositeWidth, inputs.cardSurface,
-            geometry.CardColumnLeft(), compositeWidth);
-
-    backgroundInput = inputs.background;
     baseInput = inputs.base;
     dynamicInput = inputs.dynamic;
-    mainSurfaceInput = inputs.mainSurface;
-    cardSurfaceInput = inputs.cardSurface;
-
-    PanelFrames frames;
-    frames.geometry = geometry;
-    frames.main = MakeSurfaceFrame(mainSurface, true, mainUpdated);
-    frames.gCard = MakeSurfaceFrame(cardSurface, choice.CardShown(), cardUpdated);
     return frames;
 }
 
