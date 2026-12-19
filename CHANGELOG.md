@@ -2,6 +2,11 @@
 
 [简体中文](CHANGELOG.md) | [English](CHANGELOG.en.md)
 
+## 0.3.1
+
+- 无可用限速时，限速标牌显示 `--`，不再把游戏上报的非正限速读数换算并显示为 `-4`
+- 源码构建：修复 zh-CN 区域下增量构建忽略头文件依赖的问题
+
 ## 0.3.0
 
 - 调整 G-meter 动态：平滑改用 one-euro 滤波，采样节拍由 50 ms 收紧至 33 ms，拖尾保留 36 个样本，`VehicleBodyAcceleration` 取 40 ms 的 `MotionFrame` 窗口
