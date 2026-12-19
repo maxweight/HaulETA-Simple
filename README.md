@@ -4,7 +4,7 @@
 
 **面向 Euro Truck Simulator 2 与 American Truck Simulator 的轻量遥测叠层插件。**
 
-**版本 0.3.0** · 见 [CHANGELOG.md](CHANGELOG.md)
+**版本 0.3.1** · 见 [CHANGELOG.md](CHANGELOG.md)
 
 本仓库（`maxweight/HaulETA-Simple`）是 [Sosan992/HaulETA-Simple](https://github.com/Sosan992/HaulETA-Simple) 的独立分支，已作大幅定制，不跟随上游发布。
 

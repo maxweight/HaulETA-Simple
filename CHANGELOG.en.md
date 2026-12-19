@@ -4,6 +4,11 @@
 
 > This English version is a translation of the Chinese original. The Chinese original is authoritative.
 
+## 0.3.1
+
+- The speed-limit sign now shows `--` when no speed limit is available instead of converting a non-positive game reading into `-4`.
+- Source builds: fixed incremental builds ignoring header dependencies under a zh-CN locale.
+
 ## 0.3.0
 
 - Retuned the G-meter dynamics: smoothing now uses a one-euro filter, the sampling cadence tightened from 50 ms to 33 ms, the trail keeps 36 samples, and `VehicleBodyAcceleration` comes from a 40 ms `MotionFrame` window.

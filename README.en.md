@@ -6,7 +6,7 @@
 
 **A lightweight telemetry overlay plugin for Euro Truck Simulator 2 and American Truck Simulator.**
 
-**Version 0.3.0** · see [CHANGELOG.md](CHANGELOG.md)
+**Version 0.3.1** · see [CHANGELOG.md](CHANGELOG.md)
 
 This repository (`maxweight/HaulETA-Simple`) is an independent fork of [Sosan992/HaulETA-Simple](https://github.com/Sosan992/HaulETA-Simple), heavily customized and not following upstream releases.
 
