@@ -151,6 +151,13 @@ std::optional<T> ReadOptional(const scs_value_t* value, scs_value_type_t type, C
     return std::optional<T>{convert(*value)};
 }
 
+std::optional<float> ReadSpeedLimit(const scs_value_t* value) {
+    const std::optional<float> speedLimitMps = ReadOptional<float>(value, SCS_VALUE_TYPE_float,
+        [](const scs_value_t& reading) { return reading.value_float.value; });
+    if (!speedLimitMps || !std::isfinite(*speedLimitMps) || !(*speedLimitMps > 0.0f)) return std::nullopt;
+    return speedLimitMps;
+}
+
 }
 
 struct Telemetry::MotionState {
@@ -246,8 +253,7 @@ Telemetry* Telemetry::Owner(const scs_context_t context) {
 void SCSAPIFUNC Telemetry::StoreSpeedLimit(const scs_string_t, const scs_u32_t, const scs_value_t* value, const scs_context_t context) {
     Telemetry* owner = Owner(context);
     if (!owner) return;
-    owner->PublishSpeedLimit(ReadOptional<float>(value, SCS_VALUE_TYPE_float,
-        [](const scs_value_t& reading) { return reading.value_float.value; }));
+    owner->PublishSpeedLimit(ReadSpeedLimit(value));
 }
 
 template <std::optional<float> TelemetrySnapshot::*Field>

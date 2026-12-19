@@ -1046,6 +1046,30 @@ TEST_CASE("switching acceleration units repaints only the compact and classic va
     }
 }
 
+TEST_CASE("a non-positive speed limit reading leaves the sign showing the absent placeholder") {
+    FakeScsApi fake;
+    Telemetry telemetry;
+    const ChannelCall* channel = ArrangeChannel(fake, telemetry, "truck.navigation.speed.limit");
+    REQUIRE(channel != nullptr);
+
+    MainPanelCompositor compositor{PanelTextures{}};
+    const SettingsState settings;
+    const TelemetrySnapshot absentSnapshot;
+    const PanelFrames absentFrames = compositor.Render(BaseMainPanelRequest(absentSnapshot, settings));
+    const PixelSnapshot absentPixels(absentFrames.main);
+    const PanelRegion signRegion = absentFrames.geometry.regions.speedSign;
+
+    for (const float raw : {-1.0f, 0.0f}) {
+        CAPTURE(raw);
+        const scs_value_t value = FloatValue(raw);
+        Publish(*channel, &value);
+        const TelemetrySnapshot snapshot = telemetry.Read();
+        const PanelFrames frames = compositor.Render(BaseMainPanelRequest(snapshot, settings));
+        const PixelSnapshot pixels(frames.main);
+        CHECK(PanelRegionsMatch(absentPixels, pixels, signRegion));
+    }
+}
+
 TEST_CASE("the speed limit sign renders absent, two digit, and three digit limits in both speed units") {
     MainPanelCompositor compositor{PanelTextures{}};
     struct SignReading {
